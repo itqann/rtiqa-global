@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.rtiqa.edu"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = System.getenv("RTIQA_VERSION_CODE")?.toInt()?.also { require(it > 0) } ?: 1
+    versionName = System.getenv("RTIQA_VERSION_NAME")?.removePrefix("v") ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

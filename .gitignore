@@ -21,3 +21,9 @@ debug.keystore
 .build-outputs/
 google-services.json
 debug.keystore.base64
+
+# Never commit private Android signing material or injected release configuration.
+*.jks
+*.keystore
+*.p12
+app/unused_services.json

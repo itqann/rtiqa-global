@@ -40,11 +40,26 @@ jobs:
           name: rtiqa-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
+          if-no-files-found: error
 
   backend-build:
     name: Build Ktor Backend Service
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: rtiqa_integration
+          POSTGRES_USER: rtiqa_test
+          POSTGRES_PASSWORD: rtiqa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rtiqa_test -d rtiqa_integration"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: Checkout Code Repository
         uses: actions/checkout@v7
@@ -57,4 +72,5 @@ jobs:
           cache: 'gradle'
 
       - name: Build Ktor Microservice Gateway
-        run: bash ./gradlew -p deploy/ktor-starter build --stacktrace
+        run: bash ./gradlew -p deploy/ktor-starter build postgresIntegrationTest --stacktrace
+

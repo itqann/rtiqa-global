@@ -45,7 +45,20 @@ sourceSets {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform { excludeTags("postgres-integration") }
+}
+
+// Deliberately separate: regular JVM tests need no external database.
+// CI always runs this additional suite against an isolated PostgreSQL service.
+tasks.register<Test>("postgresIntegrationTest") {
+    description = "Apply real migrations and test tournaments on disposable PostgreSQL"
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("postgres-integration") }
+    shouldRunAfter(tasks.test)
+    // A real database must be checked on every invocation, even if sources are unchanged.
+    outputs.upToDateWhen { false }
 }
 
 application {

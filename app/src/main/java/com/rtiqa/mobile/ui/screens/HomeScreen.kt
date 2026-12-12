@@ -331,6 +331,55 @@ fun HomeScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Tournaments & Global Competitions Banner
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onNavigate("tournaments_hub") }
+                    .testTag("tournaments_hub_banner_card"),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFD97706))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isArabic) "🌍 البطولات والمسابقات العالمية" else "🌍 Global Tournaments & Cups",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (isArabic) "تنافس في الأولمبياد العالمي وكأس المنطق واحصل على شهادات رسمية موثقة!"
+                            else "Compete in the Global Olympiad & Logic Cup and earn certified digital badges!",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Button(
+                        onClick = { onNavigate("tournaments_hub") },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = if (isArabic) "تنافس الآن" else "Compete",
+                            color = Color(0xFFD97706),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
             // 2. Continue Learning Section (قسم: استمر بالتعلم)

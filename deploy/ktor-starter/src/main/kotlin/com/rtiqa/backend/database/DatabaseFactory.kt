@@ -83,6 +83,24 @@ object DatabaseFactory {
         }
     }
 
+    suspend fun <T> transaction(block: suspend (Connection) -> T): T = withContext(Dispatchers.IO) {
+        val ds = dataSource ?: throw IllegalStateException("Database not initialized")
+        val conn = ds.connection
+        val originalAutoCommit = conn.autoCommit
+        conn.autoCommit = false
+        try {
+            val result = block(conn)
+            conn.commit()
+            result
+        } catch (e: Exception) {
+            conn.rollback()
+            throw e
+        } finally {
+            conn.autoCommit = originalAutoCommit
+            conn.close()
+        }
+    }
+
     fun checkHealth(): Boolean {
         val ds = dataSource ?: return false
         return try {

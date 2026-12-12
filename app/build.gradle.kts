@@ -24,11 +24,12 @@ android {
   }
 
   signingConfigs {
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    getByName("debug") {
+      // Preserve existing local debug installations; clean CI uses AGP's default key.
+      val localDebugKeystore = rootProject.file("debug.keystore")
+      if (localDebugKeystore.isFile) {
+        storeFile = localDebugKeystore
+      }
     }
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
@@ -40,9 +41,6 @@ android {
   }
 
   buildTypes {
-    debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
-    }
     release {
       isCrunchPngs = false
       isMinifyEnabled = false

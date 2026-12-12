@@ -201,6 +201,9 @@ fun TournamentPlayScreen(
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
+            if (uiState.errorMessage != null) {
+                Text(if (isArabic) "لم يتم تأكيد العملية من الخادم. حاول مجدداً." else "The server did not confirm the request. Please try again.", color = MaterialTheme.colorScheme.error)
+            }
             // Progress Bar
             val progress = if (questions.isNotEmpty()) (currentIndex + 1).toFloat() / questions.size else 0f
             LinearProgressIndicator(
@@ -323,6 +326,7 @@ fun TournamentPlayScreen(
                 } else {
                     Button(
                         onClick = { showConfirmSubmitDialog = true },
+                        enabled = !uiState.isSubmitting && questions.isNotEmpty() && uiState.submissionResult == null,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("submit_tournament_button"),

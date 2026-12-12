@@ -72,6 +72,7 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.addAll(
     listOf(
+      "GEMINI_API_KEY",
       "AUTH_PROVIDER_NAME",
       "DB_PROVIDER_NAME",
       "DIRECTUS_ADMIN_EMAIL",

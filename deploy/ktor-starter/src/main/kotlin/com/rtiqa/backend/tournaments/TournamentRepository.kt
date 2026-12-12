@@ -25,7 +25,7 @@ class TournamentRepository {
                 p.status AS user_status, p.score AS user_score, p.leaderboard_rank AS user_rank
             FROM tournaments t
             LEFT JOIN tournament_participants p ON t.id = p.tournament_id AND p.user_id = ?
-            WHERE 1=1
+            WHERE t.status <> 'DRAFT'
         """.trimIndent())
 
         val params = mutableListOf<Any?>()
@@ -70,7 +70,7 @@ class TournamentRepository {
                 p.status AS user_status, p.score AS user_score, p.leaderboard_rank AS user_rank
             FROM tournaments t
             LEFT JOIN tournament_participants p ON t.id = p.tournament_id AND p.user_id = ?
-            WHERE t.id = ?
+            WHERE t.id = ? AND t.status <> 'DRAFT'
         """.trimIndent()
 
         conn.prepareStatement(sql).use { stmt ->
@@ -85,7 +85,21 @@ class TournamentRepository {
         return null
     }
 
-    fun getTournamentQuestions(conn: Connection, tournamentId: UUID): List<TournamentQuestionDto> {
+    fun getTournamentQuestionsForParticipant(conn: Connection, tournamentId: UUID, userId: UUID): List<TournamentQuestionDto>? {
+        val sql = """
+            SELECT 1 FROM tournaments t JOIN tournament_participants p ON t.id = p.tournament_id
+            WHERE t.id = ? AND p.user_id = ? AND t.status = 'ACTIVE'
+              AND p.status IN ('REGISTERED', 'IN_PROGRESS')
+        """.trimIndent()
+        conn.prepareStatement(sql).use { stmt ->
+            stmt.setObject(1, tournamentId)
+            stmt.setObject(2, userId)
+            stmt.executeQuery().use { if (!it.next()) return null }
+        }
+        return getTournamentQuestions(conn, tournamentId)
+    }
+
+    private fun getTournamentQuestions(conn: Connection, tournamentId: UUID): List<TournamentQuestionDto> {
         val sql = """
             SELECT id, tournament_id, question_index, prompt_ar, prompt_en, options_ar, options_en, points
             FROM tournament_questions
@@ -269,7 +283,7 @@ class TournamentRepository {
         }
 
         // 2. Fetch participant
-        val partSql = "SELECT id, status FROM tournament_participants WHERE tournament_id = ? AND user_id = ?"
+        val partSql = "SELECT id, status FROM tournament_participants WHERE tournament_id = ? AND user_id = ? FOR UPDATE"
         var participantId: UUID? = null
         var pStatus = ""
         conn.prepareStatement(partSql).use { stmt ->
@@ -283,22 +297,7 @@ class TournamentRepository {
             }
         }
 
-        if (participantId == null) {
-            // Auto-register and proceed
-            registerUser(conn, tournamentId, userId)
-            conn.prepareStatement(partSql).use { stmt ->
-                stmt.setObject(1, tournamentId)
-                stmt.setObject(2, userId)
-                stmt.executeQuery().use { rs ->
-                    if (rs.next()) {
-                        participantId = UUID.fromString(rs.getObject("id")?.toString() ?: rs.getString("id"))
-                        pStatus = rs.getString("status")
-                    }
-                }
-            }
-        }
-
-        if (pStatus == "SUBMITTED") {
+        if (participantId == null || pStatus !in setOf("REGISTERED", "IN_PROGRESS")) {
             return TournamentSubmitResponseDto(
                 success = false,
                 tournamentId = tournamentId.toString(),
@@ -310,7 +309,8 @@ class TournamentRepository {
                 rank = 0,
                 xpEarned = 0,
                 coinsEarned = 0,
-                message = "Tournament already submitted. Submissions are immutable to prevent tampering."
+                message = if (pStatus == "SUBMITTED") "Tournament already submitted. Submissions are immutable."
+                    else "Active registration required."
             )
         }
 

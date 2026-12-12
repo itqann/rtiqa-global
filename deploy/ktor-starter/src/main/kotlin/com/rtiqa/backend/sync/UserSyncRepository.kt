@@ -61,6 +61,7 @@ class UserSyncRepository {
     }
 
     fun updateChildSafety(conn: Connection, userId: UUID, dto: ChildSafetyDto): ChildSafetyDto {
+        require(dto.isChildMode && !dto.parentConsentVerified && dto.contentFilterLevel == "STRICT" && dto.maxDailyMinutes in 5..60)
         val checkSql = "SELECT 1 FROM user_child_safety WHERE user_id = ?"
         val exists = conn.prepareStatement(checkSql).use { stmt ->
             stmt.setObject(1, userId)
@@ -70,7 +71,7 @@ class UserSyncRepository {
         if (exists) {
             val updateSql = """
                 UPDATE user_child_safety 
-                SET is_child_mode = ?, parent_consent_verified = ?, max_daily_minutes = ?, content_filter_level = ?, updated_at = CURRENT_TIMESTAMP 
+                SET is_child_mode = ?, parent_consent_verified = ?, max_daily_minutes = LEAST(max_daily_minutes, ?), content_filter_level = ?, updated_at = CURRENT_TIMESTAMP 
                 WHERE user_id = ?
             """.trimIndent()
             conn.prepareStatement(updateSql).use { stmt ->
@@ -96,7 +97,13 @@ class UserSyncRepository {
             }
         }
 
-        return dto
+        conn.prepareStatement("SELECT max_daily_minutes FROM user_child_safety WHERE user_id = ?").use { stmt ->
+            stmt.setObject(1, userId)
+            stmt.executeQuery().use { rs ->
+                check(rs.next()) { "Child safety record not persisted" }
+                return dto.copy(maxDailyMinutes = rs.getInt("max_daily_minutes"), parentConsentVerified = false)
+            }
+        }
     }
 
     fun getUserDataExport(conn: Connection, userId: UUID): UserDataExportDto {
@@ -222,7 +229,8 @@ class UserSyncRepository {
                     val gameType = item["game_type"] ?: "MATH_SPEED"
                     val difficulty = item["difficulty"] ?: "EASY"
                     val score = item["score"]?.toIntOrNull() ?: 0
-                    val xpEarned = item["xp_earned"]?.toIntOrNull() ?: 0
+                    // Offline game claims are unverified personal practice, not official XP.
+                    val xpEarned = 0
 
                     val insertGameSql = """
                         INSERT INTO user_game_records (user_id, game_type, difficulty, score, xp_earned, created_at) 
@@ -237,14 +245,6 @@ class UserSyncRepository {
                         stmt.executeUpdate()
                     }
 
-                    if (xpEarned > 0) {
-                        val updateXpSql = "UPDATE profiles SET level_xp = level_xp + ? WHERE id = ?"
-                        conn.prepareStatement(updateXpSql).use { stmt ->
-                            stmt.setInt(1, xpEarned)
-                            stmt.setObject(2, userUuid)
-                            stmt.executeUpdate()
-                        }
-                    }
                     insertedCount++
                 }
 

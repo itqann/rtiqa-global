@@ -28,7 +28,7 @@ fun Route.tournamentRoutes(
     val runTransaction: suspend (suspend (Connection) -> Any?) -> Any? =
         transactionRunner ?: { block -> DatabaseFactory.transaction(block) }
 
-    authenticate(authProvider, optional = true) {
+    authenticate(authProvider) {
         route("/api/v1/tournaments") {
 
             // GET /api/v1/tournaments - List tournaments
@@ -85,14 +85,22 @@ fun Route.tournamentRoutes(
                     return@get
                 }
                 val tournamentId = UUID.fromString(tIdParam)
+                val userId = extractTournamentUserId(call)
+                if (userId == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Authentication required"))
+                    return@get
+                }
 
                 try {
                     @Suppress("UNCHECKED_CAST")
                     val questions = runTransaction { conn ->
-                        tournamentRepository.getTournamentQuestions(conn, tournamentId)
-                    } as? List<TournamentQuestionDto> ?: emptyList()
-
-                    call.respond(HttpStatusCode.OK, questions)
+                        tournamentRepository.getTournamentQuestionsForParticipant(conn, tournamentId, userId)
+                    } as? List<TournamentQuestionDto>
+                    if (questions == null) {
+                        call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Active registered participant required"))
+                    } else {
+                        call.respond(HttpStatusCode.OK, questions)
+                    }
                 } catch (e: Exception) {
                     logger.error("Failed to fetch questions for tournament $tIdParam", e)
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
@@ -231,17 +239,6 @@ fun Route.tournamentRoutes(
 }
 
 private fun extractTournamentUserId(call: ApplicationCall): UUID? {
-    val jwtSub = call.principal<JWTPrincipal>()?.payload?.subject
-    if (jwtSub != null && isUUID(jwtSub)) {
-        return UUID.fromString(jwtSub)
-    }
-    val headerUser = call.request.headers["X-User-Id"]
-    if (headerUser != null && isUUID(headerUser)) {
-        return UUID.fromString(headerUser)
-    }
-    val queryUser = call.request.queryParameters["userId"]
-    if (queryUser != null && isUUID(queryUser)) {
-        return UUID.fromString(queryUser)
-    }
-    return null
+    val subject = call.principal<JWTPrincipal>()?.payload?.subject
+    return if (isUUID(subject)) UUID.fromString(subject) else null
 }

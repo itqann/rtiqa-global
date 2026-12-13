@@ -1,0 +1,48 @@
+version: 2.1
+
+jobs:
+  rtiqa-global-verification:
+    docker:
+      - image: cimg/android:2026.11
+      - image: postgres:16
+        environment:
+          POSTGRES_DB: rtiqa_integration
+          POSTGRES_USER: rtiqa_test
+          POSTGRES_PASSWORD: rtiqa_test
+    resource_class: large
+    environment:
+      RTIQA_CI_DISPOSABLE_POSTGRES: '1'
+    steps:
+      - checkout
+      - run:
+          name: Prepare JDK 17 and Android SDK 36.1
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y openjdk-17-jdk-headless postgresql-client zstd jq
+            sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+            test -n "$sdk"
+            (set +o pipefail; yes | sdkmanager --sdk_root="$sdk" --licenses)
+            sdkmanager --sdk_root="$sdk" 'platforms;android-36' 'platforms;android-36.1' 'build-tools;36.0.0'
+            printf '%s\n' 'export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64' 'export PATH="$JAVA_HOME/bin:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: Build, scan and test without GitHub Actions
+          command: timeout 45m bash scripts/ci/verify.sh
+          no_output_timeout: 15m
+      - run:
+          name: Collect JVM test reports
+          when: always
+          command: |
+            mkdir -p build/ci-evidence/test-results
+            find . -path './build/ci-evidence' -prune -o -type f -path '*/build/test-results/*/*.xml' -print0 | while IFS= read -r -d '' file; do
+              cp --parents "$file" build/ci-evidence/test-results/
+            done
+      - store_test_results:
+          path: build/ci-evidence/test-results
+      - store_artifacts:
+          path: build/ci-evidence
+          destination: verification
+
+workflows:
+  independent-quality-gate:
+    jobs:
+      - rtiqa-global-verification

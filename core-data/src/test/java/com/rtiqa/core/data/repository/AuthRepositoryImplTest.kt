@@ -122,6 +122,39 @@ class AuthRepositoryImplTest {
         override suspend fun getAcademicClasses(): Response<List<AcademicClassDto>> {
             throw NotImplementedError()
         }
+        override suspend fun updateChildSafety(dto: com.rtiqa.core.network.api.NetworkChildSafetyDto): Response<com.rtiqa.core.network.api.NetworkChildSafetyDto> =
+            error("Unexpected API call: updateChildSafety")
+
+        override suspend fun exportUserData(): Response<com.rtiqa.core.network.api.NetworkUserDataExportDto> =
+            error("Unexpected API call: exportUserData")
+
+        override suspend fun deleteUserAccount(): Response<com.rtiqa.core.network.api.NetworkDeleteAccountResponseDto> =
+            error("Unexpected API call: deleteUserAccount")
+
+        override suspend fun generateAiGuidance(request: com.rtiqa.core.network.api.NetworkAiGenerateRequest): Response<com.rtiqa.core.network.api.NetworkAiGenerateResponse> =
+            error("Unexpected API call: generateAiGuidance")
+
+        override suspend fun getTournaments(scope: String?, category: String?, status: String?): Response<List<com.rtiqa.core.network.api.NetworkTournamentDto>> =
+            error("Unexpected API call: getTournaments")
+
+        override suspend fun getTournament(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentDto> =
+            error("Unexpected API call: getTournament")
+
+        override suspend fun getTournamentQuestions(tournamentId: String): Response<List<com.rtiqa.core.network.api.NetworkTournamentQuestionDto>> =
+            error("Unexpected API call: getTournamentQuestions")
+
+        override suspend fun registerForTournament(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentRegisterResponseDto> =
+            error("Unexpected API call: registerForTournament")
+
+        override suspend fun submitTournamentAnswers(tournamentId: String, request: com.rtiqa.core.network.api.NetworkTournamentSubmitRequestDto): Response<com.rtiqa.core.network.api.NetworkTournamentSubmitResponseDto> =
+            error("Unexpected API call: submitTournamentAnswers")
+
+        override suspend fun getTournamentLeaderboard(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentLeaderboardDto> =
+            error("Unexpected API call: getTournamentLeaderboard")
+
+        override suspend fun getTournamentCertificate(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentCertificateDto> =
+            error("Unexpected API call: getTournamentCertificate")
+
     }
 
     private class DynamicFakeUserProfileDao : UserProfileDao {

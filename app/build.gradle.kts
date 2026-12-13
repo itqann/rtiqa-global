@@ -17,18 +17,19 @@ android {
     applicationId = "com.aistudio.rtiqa.edu"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = System.getenv("RTIQA_VERSION_CODE")?.toInt()?.also { require(it > 0) } ?: 1
+    versionName = System.getenv("RTIQA_VERSION_NAME")?.removePrefix("v") ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   signingConfigs {
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    getByName("debug") {
+      // Preserve existing local debug installations; clean CI uses AGP's default key.
+      val localDebugKeystore = rootProject.file("debug.keystore")
+      if (localDebugKeystore.isFile) {
+        storeFile = localDebugKeystore
+      }
     }
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
@@ -40,9 +41,6 @@ android {
   }
 
   buildTypes {
-    debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
-    }
     release {
       isCrunchPngs = false
       isMinifyEnabled = false

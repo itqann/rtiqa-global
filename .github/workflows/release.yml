@@ -7,7 +7,7 @@ on:
 
 jobs:
   publish-release:
-    name: Build & Publish GitHub Production Release
+    name: Build & Publish GitHub Release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -34,15 +34,25 @@ jobs:
             echo "Configure STORE_PASSWORD, KEY_PASSWORD, ANDROID_KEYSTORE_BASE64, and UNUSED_VAR in GitHub Secrets."
             exit 1
           fi
-          echo "$UNUSED_VAR" | base64 --decode > app/unused_services.json
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > ${RUNNER_TEMP}/rtiqa-release.keystore
+          umask 077
+          printf '%s' "$UNUSED_VAR" | base64 --decode > app/unused_services.json
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/rtiqa-release.keystore"
+
+      - name: Build and Test Ktor Backend
+        run: bash ./gradlew -p deploy/ktor-starter build --stacktrace
+
+      - name: Validate Android and Run Tests
+        run: |
+          bash ./gradlew testDebugUnitTest lintDebug --stacktrace
 
       - name: Build Release Bundles & APKs
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ runner.temp }}/rtiqa-release.keystore
-        run: bash ./gradlew assembleRelease --stacktrace
+          RTIQA_VERSION_NAME: ${{ github.ref_name }}
+          RTIQA_VERSION_CODE: ${{ github.run_number }}
+        run: bash ./gradlew assembleRelease bundleRelease --stacktrace
 
       - name: Generate Changelog Notes
         id: changelog
@@ -53,7 +63,7 @@ jobs:
         with:
           name: RTIQA Release ${{ steps.changelog.outputs.RELEASE_TAG }}
           body: |
-            ## 🚀 RTIQA Production Release ${{ steps.changelog.outputs.RELEASE_TAG }}
+            ## 🚀 RTIQA Release ${{ steps.changelog.outputs.RELEASE_TAG }}
             
             ### Highlights
             - Enhanced AI Tutor contextual reasoning engine
@@ -62,9 +72,11 @@ jobs:
             
             Please see [CHANGELOG.md](CHANGELOG.md) for full release details.
           draft: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
           files: |
             app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
             deploy/ktor-starter/build/libs/*.jar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -73,4 +85,4 @@ jobs:
         if: always()
         run: |
           rm -f app/unused_services.json
-          rm -f ${RUNNER_TEMP}/rtiqa-release.keystore
+          rm -f "${RUNNER_TEMP}/rtiqa-release.keystore"

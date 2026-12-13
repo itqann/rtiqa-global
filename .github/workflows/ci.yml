@@ -34,17 +34,49 @@ jobs:
       - name: Build Debug APK
         run: bash ./gradlew assembleDebug --stacktrace
 
+      - name: Verify Debug APK Signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [[ -z "$sdk_root" || ! -d "$sdk_root/build-tools" ]]; then
+            echo "::error::Android SDK build-tools are unavailable"
+            exit 1
+          fi
+          apksigner="$(find "$sdk_root/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          if [[ ! -x "$apksigner" || ! -s "$apk" ]]; then
+            echo "::error::APK or Android signature verifier is missing"
+            exit 1
+          fi
+          "$apksigner" verify --verbose "$apk"
+
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v7
         with:
           name: rtiqa-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
+          if-no-files-found: error
 
   backend-build:
     name: Build Ktor Backend Service
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: rtiqa_integration
+          POSTGRES_USER: rtiqa_test
+          POSTGRES_PASSWORD: rtiqa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rtiqa_test -d rtiqa_integration"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: Checkout Code Repository
         uses: actions/checkout@v7
@@ -57,4 +89,5 @@ jobs:
           cache: 'gradle'
 
       - name: Build Ktor Microservice Gateway
-        run: bash ./gradlew -p deploy/ktor-starter build --stacktrace
+        run: bash ./gradlew -p deploy/ktor-starter build postgresIntegrationTest --stacktrace
+

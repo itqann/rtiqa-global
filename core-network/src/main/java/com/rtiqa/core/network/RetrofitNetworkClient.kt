@@ -48,16 +48,22 @@ object RetrofitNetworkClient {
             .build()
     }
 
+    @Volatile
+    var activeApiService: RtiqaApiService? = null
+        private set
+
     fun createApiService(
         okHttpClient: OkHttpClient,
         moshi: Moshi = createMoshi(),
         baseUrl: String = DEFAULT_BASE_URL
     ): RtiqaApiService {
-        return Retrofit.Builder()
+        val service = Retrofit.Builder()
             .baseUrl(baseUrl)
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
             .create(RtiqaApiService::class.java)
+        activeApiService = service
+        return service
     }
 }

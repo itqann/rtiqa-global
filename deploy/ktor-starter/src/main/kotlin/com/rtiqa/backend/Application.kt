@@ -8,6 +8,8 @@ import com.rtiqa.backend.gradebook.gradebookRoutes
 import com.rtiqa.backend.config.DatabaseConfig
 import com.rtiqa.backend.config.SupabaseConfig
 import com.rtiqa.backend.database.DatabaseFactory
+import com.rtiqa.backend.sync.userSyncRoutes
+import com.rtiqa.backend.tournaments.tournamentRoutes
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
@@ -54,6 +56,7 @@ fun Application.module() {
             prettyPrint = true
             isLenient = true
             ignoreUnknownKeys = true
+            encodeDefaults = true
         })
     }
     
@@ -96,5 +99,7 @@ fun Application.module() {
         authRoutes(authClient)
         courseRoutes()
         gradebookRoutes()
+        userSyncRoutes()
+        tournamentRoutes()
     }
 }

@@ -16,6 +16,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.net.URI
 import java.net.http.HttpClient
@@ -30,29 +32,43 @@ private val logger = LoggerFactory.getLogger("UserSyncRoutes")
 fun Route.userSyncRoutes(
     userSyncRepository: UserSyncRepository = UserSyncRepository(),
     authProvider: String = "auth-jwt",
-    transactionRunner: (suspend (suspend (Connection) -> Any?) -> Any?)? = null
+    transactionRunner: (suspend (suspend (Connection) -> Any?) -> Any?)? = null,
+    aiGenerator: suspend (AiGenerateRequest) -> String = { request ->
+        withContext(Dispatchers.IO) { requestGeminiServerSide(request.prompt, request.isArabic, request.context) }
+    }
 ) {
     val runTransaction: suspend (suspend (Connection) -> Any?) -> Any? =
         transactionRunner ?: { block -> DatabaseFactory.transaction(block) }
 
     // 1. AI Assistant Generation (Server-Side Proxy - protects GEMINI_API_KEY from APK/client exposure)
-    route("/api/v1/ai") {
+    val aiBudget = AiRequestBudget()
+    authenticate(authProvider) {
+      route("/api/v1/ai") {
         post("/generate") {
+            val userId = extractUserId(call)
+            if (userId == null) {
+                call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Authentication required"))
+                return@post
+            }
             val request = try {
                 call.receiveNullable<AiGenerateRequest>()
             } catch (e: Exception) {
                 null
             }
 
-            if (request == null || request.prompt.isBlank()) {
+            if (request == null || request.prompt.isBlank() || request.prompt.length > 4000 || (request.context?.length ?: 0) > 4000) {
                 call.respond(
                     HttpStatusCode.BadRequest,
-                    mapOf("error" to "Prompt is required and cannot be blank")
+                    mapOf("error" to "Prompt must be nonblank and prompt/context must not exceed 4000 characters each")
                 )
                 return@post
             }
 
-            val resultText = requestGeminiServerSide(request.prompt, request.isArabic, request.context)
+            if (!aiBudget.tryAcquire(userId)) {
+                call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "AI request limit reached"))
+                return@post
+            }
+            val resultText = aiGenerator(request)
             call.respond(
                 HttpStatusCode.OK,
                 AiGenerateResponse(
@@ -64,8 +80,10 @@ fun Route.userSyncRoutes(
         }
     }
 
+    }
+
     // 2. User Synchronization, Privacy, Child Protection & Account Lifecycle
-    authenticate(authProvider, optional = true) {
+    authenticate(authProvider) {
         route("/api/v1/user") {
 
             // GET /api/v1/user/profile
@@ -74,7 +92,7 @@ fun Route.userSyncRoutes(
                 if (userId == null) {
                     call.respond(
                         HttpStatusCode.Unauthorized,
-                        mapOf("error" to "User identity missing or invalid. Provide Authorization header or X-User-Id.")
+                        mapOf("error" to "Authentication required.")
                     )
                     return@get
                 }
@@ -87,19 +105,7 @@ fun Route.userSyncRoutes(
                     if (profile != null) {
                         call.respond(HttpStatusCode.OK, profile)
                     } else {
-                        // Return lightweight guest profile if not registered in DB
-                        call.respond(
-                            HttpStatusCode.OK,
-                            UserProfileResponseDto(
-                                userId = userId.toString(),
-                                email = "guest-$userId@rtiqa.global",
-                                name = "Rtiqa Explorer",
-                                avatarUrl = null,
-                                totalXp = 0,
-                                streakDays = 1,
-                                childSafety = ChildSafetyDto()
-                            )
-                        )
+                        call.respond(HttpStatusCode.NotFound, mapOf("error" to "User profile not found"))
                     }
                 } catch (e: Exception) {
                     logger.error("Failed to fetch profile for $userId", e)
@@ -135,12 +141,21 @@ fun Route.userSyncRoutes(
                     return@put
                 }
 
+                if (!safetyDto.isChildMode || safetyDto.parentConsentVerified || safetyDto.contentFilterLevel != "STRICT" || safetyDto.maxDailyMinutes !in 5..60) {
+                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Only stricter child protection settings are accepted without verified guardian authorization"))
+                    return@put
+                }
+
                 try {
                     val updated = runTransaction { conn ->
                         userSyncRepository.updateChildSafety(conn, userId, safetyDto)
                     } as? ChildSafetyDto
 
-                    call.respond(HttpStatusCode.OK, updated ?: safetyDto)
+                    if (updated == null) {
+                        call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Child safety settings were not saved"))
+                    } else {
+                        call.respond(HttpStatusCode.OK, updated)
+                    }
                 } catch (e: Exception) {
                     logger.error("Failed to update child safety for $userId", e)
                     call.respond(
@@ -194,31 +209,20 @@ fun Route.userSyncRoutes(
                     return@delete
                 }
 
-                try {
-                    val success = runTransaction { conn ->
-                        userSyncRepository.deleteUserAccount(conn, userId)
-                    } as? Boolean ?: true
-
-                    call.respond(
-                        HttpStatusCode.OK,
-                        DeleteAccountResponseDto(
-                            success = success,
-                            message = "Account and all personal learning records permanently deleted."
-                        )
-                    )
-                } catch (e: Exception) {
-                    logger.error("Failed to delete user account $userId", e)
-                    call.respond(
-                        HttpStatusCode.InternalServerError,
-                        mapOf("error" to "Failed to delete user account")
-                    )
-                }
+                // Full deletion requires verified identity-provider removal and session revocation.
+                // Do not report success or partially delete application records before that workflow exists.
+                call.respond(HttpStatusCode.ServiceUnavailable, DeleteAccountResponseDto(false, "Account deletion is not yet available; contact support for a verified deletion request."))
             }
         }
 
         // POST /api/v1/sync (Offline Sync Engine)
         route("/api/v1/sync") {
             post {
+                val userId = extractUserId(call)
+                if (userId == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Authentication required"))
+                    return@post
+                }
                 val payload = try {
                     call.receiveNullable<SyncPayloadDto>()
                 } catch (e: Exception) {
@@ -233,9 +237,17 @@ fun Route.userSyncRoutes(
                     return@post
                 }
 
+                if (!isUUID(payload.userId) || UUID.fromString(payload.userId) != userId) {
+                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Sync identity does not match the authenticated account"))
+                    return@post
+                }
+                if (payload.progressUpdates.size > 100) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Too many sync updates"))
+                    return@post
+                }
                 try {
                     val response = runTransaction { conn ->
-                        userSyncRepository.processSyncPayload(conn, payload)
+                        userSyncRepository.processSyncPayload(conn, payload.copy(userId = userId.toString()))
                     } as? SyncResponseDto
 
                     if (response != null) {
@@ -259,19 +271,30 @@ fun Route.userSyncRoutes(
 }
 
 private fun extractUserId(call: ApplicationCall): UUID? {
-    val jwtSub = call.principal<JWTPrincipal>()?.payload?.subject
-    if (jwtSub != null && isUUID(jwtSub)) {
-        return UUID.fromString(jwtSub)
+    val subject = call.principal<JWTPrincipal>()?.payload?.subject
+    return if (isUUID(subject)) UUID.fromString(subject) else null
+}
+
+/** Bounded per-instance guard; deployment also needs a shared quota across replicas. */
+private class AiRequestBudget {
+    private var window = System.nanoTime()
+    private var total = 0
+    private val counts = mutableMapOf<UUID, Int>()
+
+    @Synchronized
+    fun tryAcquire(userId: UUID): Boolean {
+        val now = System.nanoTime()
+        if (now - window >= 60_000_000_000L) {
+            window = now
+            total = 0
+            counts.clear()
+        }
+        val used = counts[userId] ?: 0
+        if (used >= 6 || total >= 60) return false
+        counts[userId] = used + 1
+        total++
+        return true
     }
-    val headerUser = call.request.headers["X-User-Id"]
-    if (headerUser != null && isUUID(headerUser)) {
-        return UUID.fromString(headerUser)
-    }
-    val queryUser = call.request.queryParameters["userId"]
-    if (queryUser != null && isUUID(queryUser)) {
-        return UUID.fromString(queryUser)
-    }
-    return null
 }
 
 private fun requestGeminiServerSide(prompt: String, isArabic: Boolean, context: String?): String {

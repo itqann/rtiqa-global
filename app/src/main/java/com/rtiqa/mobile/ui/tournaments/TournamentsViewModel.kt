@@ -7,6 +7,7 @@ import com.rtiqa.core.network.api.NetworkTournamentCertificateDto
 import com.rtiqa.core.network.api.NetworkTournamentSubmitRequestDto
 import com.rtiqa.core.network.api.NetworkTournamentSubmitResponseDto
 import com.rtiqa.core.network.api.RtiqaApiService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,17 +79,13 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Network unavailable or offline fallback
             }
 
-            // Seeded fallback tournaments for offline learning resilience
-            _uiState.update {
-                it.copy(
-                    tournaments = getFallbackTournaments(),
-                    isLoading = false
-                )
-            }
+            _uiState.update { it.copy(tournaments = emptyList(), isLoading = false, errorMessage = "Tournament service unavailable") }
         }
     }
 
@@ -109,7 +106,11 @@ class TournamentsViewModel(
                 timeRemainingSeconds = tournament.durationMinutes * 60,
                 selectedAnswers = emptyMap(),
                 currentQuestionIndex = 0,
-                submissionResult = null
+                submissionResult = null,
+                questions = emptyList(),
+                leaderboard = emptyList(),
+                activeCertificate = null,
+                errorMessage = null
             )
         }
         loadQuestions(tournament.id)
@@ -138,12 +139,14 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Offline questions fallback
             }
 
             _uiState.update {
-                it.copy(questions = getFallbackQuestions(tournamentId))
+                it.copy(questions = emptyList(), errorMessage = "Tournament questions unavailable")
             }
         }
     }
@@ -154,22 +157,18 @@ class TournamentsViewModel(
                 val service = apiService
                 if (service != null) {
                     val response = service.registerForTournament(tournamentId)
-                    if (response.isSuccessful) {
+                    if (response.isSuccessful && response.body()?.success == true) {
                         onRegistered()
                         loadTournaments()
                         return@launch
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Local registration simulation
             }
-            onRegistered()
-            _uiState.update { state ->
-                val updated = state.tournaments.map {
-                    if (it.id == tournamentId) it.copy(isRegistered = true, userStatus = "REGISTERED") else it
-                }
-                state.copy(tournaments = updated)
-            }
+            _uiState.update { it.copy(errorMessage = "Registration could not be confirmed") }
         }
     }
 
@@ -198,7 +197,8 @@ class TournamentsViewModel(
         onSubmitted: (Int, Int, String?) -> Unit
     ) {
         val tournId = _uiState.value.activeTournament?.id ?: return
-        _uiState.update { it.copy(isSubmitting = true) }
+        if (_uiState.value.isSubmitting || _uiState.value.questions.isEmpty() || _uiState.value.submissionResult != null) return
+        _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
 
         viewModelScope.launch {
             try {
@@ -209,7 +209,7 @@ class TournamentsViewModel(
                         timeTakenSeconds = timeTakenSeconds
                     )
                     val response = service.submitTournamentAnswers(tournId, req)
-                    if (response.isSuccessful && response.body() != null) {
+                    if (response.isSuccessful && response.body()?.success == true) {
                         val body = response.body()!!
                         _uiState.update {
                             it.copy(isSubmitting = false, submissionResult = body)
@@ -219,32 +219,13 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Offline fallback evaluation
             }
 
-            // Local fallback calculation if offline
-            val count = _uiState.value.selectedAnswers.size
-            val fallbackScore = count * 20
-            val fallbackResult = NetworkTournamentSubmitResponseDto(
-                success = true,
-                tournamentId = tournId,
-                score = fallbackScore,
-                maxScore = 100,
-                correctCount = count,
-                totalQuestions = _uiState.value.questions.size.coerceAtLeast(5),
-                timeTakenSeconds = timeTakenSeconds,
-                rank = 1,
-                xpEarned = 500,
-                coinsEarned = 50,
-                badgeEarned = "badge_tournament_champion",
-                certificateId = "RTIQA-LOCAL-CERT-$tournId",
-                message = "Completed in offline mode. Official cloud ranking queued."
-            )
-            _uiState.update {
-                it.copy(isSubmitting = false, submissionResult = fallbackResult)
-            }
-            onSubmitted(500, 50, fallbackResult.certificateId)
+            _uiState.update { it.copy(isSubmitting = false, errorMessage = "Official submission not confirmed") }
         }
     }
 
@@ -270,19 +251,13 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Offline fallback
             }
 
-            _uiState.update {
-                it.copy(
-                    leaderboard = listOf(
-                        LeaderboardItem(1, "البطل الصغير #1", true, 100, 140, "badge_gold_cup", false),
-                        LeaderboardItem(2, "نورة السالم", false, 95, 175, "badge_silver_cup", false),
-                        LeaderboardItem(3, "عمر الفاروق", false, 90, 190, "badge_bronze_cup", false)
-                    )
-                )
-            }
+            _uiState.update { it.copy(leaderboard = emptyList(), errorMessage = "Leaderboard unavailable") }
         }
     }
 
@@ -296,6 +271,8 @@ class TournamentsViewModel(
                         _uiState.update { it.copy(activeCertificate = response.body()) }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Fallback
             }
@@ -306,71 +283,4 @@ class TournamentsViewModel(
         _uiState.update { it.copy(activeCertificate = null) }
     }
 
-    private fun getFallbackTournaments(): List<TournamentItem> = listOf(
-        TournamentItem(
-            id = "00000000-0000-0000-0001-000000000001",
-            slug = "global-math-olympiad-2026",
-            titleAr = "أولمبياد رتقاء العالمي للرياضيات الذهنية 2026",
-            titleEn = "Rtiqa Global Mental Math Olympiad 2026",
-            descriptionAr = "منافسة دولية كبرى في الحساب الذهني وسرعة البديهة والأنماط الرقمية للمتعلمين حول العالم.",
-            descriptionEn = "Premier international championship in mental math speed, numerical agility, and logic patterns.",
-            scope = TournamentScope.GLOBAL,
-            category = TournamentCategory.MATH,
-            status = TournamentStatus.ACTIVE,
-            durationMinutes = 15,
-            totalQuestions = 5,
-            rewardXp = 750,
-            rewardCoins = 75,
-            badgeId = "badge_olympiad_math_2026"
-        ),
-        TournamentItem(
-            id = "00000000-0000-0000-0001-000000000002",
-            slug = "national-ai-logic-cup-2026",
-            titleAr = "كأس المنطق والذكاء الاصطناعي الوطني",
-            titleEn = "National AI & Logic Thinking Cup",
-            descriptionAr = "بطولة وطنية في التفكير الخوارزمي، حل المشكلات المعقدة، وأساسيات الذكاء الاصطناعي.",
-            descriptionEn = "Championship in algorithmic deduction, complex problem-solving, and AI fundamentals.",
-            scope = TournamentScope.NATIONAL,
-            category = TournamentCategory.AI_CODING,
-            status = TournamentStatus.ACTIVE,
-            durationMinutes = 20,
-            totalQuestions = 3,
-            rewardXp = 600,
-            rewardCoins = 60,
-            badgeId = "badge_ai_logic_cup_2026"
-        )
-    )
-
-    private fun getFallbackQuestions(tournamentId: String): List<TournamentQuestion> = listOf(
-        TournamentQuestion(
-            id = "00000000-0000-0000-0002-000000000001",
-            tournamentId = tournamentId,
-            questionIndex = 1,
-            promptAr = "ما ناتج العملية: 147 + 258؟",
-            promptEn = "What is the result of: 147 + 258?",
-            optionsAr = listOf("395", "405", "415", "407"),
-            optionsEn = listOf("395", "405", "415", "407"),
-            points = 20
-        ),
-        TournamentQuestion(
-            id = "00000000-0000-0000-0002-000000000002",
-            tournamentId = tournamentId,
-            questionIndex = 2,
-            promptAr = "ما هو العدد التالي في المتتالية: 3، 6، 12، 24، ...؟",
-            promptEn = "What is the next number in the sequence: 3, 6, 12, 24, ...?",
-            optionsAr = listOf("36", "48", "30", "42"),
-            optionsEn = listOf("36", "48", "30", "42"),
-            points = 20
-        ),
-        TournamentQuestion(
-            id = "00000000-0000-0000-0002-000000000003",
-            tournamentId = tournamentId,
-            questionIndex = 3,
-            promptAr = "إذا كان سعر 4 كتب يساوي 80 ريالاً، فما سعر 7 كتب من نفس النوع؟",
-            promptEn = "If 4 books cost 80 coins, how much do 7 books of the same type cost?",
-            optionsAr = listOf("120", "140", "150", "160"),
-            optionsEn = listOf("120", "140", "150", "160"),
-            points = 20
-        )
-    )
 }

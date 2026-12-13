@@ -1,5 +1,7 @@
 package com.rtiqa.backend.tournaments
 
+import com.rtiqa.backend.auth.signedTestJwt
+import com.rtiqa.backend.auth.testBearer
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -199,11 +201,7 @@ class TournamentRoutesTest {
                 encodeDefaults = true
             })
         }
-        install(Authentication) {
-            provider("auth-jwt") {
-                authenticate { }
-            }
-        }
+        install(Authentication) { signedTestJwt() }
 
         routing {
             tournamentRoutes(
@@ -218,7 +216,9 @@ class TournamentRoutesTest {
     fun testListTournaments() = testApplication {
         application { testTournamentModule() }
 
-        val response = client.get("/api/v1/tournaments")
+        val response = client.get("/api/v1/tournaments") {
+            header(HttpHeaders.Authorization, testBearer(UUID.randomUUID()))
+        }
         assertEquals(HttpStatusCode.OK, response.status)
         val body = response.bodyAsText()
         assertTrue(body.contains("global-math-olympiad-2026"))
@@ -228,7 +228,9 @@ class TournamentRoutesTest {
     fun testGetTournamentDetails() = testApplication {
         application { testTournamentModule() }
 
-        val response = client.get("/api/v1/tournaments/$seedTournamentId")
+        val response = client.get("/api/v1/tournaments/$seedTournamentId") {
+            header(HttpHeaders.Authorization, testBearer(UUID.randomUUID()))
+        }
         assertEquals(HttpStatusCode.OK, response.status)
         val body = response.bodyAsText()
         assertTrue(body.contains(seedTournamentId))
@@ -239,7 +241,18 @@ class TournamentRoutesTest {
     fun testGetTournamentQuestionsHidesAnswers() = testApplication {
         application { testTournamentModule() }
 
-        val response = client.get("/api/v1/tournaments/$seedTournamentId/questions")
+        val userId = UUID.randomUUID()
+        val denied = client.get("/api/v1/tournaments/$seedTournamentId/questions") {
+            header(HttpHeaders.Authorization, testBearer(userId))
+        }
+        assertEquals(HttpStatusCode.Forbidden, denied.status)
+        val registered = client.post("/api/v1/tournaments/$seedTournamentId/register") {
+            header(HttpHeaders.Authorization, testBearer(userId))
+        }
+        assertEquals(HttpStatusCode.OK, registered.status)
+        val response = client.get("/api/v1/tournaments/$seedTournamentId/questions") {
+            header(HttpHeaders.Authorization, testBearer(userId))
+        }
         assertEquals(HttpStatusCode.OK, response.status)
         val body = response.bodyAsText()
         assertTrue(body.contains("optionsAr"))
@@ -254,7 +267,7 @@ class TournamentRoutesTest {
 
         // 1. Register
         val regResponse = client.post("/api/v1/tournaments/$seedTournamentId/register") {
-            header("X-User-Id", testUserId.toString())
+            header(HttpHeaders.Authorization, testBearer(testUserId))
         }
         assertEquals(HttpStatusCode.OK, regResponse.status)
         val regBody = regResponse.bodyAsText()
@@ -272,7 +285,7 @@ class TournamentRoutesTest {
         """.trimIndent()
 
         val submitResponse = client.post("/api/v1/tournaments/$seedTournamentId/submit") {
-            header("X-User-Id", testUserId.toString())
+            header(HttpHeaders.Authorization, testBearer(testUserId))
             contentType(ContentType.Application.Json)
             setBody(submitPayload)
         }
@@ -283,7 +296,7 @@ class TournamentRoutesTest {
 
         // 3. Prevent duplicate submission / anti-cheat replay
         val replayResponse = client.post("/api/v1/tournaments/$seedTournamentId/submit") {
-            header("X-User-Id", testUserId.toString())
+            header(HttpHeaders.Authorization, testBearer(testUserId))
             contentType(ContentType.Application.Json)
             setBody(submitPayload)
         }
@@ -293,7 +306,7 @@ class TournamentRoutesTest {
 
         // 4. Fetch Leaderboard
         val lbResponse = client.get("/api/v1/tournaments/$seedTournamentId/leaderboard") {
-            header("X-User-Id", testUserId.toString())
+            header(HttpHeaders.Authorization, testBearer(testUserId))
         }
         assertEquals(HttpStatusCode.OK, lbResponse.status)
         val lbBody = lbResponse.bodyAsText()
@@ -301,7 +314,7 @@ class TournamentRoutesTest {
 
         // 5. Fetch Certificate
         val certResponse = client.get("/api/v1/tournaments/$seedTournamentId/certificate") {
-            header("X-User-Id", testUserId.toString())
+            header(HttpHeaders.Authorization, testBearer(testUserId))
         }
         assertEquals(HttpStatusCode.OK, certResponse.status)
         val certBody = certResponse.bodyAsText()
@@ -322,17 +335,17 @@ class TournamentRoutesTest {
 
         // Register and submit
         client.post("/api/v1/tournaments/$seedTournamentId/register") {
-            header("X-User-Id", childUserId.toString())
+            header(HttpHeaders.Authorization, testBearer(childUserId))
         }
         client.post("/api/v1/tournaments/$seedTournamentId/submit") {
-            header("X-User-Id", childUserId.toString())
+            header(HttpHeaders.Authorization, testBearer(childUserId))
             contentType(ContentType.Application.Json)
             setBody("""{"answers": {"$seedQuestion1Id": 1}, "timeTakenSeconds": 120}""")
         }
 
         // Leaderboard check
         val lbResponse = client.get("/api/v1/tournaments/$seedTournamentId/leaderboard") {
-            header("X-User-Id", childUserId.toString())
+            header(HttpHeaders.Authorization, testBearer(childUserId))
         }
         val lbBody = lbResponse.bodyAsText()
         // Must NOT leak "Private Child Name" or email
@@ -346,7 +359,9 @@ class TournamentRoutesTest {
     fun testInvalidTournamentIdReturnsBadRequest() = testApplication {
         application { testTournamentModule() }
 
-        val response = client.get("/api/v1/tournaments/not-a-valid-uuid")
+        val response = client.get("/api/v1/tournaments/not-a-valid-uuid") {
+            header(HttpHeaders.Authorization, testBearer(UUID.randomUUID()))
+        }
         assertEquals(HttpStatusCode.BadRequest, response.status)
     }
 
@@ -354,7 +369,9 @@ class TournamentRoutesTest {
     fun testUnauthorizedRegisterWhenNoUser() = testApplication {
         application { testTournamentModule() }
 
-        val response = client.post("/api/v1/tournaments/$seedTournamentId/register")
+        val response = client.post("/api/v1/tournaments/$seedTournamentId/register") {
+            header("X-User-Id", UUID.randomUUID().toString())
+        }
         assertEquals(HttpStatusCode.Unauthorized, response.status)
     }
 }

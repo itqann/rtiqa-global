@@ -481,7 +481,7 @@ fun RtiqaApp(
                                 appDiContainer.apiService.updateChildSafety(
                                     com.rtiqa.core.network.api.NetworkChildSafetyDto(
                                         isChildMode = enabled,
-                                        parentConsentVerified = true
+                                        parentConsentVerified = false
                                     )
                                 )
                             } catch (e: Exception) {
@@ -504,9 +504,14 @@ fun RtiqaApp(
                     onDeleteAccount = {
                         scope.launch {
                             try {
-                                appDiContainer.apiService.deleteUserAccount()
+                                val response = appDiContainer.apiService.deleteUserAccount()
+                                if (!response.isSuccessful || response.body()?.success != true) {
+                                    android.util.Log.w("RtiqaNavGraph", "Account deletion was not confirmed")
+                                    return@launch
+                                }
                             } catch (e: Exception) {
-                                android.util.Log.w("RtiqaNavGraph", "Account delete request: ${e.message}")
+                                android.util.Log.w("RtiqaNavGraph", "Account deletion was not confirmed")
+                                return@launch
                             }
                             appDiContainer.authRepository.logout()
                             navController.navigate("welcome") {
@@ -868,7 +873,8 @@ fun RtiqaApp(
             }
 
             composable("tournament_play") {
-                val tournamentsViewModel: com.rtiqa.mobile.ui.tournaments.TournamentsViewModel = viewModel()
+                val hubEntry = remember { navController.getBackStackEntry("tournaments_hub") }
+                val tournamentsViewModel: com.rtiqa.mobile.ui.tournaments.TournamentsViewModel = viewModel(viewModelStoreOwner = hubEntry)
                 com.rtiqa.mobile.ui.tournaments.TournamentPlayScreen(
                     viewModel = tournamentsViewModel,
                     isArabic = isArabic,
@@ -882,7 +888,8 @@ fun RtiqaApp(
             }
 
             composable("tournament_leaderboard") {
-                val tournamentsViewModel: com.rtiqa.mobile.ui.tournaments.TournamentsViewModel = viewModel()
+                val hubEntry = remember { navController.getBackStackEntry("tournaments_hub") }
+                val tournamentsViewModel: com.rtiqa.mobile.ui.tournaments.TournamentsViewModel = viewModel(viewModelStoreOwner = hubEntry)
                 com.rtiqa.mobile.ui.tournaments.TournamentLeaderboardScreen(
                     viewModel = tournamentsViewModel,
                     isArabic = isArabic,

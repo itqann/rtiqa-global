@@ -76,6 +76,14 @@ fun TournamentsHubScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
+            if (uiState.errorMessage != null) {
+                Text(
+                    if (isArabic) "تعذر تأكيد الاتصال بخدمة البطولات. حاول مجدداً." else "Tournament service could not confirm the request. Please try again.",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
+
             // Scope Filter Row
             LazyRow(
                 modifier = Modifier
@@ -306,7 +314,7 @@ fun TournamentCard(
                     ) {
                         Text(if (isArabic) "مكتملة (${tournament.userScore ?: 100} نقطة)" else "Completed", fontSize = 13.sp)
                     }
-                } else if (!tournament.isRegistered && tournament.status == TournamentStatus.UPCOMING) {
+                } else if (!tournament.isRegistered && tournament.status in setOf(TournamentStatus.UPCOMING, TournamentStatus.ACTIVE)) {
                     Button(
                         onClick = onRegister,
                         modifier = Modifier
@@ -315,7 +323,7 @@ fun TournamentCard(
                     ) {
                         Text(if (isArabic) "تسجيل في البطولة" else "Register", fontSize = 13.sp)
                     }
-                } else {
+                } else if (tournament.isRegistered && tournament.status == TournamentStatus.ACTIVE) {
                     Button(
                         onClick = onStart,
                         modifier = Modifier

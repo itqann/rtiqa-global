@@ -80,3 +80,24 @@ data class LeaderboardItem(
     val badgeId: String?,
     val isCurrentUser: Boolean
 )
+
+data class TournamentStageItem(
+    val id: String,
+    val tournamentId: String,
+    val stageName: String,
+    val stageIndex: Int,
+    val startTime: Long,
+    val endTime: Long,
+    val passingScore: Int,
+    val maxQualifiers: Int,
+    val isCurrent: Boolean
+) {
+    fun label(isArabic: Boolean): String = when (stageName.uppercase()) {
+        "QUALIFIER" -> if (isArabic) "مرحلة التأهيل 🏁" else "Qualifier 🏁"
+        "QUARTER_FINALS" -> if (isArabic) "ربع النهائي ⚡" else "Quarter-Finals ⚡"
+        "SEMI_FINALS" -> if (isArabic) "نصف النهائي 🔥" else "Semi-Finals 🔥"
+        "FINALS" -> if (isArabic) "النهائي الكبرى 🏆" else "Grand Finals 🏆"
+        else -> stageName
+    }
+}
+

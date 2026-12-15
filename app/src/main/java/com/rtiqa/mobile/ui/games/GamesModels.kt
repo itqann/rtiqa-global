@@ -3,7 +3,9 @@ package com.rtiqa.mobile.ui.games
 enum class GameType {
     MATH_SPEED,
     MEMORY_MATRIX,
-    LOGIC_PUZZLE
+    LOGIC_PUZZLE,
+    WORD_VOCAB,
+    SCIENCE_TRIVIA
 }
 
 enum class GameDifficulty(val displayNameAr: String, val displayNameEn: String, val xpMultiplier: Float) {

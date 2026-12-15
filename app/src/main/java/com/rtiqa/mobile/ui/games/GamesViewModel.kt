@@ -10,7 +10,8 @@ data class GamesUiState(
     val selectedDifficulty: GameDifficulty = GameDifficulty.MEDIUM,
     val totalXpEarnedToday: Int = 350,
     val completedGamesCount: Int = 4,
-    val recentScores: List<GameScoreRecord> = emptyList()
+    val recentScores: List<GameScoreRecord> = emptyList(),
+    val performanceProfile: LearnerPerformanceProfile = AdaptiveGameEngine.analyzePerformance(emptyList())
 )
 
 class GamesViewModel : ViewModel() {
@@ -29,10 +30,12 @@ class GamesViewModel : ViewModel() {
             xpEarned = xpEarned
         )
         _uiState.update { current ->
+            val updatedScores = listOf(record) + current.recentScores.take(9)
             current.copy(
                 totalXpEarnedToday = current.totalXpEarnedToday + xpEarned,
                 completedGamesCount = current.completedGamesCount + 1,
-                recentScores = listOf(record) + current.recentScores.take(9)
+                recentScores = updatedScores,
+                performanceProfile = AdaptiveGameEngine.analyzePerformance(updatedScores)
             )
         }
     }

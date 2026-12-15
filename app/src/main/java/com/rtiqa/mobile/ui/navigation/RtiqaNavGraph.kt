@@ -849,6 +849,22 @@ fun RtiqaApp(
                             onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
                         )
                     }
+                    com.rtiqa.mobile.ui.games.GameType.WORD_VOCAB -> {
+                        com.rtiqa.mobile.ui.games.WordGameScreen(
+                            difficulty = difficulty,
+                            isArabic = isArabic,
+                            onBack = { navController.popBackStack() },
+                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                        )
+                    }
+                    com.rtiqa.mobile.ui.games.GameType.SCIENCE_TRIVIA -> {
+                        com.rtiqa.mobile.ui.games.ScienceGameScreen(
+                            difficulty = difficulty,
+                            isArabic = isArabic,
+                            onBack = { navController.popBackStack() },
+                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                        )
+                    }
                 }
             }
 

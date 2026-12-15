@@ -126,8 +126,60 @@ class TournamentRoutesTest {
                 );
             """.trimIndent())
 
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS tournament_stages (
+                    id UUID PRIMARY KEY,
+                    tournament_id UUID NOT NULL,
+                    stage_name VARCHAR(50) NOT NULL,
+                    stage_index INT NOT NULL,
+                    start_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    end_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    passing_score INT NOT NULL DEFAULT 40,
+                    max_qualifiers INT NOT NULL DEFAULT 32,
+                    status VARCHAR(50) NOT NULL DEFAULT 'ACTIVE'
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS tournament_teams (
+                    id UUID PRIMARY KEY,
+                    tournament_id UUID NOT NULL,
+                    team_name VARCHAR(150) NOT NULL,
+                    captain_user_id UUID NOT NULL,
+                    status VARCHAR(50) NOT NULL DEFAULT 'REGISTERED',
+                    team_score INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS tournament_team_members (
+                    id UUID PRIMARY KEY,
+                    team_id UUID NOT NULL,
+                    user_id UUID NOT NULL,
+                    status VARCHAR(50) NOT NULL DEFAULT 'ACCEPTED',
+                    joined_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS tournament_appeals (
+                    id UUID PRIMARY KEY,
+                    tournament_id UUID NOT NULL,
+                    user_id UUID NOT NULL,
+                    question_id UUID,
+                    reason VARCHAR(1000) NOT NULL,
+                    status VARCHAR(50) NOT NULL DEFAULT 'PENDING',
+                    adjusted_points INT NOT NULL DEFAULT 0,
+                    reviewer_notes VARCHAR(1000),
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    resolved_at TIMESTAMP
+                );
+            """.trimIndent())
+
             // Seed tournament
             stmt.execute("""
+
                 INSERT INTO tournaments (
                     id, slug, title_ar, title_en, description_ar, description_en, scope, category, age_group, status, duration_minutes, total_questions, reward_xp, reward_coins, badge_id
                 ) VALUES (
@@ -181,8 +233,25 @@ class TournamentRoutesTest {
                     20
                 );
             """.trimIndent())
+
+            stmt.execute("""
+                INSERT INTO tournament_stages (
+                    id, tournament_id, stage_name, stage_index, start_time, end_time, passing_score, max_qualifiers, status
+                ) VALUES (
+                    '${UUID.randomUUID()}',
+                    '$seedTournamentId',
+                    'QUALIFIER',
+                    1,
+                    CURRENT_TIMESTAMP,
+                    CURRENT_TIMESTAMP,
+                    40,
+                    32,
+                    'ACTIVE'
+                );
+            """.trimIndent())
         }
     }
+
 
     @AfterEach
     fun tearDown() {
@@ -357,4 +426,144 @@ class TournamentRoutesTest {
         val response = client.post("/api/v1/tournaments/$seedTournamentId/register")
         assertEquals(HttpStatusCode.Unauthorized, response.status)
     }
+
+    @Test
+    fun testTeamRegistrationFlow() = testApplication {
+        val captainUserId = UUID.randomUUID()
+        val member1 = UUID.randomUUID()
+        val member2 = UUID.randomUUID()
+        application { testTournamentModule() }
+
+        val payload = """
+            {
+                "teamName": "صقور رتقاء",
+                "memberUserIds": ["$member1", "$member2"]
+            }
+        """.trimIndent()
+
+        val response = client.post("/api/v1/tournaments/$seedTournamentId/teams/register") {
+            header("X-User-Id", captainUserId.toString())
+            contentType(ContentType.Application.Json)
+            setBody(payload)
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("صقور رتقاء"))
+        assertTrue(body.contains("true"))
+    }
+
+    @Test
+    fun testStagesInspection() = testApplication {
+        application { testTournamentModule() }
+
+        val response = client.get("/api/v1/tournaments/$seedTournamentId/stages")
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("QUALIFIER"))
+    }
+
+    @Test
+    fun testPublicCertificateVerification() = testApplication {
+        val testUserId = UUID.randomUUID()
+        application { testTournamentModule() }
+
+        // Register and submit
+        client.post("/api/v1/tournaments/$seedTournamentId/register") {
+            header("X-User-Id", testUserId.toString())
+        }
+        val submitPayload = """
+            {
+                "answers": {
+                    "$seedQuestion1Id": 1,
+                    "$seedQuestion2Id": 1
+                },
+                "timeTakenSeconds": 150
+            }
+        """.trimIndent()
+        client.post("/api/v1/tournaments/$seedTournamentId/submit") {
+            header("X-User-Id", testUserId.toString())
+            contentType(ContentType.Application.Json)
+            setBody(submitPayload)
+        }
+
+        // Fetch certificate
+        val certResponse = client.get("/api/v1/tournaments/$seedTournamentId/certificate") {
+            header("X-User-Id", testUserId.toString())
+        }
+        assertEquals(HttpStatusCode.OK, certResponse.status)
+        val certBody = certResponse.bodyAsText()
+        val certIdRegex = """"certificateId":"([^"]+)"""".toRegex()
+        val certId = checkNotNull(certIdRegex.find(certBody)?.groupValues?.get(1))
+
+        // Public verification test
+        val verifyResponse = client.get("/api/v1/tournaments/verify-cert/$certId")
+        assertEquals(HttpStatusCode.OK, verifyResponse.status)
+        val verifyBody = verifyResponse.bodyAsText()
+        assertTrue(verifyBody.contains("\"isValid\":true") || verifyBody.contains("\"isValid\": true"))
+        assertTrue(verifyBody.contains("OFFICIALLY_VERIFIED_AUTHENTIC"))
+        assertTrue(verifyBody.contains("authenticityHash"))
+
+        // Verification of nonexistent cert returns 404
+        val nonExistentVerify = client.get("/api/v1/tournaments/verify-cert/RTIQA-FAKE-CERT-999")
+        assertEquals(HttpStatusCode.NotFound, nonExistentVerify.status)
+    }
+
+    @Test
+    fun testAppealsSubmission() = testApplication {
+        val testUserId = UUID.randomUUID()
+        application { testTournamentModule() }
+
+        val appealPayload = """
+            {
+                "questionId": "$seedQuestion1Id",
+                "reason": "There were two possible interpretations of the math phrasing."
+            }
+        """.trimIndent()
+
+        val response = client.post("/api/v1/tournaments/$seedTournamentId/appeals") {
+            header("X-User-Id", testUserId.toString())
+            contentType(ContentType.Application.Json)
+            setBody(appealPayload)
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("PENDING"))
+        assertTrue(body.contains("appealId"))
+    }
+
+    @Test
+    fun testParticipantWithdrawal() = testApplication {
+        val testUserId = UUID.randomUUID()
+        application { testTournamentModule() }
+
+        client.post("/api/v1/tournaments/$seedTournamentId/register") {
+            header("X-User-Id", testUserId.toString())
+        }
+
+        val withdrawResponse = client.post("/api/v1/tournaments/$seedTournamentId/withdraw") {
+            header("X-User-Id", testUserId.toString())
+        }
+        assertEquals(HttpStatusCode.OK, withdrawResponse.status)
+        val body = withdrawResponse.bodyAsText()
+        assertTrue(body.contains("true"))
+    }
+
+    @Test
+    fun testStageAdvancementAndDisqualification() = testApplication {
+        val testUserId = UUID.randomUUID()
+        application { testTournamentModule() }
+
+        // Stage advance
+        val advanceResponse = client.post("/api/v1/tournaments/$seedTournamentId/advance-stage?stageIndex=1")
+        assertEquals(HttpStatusCode.OK, advanceResponse.status)
+        val advanceBody = advanceResponse.bodyAsText()
+        assertTrue(advanceBody.contains("nextStageIndex"))
+
+        // Disqualify
+        val dqResponse = client.post("/api/v1/tournaments/$seedTournamentId/disqualify?targetUserId=$testUserId&reason=Tampering")
+        assertEquals(HttpStatusCode.OK, dqResponse.status)
+        val dqBody = dqResponse.bodyAsText()
+        assertTrue(dqBody.contains("disqualified"))
+    }
 }
+

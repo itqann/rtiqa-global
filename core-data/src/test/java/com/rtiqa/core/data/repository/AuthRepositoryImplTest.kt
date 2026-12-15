@@ -155,7 +155,31 @@ class AuthRepositoryImplTest {
         override suspend fun getTournamentCertificate(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentCertificateDto> =
             error("Unexpected API call: getTournamentCertificate")
 
+        override suspend fun getTournamentStages(tournamentId: String): Response<List<com.rtiqa.core.network.api.NetworkTournamentStageDto>> =
+            Response.success(emptyList())
+
+        override suspend fun registerTeam(tournamentId: String, request: com.rtiqa.core.network.api.NetworkTeamRegistrationRequestDto): Response<com.rtiqa.core.network.api.NetworkTeamRegistrationResponseDto> =
+            Response.success(com.rtiqa.core.network.api.NetworkTeamRegistrationResponseDto(true, "team-1", request.teamName, "Registered"))
+
+        override suspend fun getLearningPaths(discipline: String?): Response<List<com.rtiqa.core.network.api.NetworkLearningPathDto>> =
+            Response.success(emptyList())
+
+        override suspend fun getSmartRecommendations(): Response<List<com.rtiqa.core.network.api.NetworkLearningRecommendationDto>> =
+            Response.success(emptyList())
+
+        override suspend fun getUserSkillsMastery(): Response<List<com.rtiqa.core.network.api.NetworkSkillMasteryDto>> =
+            Response.success(emptyList())
+
+        override suspend fun toggleCourseBookmark(courseId: String): Response<com.rtiqa.core.network.api.NetworkBookmarkActionResponseDto> =
+            Response.success(com.rtiqa.core.network.api.NetworkBookmarkActionResponseDto(true, courseId, true, "Success"))
+
+        override suspend fun saveLearningResume(courseId: String, request: com.rtiqa.core.network.api.NetworkSaveResumeRequestDto): Response<Map<String, Boolean>> =
+            Response.success(mapOf("success" to true))
+
+        override suspend fun getLearningResume(courseId: String): Response<com.rtiqa.core.network.api.NetworkLearningResumeDto> =
+            Response.success(com.rtiqa.core.network.api.NetworkLearningResumeDto(courseId, "Course", "lesson-1", "Lesson 1", 0, 0f, 0L))
     }
+
 
     private class DynamicFakeUserProfileDao : UserProfileDao {
         val stateFlow = MutableStateFlow<UserProfileEntity?>(null)

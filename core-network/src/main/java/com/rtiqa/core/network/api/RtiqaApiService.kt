@@ -41,7 +41,13 @@ data class NetworkCourseDto(
     val difficulty: String,
     val totalModules: Int,
     val completedModules: Int,
-    val progressPercent: Float
+    val progressPercent: Float,
+    val titleEn: String? = null,
+    val descriptionEn: String? = null,
+    val targetAgeGroup: String = "ALL",
+    val discipline: String = "MATH",
+    val isBookmarked: Boolean = false,
+    val isOfflineDownloadable: Boolean = true
 )
 
 data class NetworkLessonDto(
@@ -52,7 +58,70 @@ data class NetworkLessonDto(
     val moduleOrder: Int,
     val estimatedMinutes: Int = 10,
     val isCompleted: Boolean = false,
-    val audioUrl: String? = null
+    val audioUrl: String? = null,
+    val titleEn: String? = null,
+    val contentEn: String? = null,
+    val lessonType: String = "INTERACTIVE",
+    val videoUrl: String? = null,
+    val interactivePayloadJson: String? = null,
+    val skillsGained: String? = null
+)
+
+data class NetworkLearningPathDto(
+    val id: String,
+    val titleAr: String,
+    val titleEn: String,
+    val descriptionAr: String,
+    val descriptionEn: String,
+    val targetDiscipline: String,
+    val targetLevel: String,
+    val targetAgeGroup: String,
+    val totalCourses: Int,
+    val estimatedTotalHours: Int,
+    val iconName: String = "school",
+    val status: String = "PUBLISHED",
+    val courses: List<NetworkCourseDto> = emptyList()
+)
+
+data class NetworkLearningResumeDto(
+    val courseId: String,
+    val courseTitle: String,
+    val lastLessonId: String,
+    val lastLessonTitle: String,
+    val lastPositionSeconds: Int,
+    val progressPercent: Float,
+    val updatedAt: Long
+)
+
+data class NetworkSaveResumeRequestDto(
+    val lastLessonId: String,
+    val lastPositionSeconds: Int = 0
+)
+
+data class NetworkLearningRecommendationDto(
+    val courseId: String,
+    val titleAr: String,
+    val titleEn: String,
+    val category: String,
+    val level: String,
+    val reasonAr: String,
+    val reasonEn: String,
+    val matchScore: Int
+)
+
+data class NetworkSkillMasteryDto(
+    val skillCode: String,
+    val skillNameAr: String,
+    val skillNameEn: String,
+    val discipline: String,
+    val masteryScore: Int
+)
+
+data class NetworkBookmarkActionResponseDto(
+    val success: Boolean,
+    val courseId: String,
+    val isBookmarked: Boolean,
+    val message: String
 )
 
 data class LessonCompletionResponseDto(
@@ -235,6 +304,44 @@ interface RtiqaApiService {
     suspend fun getTournamentCertificate(
         @Path("tournamentId") tournamentId: String
     ): Response<NetworkTournamentCertificateDto>
+
+    @GET("api/v1/tournaments/{tournamentId}/stages")
+    suspend fun getTournamentStages(
+        @Path("tournamentId") tournamentId: String
+    ): Response<List<NetworkTournamentStageDto>>
+
+    @POST("api/v1/tournaments/{tournamentId}/teams/register")
+    suspend fun registerTeam(
+        @Path("tournamentId") tournamentId: String,
+        @Body request: NetworkTeamRegistrationRequestDto
+    ): Response<NetworkTeamRegistrationResponseDto>
+
+    @GET("api/v1/courses/learning-paths")
+    suspend fun getLearningPaths(
+        @Query("discipline") discipline: String? = null
+    ): Response<List<NetworkLearningPathDto>>
+
+    @GET("api/v1/courses/recommendations")
+    suspend fun getSmartRecommendations(): Response<List<NetworkLearningRecommendationDto>>
+
+    @GET("api/v1/courses/skills-mastery")
+    suspend fun getUserSkillsMastery(): Response<List<NetworkSkillMasteryDto>>
+
+    @POST("api/v1/courses/{courseId}/bookmark")
+    suspend fun toggleCourseBookmark(
+        @Path("courseId") courseId: String
+    ): Response<NetworkBookmarkActionResponseDto>
+
+    @POST("api/v1/courses/{courseId}/resume")
+    suspend fun saveLearningResume(
+        @Path("courseId") courseId: String,
+        @Body request: NetworkSaveResumeRequestDto
+    ): Response<Map<String, Boolean>>
+
+    @GET("api/v1/courses/{courseId}/resume")
+    suspend fun getLearningResume(
+        @Path("courseId") courseId: String
+    ): Response<NetworkLearningResumeDto>
 }
 
 data class NetworkChildSafetyDto(
@@ -370,5 +477,30 @@ data class NetworkTournamentCertificateDto(
     val verificationUrl: String,
     val authenticityHash: String
 )
+
+data class NetworkTournamentStageDto(
+    val id: String,
+    val tournamentId: String,
+    val stageName: String,
+    val stageIndex: Int,
+    val startTime: Long,
+    val endTime: Long,
+    val passingScore: Int,
+    val maxQualifiers: Int,
+    val isCurrent: Boolean = false
+)
+
+data class NetworkTeamRegistrationRequestDto(
+    val teamName: String,
+    val memberUserIds: List<String> = emptyList()
+)
+
+data class NetworkTeamRegistrationResponseDto(
+    val success: Boolean,
+    val teamId: String,
+    val teamName: String,
+    val message: String
+)
+
 
 

@@ -25,6 +25,10 @@ jobs:
       - name: Validate Gradle Wrapper & Environment
         run: chmod +x gradlew scripts/bootstrap.sh && ./scripts/bootstrap.sh
 
+      - name: Generate Debug Keystore
+        run: |
+          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Run JVM Unit Tests
         run: bash ./gradlew testDebugUnitTest --stacktrace
 

@@ -21,6 +21,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -100,24 +104,85 @@ fun CoursesScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize()
+        // Library & Bookmarks Quick Filter Row
+        var showOnlyBookmarked by remember { mutableStateOf(false) }
+        var showOnlyDownloaded by remember { mutableStateOf(false) }
+
+        androidx.compose.foundation.layout.Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            items(courses) { course ->
-                CourseCard(
-                    course = course,
-                    onClick = { onCourseClick(course.id) },
-                    onToggleBookmark = { onToggleBookmark(course.id, course.isBookmarked) },
-                    onToggleDownload = { onToggleDownload(course.id, course.isDownloaded) },
-                    isArabic = isArabic,
-                    modifier = Modifier.padding(bottom = 14.dp)
+            FilterChip(
+                selected = showOnlyBookmarked,
+                onClick = {
+                    showOnlyBookmarked = !showOnlyBookmarked
+                    if (showOnlyBookmarked) showOnlyDownloaded = false
+                },
+                label = {
+                    Text(
+                        text = if (isArabic) "⭐ المفضلة" else "⭐ Bookmarked",
+                        fontWeight = if (showOnlyBookmarked) FontWeight.Bold else FontWeight.Normal
+                    )
+                },
+                modifier = Modifier.testTag("filter_bookmarked_chip")
+            )
+            FilterChip(
+                selected = showOnlyDownloaded,
+                onClick = {
+                    showOnlyDownloaded = !showOnlyDownloaded
+                    if (showOnlyDownloaded) showOnlyBookmarked = false
+                },
+                label = {
+                    Text(
+                        text = if (isArabic) "📥 المحملة أوفلاين" else "📥 Downloaded",
+                        fontWeight = if (showOnlyDownloaded) FontWeight.Bold else FontWeight.Normal
+                    )
+                },
+                modifier = Modifier.testTag("filter_downloaded_chip")
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val displayedCourses = courses.filter { course ->
+            val matchesBookmark = !showOnlyBookmarked || course.isBookmarked
+            val matchesDownload = !showOnlyDownloaded || course.isDownloaded
+            matchesBookmark && matchesDownload
+        }
+
+        if (displayedCourses.isEmpty()) {
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = androidx.compose.ui.Alignment.Center
+            ) {
+                Text(
+                    text = if (isArabic) "لم يتم العثور على مقررات مطابقة للفلتر المحدد" else "No courses found matching the selected filter",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(displayedCourses) { course ->
+                    CourseCard(
+                        course = course,
+                        onClick = { onCourseClick(course.id) },
+                        onToggleBookmark = { onToggleBookmark(course.id, course.isBookmarked) },
+                        onToggleDownload = { onToggleDownload(course.id, course.isDownloaded) },
+                        isArabic = isArabic,
+                        modifier = Modifier.padding(bottom = 14.dp)
+                    )
+                }
 
-            item {
-                Spacer(modifier = Modifier.height(80.dp))
+                item {
+                    Spacer(modifier = Modifier.height(80.dp))
+                }
             }
         }
     }

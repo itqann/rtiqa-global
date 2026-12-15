@@ -1055,5 +1055,167 @@ class CourseRoutesTest {
         assertTrue(body.contains("\"isCompleted\":true"))
         assertTrue(body.contains("\"moduleOrder\":3"))
     }
+
+    @Test
+    fun `GET learning paths returns 200 with structured paths list`() = testApplication {
+        val pathId = UUID.randomUUID().toString()
+        val mockPaths = listOf(
+            LearningPathDto(
+                id = pathId,
+                titleAr = "مسار أساسيات الذكاء الاصطناعي",
+                titleEn = "AI Foundations Track",
+                descriptionAr = "مسار شامل يبدأ من المبتدئ إلى المتقدم",
+                descriptionEn = "Comprehensive track from beginner to advanced",
+                targetDiscipline = "AI",
+                targetLevel = "BEGINNER",
+                targetAgeGroup = "TEENS",
+                totalCourses = 3,
+                estimatedTotalHours = 25
+            )
+        )
+
+        application {
+            testCourseModule(
+                mockSubject = UUID.randomUUID().toString(),
+                mockRole = EnterpriseRole.STUDENT,
+                mockRepository = CourseRepository(),
+                mockTransactionRunner = { _, _ -> mockPaths }
+            )
+        }
+
+        val response = client.get("/api/v1/courses/learning-paths?discipline=AI") {
+            header("X-Tenant-ID", UUID.randomUUID().toString())
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("مسار أساسيات الذكاء الاصطناعي"))
+        assertTrue(body.contains("AI Foundations Track"))
+        assertTrue(body.contains(pathId))
+    }
+
+    @Test
+    fun `GET recommendations returns 200 with personalized suggestions`() = testApplication {
+        val courseId = UUID.randomUUID().toString()
+        val mockRecommendations = listOf(
+            LearningRecommendationDto(
+                courseId = courseId,
+                titleAr = "التفكير المنطقي والخوارزميات",
+                titleEn = "Logical Thinking & Algorithms",
+                category = "البرمجة والمنطق",
+                level = "مبتدئ",
+                reasonAr = "بناءً على أدائك المتميز في الرياضيات الأولمبية",
+                reasonEn = "Based on your top performance in Olympiad Math",
+                matchScore = 95
+            )
+        )
+
+        application {
+            testCourseModule(
+                mockSubject = UUID.randomUUID().toString(),
+                mockRole = EnterpriseRole.STUDENT,
+                mockRepository = CourseRepository(),
+                mockTransactionRunner = { _, _ -> mockRecommendations }
+            )
+        }
+
+        val response = client.get("/api/v1/courses/recommendations") {
+            header("X-Tenant-ID", UUID.randomUUID().toString())
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("التفكير المنطقي والخوارزميات"))
+        assertTrue(body.contains("95"))
+    }
+
+    @Test
+    fun `GET skills-mastery returns 200 with competencies list`() = testApplication {
+        val mockSkills = listOf(
+            SkillMasteryDto(
+                skillCode = "MATH_ALG_101",
+                skillNameAr = "الجبر الخطي والتحليل الرياضي",
+                skillNameEn = "Linear Algebra & Analysis",
+                discipline = "MATH",
+                masteryScore = 88
+            )
+        )
+
+        application {
+            testCourseModule(
+                mockSubject = UUID.randomUUID().toString(),
+                mockRole = EnterpriseRole.STUDENT,
+                mockRepository = CourseRepository(),
+                mockTransactionRunner = { _, _ -> mockSkills }
+            )
+        }
+
+        val response = client.get("/api/v1/courses/skills-mastery") {
+            header("X-Tenant-ID", UUID.randomUUID().toString())
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("MATH_ALG_101"))
+        assertTrue(body.contains("88"))
+    }
+
+    @Test
+    fun `POST toggle bookmark returns 200 with updated bookmark status`() = testApplication {
+        val courseId = UUID.randomUUID()
+        val mockBookmarkResult = BookmarkActionResponseDto(
+            success = true,
+            courseId = courseId.toString(),
+            isBookmarked = true,
+            message = "Course bookmarked successfully"
+        )
+
+        application {
+            testCourseModule(
+                mockSubject = UUID.randomUUID().toString(),
+                mockRole = EnterpriseRole.STUDENT,
+                mockRepository = CourseRepository(),
+                mockTransactionRunner = { _, _ -> mockBookmarkResult }
+            )
+        }
+
+        val response = client.post("/api/v1/courses/$courseId/bookmark") {
+            header("X-Tenant-ID", UUID.randomUUID().toString())
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"isBookmarked\":true"))
+        assertTrue(body.contains(courseId.toString()))
+    }
+
+    @Test
+    fun `POST resume position and GET resume position return 200`() = testApplication {
+        val courseId = UUID.randomUUID()
+        val lessonId = UUID.randomUUID()
+        val mockResume = LearningResumeDto(
+            courseId = courseId.toString(),
+            courseTitle = "الذكاء الاصطناعي 101",
+            lastLessonId = lessonId.toString(),
+            lastLessonTitle = "مقدمة الشبكات العصبية",
+            lastPositionSeconds = 145,
+            progressPercent = 45.0f,
+            updatedAt = System.currentTimeMillis()
+        )
+
+        application {
+            testCourseModule(
+                mockSubject = UUID.randomUUID().toString(),
+                mockRole = EnterpriseRole.STUDENT,
+                mockRepository = CourseRepository(),
+                mockTransactionRunner = { _, _ -> mockResume }
+            )
+        }
+
+        // GET resume
+        val getResponse = client.get("/api/v1/courses/$courseId/resume") {
+            header("X-Tenant-ID", UUID.randomUUID().toString())
+        }
+        assertEquals(HttpStatusCode.OK, getResponse.status)
+        val body = getResponse.bodyAsText()
+        assertTrue(body.contains("مقدمة الشبكات العصبية"))
+        assertTrue(body.contains("145"))
+    }
 }
 

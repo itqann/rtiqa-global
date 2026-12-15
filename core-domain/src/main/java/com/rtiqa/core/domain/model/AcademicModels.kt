@@ -142,7 +142,16 @@ data class LearningPath(
     val title: String,
     val description: String,
     val category: String,
-    val courseIds: List<String>
+    val courseIds: List<String>,
+    val titleEn: String? = null,
+    val descriptionEn: String? = null,
+    val targetDiscipline: String = "MATH",
+    val targetLevel: String = "BEGINNER",
+    val targetAgeGroup: String = "ALL",
+    val totalCourses: Int = courseIds.size,
+    val estimatedTotalHours: Int = 20,
+    val iconName: String = "school",
+    val status: String = "PUBLISHED"
 )
 
 data class Prerequisite(
@@ -158,7 +167,12 @@ data class SmartRecommendation(
     val courseId: String,
     val courseTitle: String,
     val reasonText: String,
-    val confidenceScore: Float
+    val confidenceScore: Float,
+    val titleAr: String? = null,
+    val titleEn: String? = null,
+    val reasonAr: String? = null,
+    val reasonEn: String? = null,
+    val level: String? = "مبتدئ"
 )
 
 data class OfflineContentDownload(

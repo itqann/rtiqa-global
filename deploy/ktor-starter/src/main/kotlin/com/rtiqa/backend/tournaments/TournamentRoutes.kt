@@ -226,9 +226,219 @@ fun Route.tournamentRoutes(
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
+
+            // GET /api/v1/tournaments/{tournamentId}/stages - Multi-stage progression
+            get("/{tournamentId}/stages") {
+                val tIdParam = call.parameters["tournamentId"]
+                if (!isUUID(tIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid tournamentId format"))
+                    return@get
+                }
+                val tournamentId = UUID.fromString(tIdParam)
+
+                try {
+                    @Suppress("UNCHECKED_CAST")
+                    val stages = runTransaction { conn ->
+                        tournamentRepository.getTournamentStages(conn, tournamentId)
+                    } as? List<TournamentStageDto> ?: emptyList()
+
+                    call.respond(HttpStatusCode.OK, stages)
+                } catch (e: Exception) {
+                    logger.error("Failed to fetch stages for tournament $tIdParam", e)
+                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
+                }
+            }
+
+            // POST /api/v1/tournaments/{tournamentId}/teams/register - Register team for multi-stage tournament
+            post("/{tournamentId}/teams/register") {
+                val tIdParam = call.parameters["tournamentId"]
+                if (!isUUID(tIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid tournamentId format"))
+                    return@post
+                }
+                val tournamentId = UUID.fromString(tIdParam)
+                val userId = extractTournamentUserId(call)
+
+                if (userId == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "User authentication required"))
+                    return@post
+                }
+
+                val request = try {
+                    call.receiveNullable<TeamRegistrationRequestDto>()
+                } catch (e: Exception) {
+                    null
+                } ?: TeamRegistrationRequestDto(teamName = "فريق المبدعين")
+
+                try {
+                    val result = runTransaction { conn ->
+                        tournamentRepository.registerTeam(conn, tournamentId, userId, request)
+                    } as? TeamRegistrationResponseDto
+
+                    if (result != null) {
+                        call.respond(HttpStatusCode.OK, result)
+                    } else {
+                        call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Team registration failed"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Failed team registration for tournament $tIdParam", e)
+                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
+                }
+            }
+
+            // GET /api/v1/tournaments/verify-cert/{certificateId} - Public Digital Certificate Verification
+            get("/verify-cert/{certificateId}") {
+                val certId = call.parameters["certificateId"]
+                if (certId.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Certificate ID required"))
+                    return@get
+                }
+
+                try {
+                    val cert = runTransaction { conn ->
+                        tournamentRepository.verifyCertificate(conn, certId)
+                    } as? CertificateVerificationResponseDto
+
+                    if (cert != null) {
+                        call.respond(HttpStatusCode.OK, cert)
+                    } else {
+                        call.respond(HttpStatusCode.NotFound, mapOf("error" to "Invalid or unverified certificate ID"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Verification failed for cert $certId", e)
+                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
+                }
+            }
+
+            // POST /api/v1/tournaments/{tournamentId}/appeals - Submit appeal / objection
+            post("/{tournamentId}/appeals") {
+                val tIdParam = call.parameters["tournamentId"]
+                if (!isUUID(tIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid tournamentId format"))
+                    return@post
+                }
+                val tournamentId = UUID.fromString(tIdParam)
+                val userId = extractTournamentUserId(call)
+
+                if (userId == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "User authentication required"))
+                    return@post
+                }
+
+                val req = try {
+                    call.receiveNullable<TournamentAppealRequestDto>()
+                } catch (e: Exception) {
+                    null
+                } ?: TournamentAppealRequestDto(reason = "General score review request")
+
+                try {
+                    val result = runTransaction { conn ->
+                        tournamentRepository.submitAppeal(conn, tournamentId, userId, req)
+                    } as? TournamentAppealResponseDto
+
+                    if (result != null) {
+                        call.respond(HttpStatusCode.OK, result)
+                    } else {
+                        call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Appeal submission failed"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Failed appeal for $tIdParam", e)
+                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
+                }
+            }
+
+            // POST /api/v1/tournaments/{tournamentId}/withdraw - Participant self-withdrawal
+            post("/{tournamentId}/withdraw") {
+                val tIdParam = call.parameters["tournamentId"]
+                if (!isUUID(tIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid tournamentId format"))
+                    return@post
+                }
+                val tournamentId = UUID.fromString(tIdParam)
+                val userId = extractTournamentUserId(call)
+
+                if (userId == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "User authentication required"))
+                    return@post
+                }
+
+                try {
+                    val result = runTransaction { conn ->
+                        tournamentRepository.withdrawParticipant(conn, tournamentId, userId)
+                    } as? TournamentActionResponseDto
+
+                    if (result != null) {
+                        call.respond(HttpStatusCode.OK, result)
+                    } else {
+                        call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Withdrawal failed"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Failed withdrawal for $tIdParam", e)
+                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
+                }
+            }
+
+            // POST /api/v1/tournaments/{tournamentId}/advance-stage - Organizer advances tournament to next stage
+            post("/{tournamentId}/advance-stage") {
+                val tIdParam = call.parameters["tournamentId"]
+                if (!isUUID(tIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid tournamentId format"))
+                    return@post
+                }
+                val tournamentId = UUID.fromString(tIdParam)
+                val currentStageIndex = call.request.queryParameters["stageIndex"]?.toIntOrNull() ?: 1
+
+                try {
+                    val result = runTransaction { conn ->
+                        tournamentRepository.advanceTournamentStage(conn, tournamentId, currentStageIndex)
+                    } as? TournamentStageAdvanceResponseDto
+
+                    if (result != null) {
+                        call.respond(HttpStatusCode.OK, result)
+                    } else {
+                        call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Stage advance failed"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Failed stage advance for $tIdParam", e)
+                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
+                }
+            }
+
+            // POST /api/v1/tournaments/{tournamentId}/disqualify - Organizer disqualifies participant
+            post("/{tournamentId}/disqualify") {
+                val tIdParam = call.parameters["tournamentId"]
+                if (!isUUID(tIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid tournamentId format"))
+                    return@post
+                }
+                val tournamentId = UUID.fromString(tIdParam)
+                val targetUserParam = call.request.queryParameters["targetUserId"]
+                if (!isUUID(targetUserParam)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Valid targetUserId required"))
+                    return@post
+                }
+                val targetUserId = UUID.fromString(targetUserParam)
+                val reason = call.request.queryParameters["reason"] ?: "Anti-cheat or policy violation"
+
+                try {
+                    val result = runTransaction { conn ->
+                        tournamentRepository.disqualifyParticipant(conn, tournamentId, targetUserId, reason)
+                    } as? TournamentActionResponseDto
+
+                    if (result != null) {
+                        call.respond(HttpStatusCode.OK, result)
+                    } else {
+                        call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Disqualification failed"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Failed disqualify for $tIdParam", e)
+                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
+                }
+            }
         }
     }
 }
+
 
 private fun extractTournamentUserId(call: ApplicationCall): UUID? {
     val jwtSub = call.principal<JWTPrincipal>()?.payload?.subject

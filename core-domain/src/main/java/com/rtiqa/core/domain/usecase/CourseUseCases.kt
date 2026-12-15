@@ -207,3 +207,24 @@ class SaveLessonProgressUseCase(
     }
 }
 
+class GetUserSkillsMasteryUseCase(
+    private val courseRepository: CourseRepositoryContract
+) {
+    suspend operator fun invoke(): List<com.rtiqa.core.domain.model.SkillMastery> =
+        courseRepository.getUserSkillsMastery()
+}
+
+class SaveLearningResumeUseCase(
+    private val courseRepository: CourseRepositoryContract
+) {
+    suspend operator fun invoke(courseId: String, lessonId: String, positionSeconds: Int): RtiqaResult<Unit> =
+        courseRepository.saveLearningResume(courseId, lessonId, positionSeconds)
+}
+
+class GetLearningResumeUseCase(
+    private val courseRepository: CourseRepositoryContract
+) {
+    suspend operator fun invoke(courseId: String): com.rtiqa.core.domain.model.LearningResume? =
+        courseRepository.getLearningResume(courseId)
+}
+

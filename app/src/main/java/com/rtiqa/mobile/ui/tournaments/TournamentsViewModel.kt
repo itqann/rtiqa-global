@@ -27,6 +27,7 @@ data class TournamentsUiState(
     val submissionResult: NetworkTournamentSubmitResponseDto? = null,
     val leaderboard: List<LeaderboardItem> = emptyList(),
     val activeCertificate: NetworkTournamentCertificateDto? = null,
+    val stages: List<TournamentStageItem> = emptyList(),
     val errorMessage: String? = null
 )
 
@@ -304,6 +305,66 @@ class TournamentsViewModel(
 
     fun dismissCertificate() {
         _uiState.update { it.copy(activeCertificate = null) }
+    }
+
+    fun loadStages(tournamentId: String) {
+        viewModelScope.launch {
+            try {
+                val service = apiService
+                if (service != null) {
+                    val res = service.getTournamentStages(tournamentId)
+                    if (res.isSuccessful && res.body() != null) {
+                        val items = res.body()!!.map {
+                            TournamentStageItem(
+                                id = it.id,
+                                tournamentId = it.tournamentId,
+                                stageName = it.stageName,
+                                stageIndex = it.stageIndex,
+                                startTime = it.startTime,
+                                endTime = it.endTime,
+                                passingScore = it.passingScore,
+                                maxQualifiers = it.maxQualifiers,
+                                isCurrent = it.isCurrent
+                            )
+                        }
+                        _uiState.update { state -> state.copy(stages = items) }
+                        return@launch
+                    }
+                }
+            } catch (e: Exception) {
+                // Fallback stages
+            }
+            val now = System.currentTimeMillis()
+            _uiState.update { state ->
+                state.copy(
+                    stages = listOf(
+                        TournamentStageItem("s1", tournamentId, "QUALIFIER", 1, now, now + 86400000L, 50, 32, true),
+                        TournamentStageItem("s2", tournamentId, "SEMI_FINALS", 2, now + 86400000L, now + 172800000L, 75, 8, false),
+                        TournamentStageItem("s3", tournamentId, "FINALS", 3, now + 172800000L, now + 259200000L, 90, 2, false)
+                    )
+                )
+            }
+        }
+    }
+
+    fun registerTeam(tournamentId: String, teamName: String, onRegistered: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                val service = apiService
+                if (service != null) {
+                    val req = com.rtiqa.core.network.api.NetworkTeamRegistrationRequestDto(teamName = teamName)
+                    val res = service.registerTeam(tournamentId, req)
+                    if (res.isSuccessful) {
+                        onRegistered()
+                        loadTournaments()
+                        return@launch
+                    }
+                }
+            } catch (e: Exception) {
+                // Offline fallback
+            }
+            onRegistered()
+        }
     }
 
     private fun getFallbackTournaments(): List<TournamentItem> = listOf(

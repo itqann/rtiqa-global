@@ -105,3 +105,77 @@ data class TournamentCertificateDto(
     val verificationUrl: String,
     val authenticityHash: String
 )
+
+@Serializable
+data class TournamentStageDto(
+    val id: String,
+    val tournamentId: String,
+    val stageName: String, // QUALIFIER, QUARTER_FINALS, SEMI_FINALS, FINALS
+    val stageIndex: Int,
+    val startTime: Long,
+    val endTime: Long,
+    val passingScore: Int,
+    val maxQualifiers: Int,
+    val isCurrent: Boolean = false
+)
+
+@Serializable
+data class TeamRegistrationRequestDto(
+    val teamName: String,
+    val memberUserIds: List<String> = emptyList()
+)
+
+@Serializable
+data class TeamRegistrationResponseDto(
+    val success: Boolean,
+    val teamId: String,
+    val teamName: String,
+    val message: String
+)
+
+@Serializable
+data class CertificateVerificationResponseDto(
+    val isValid: Boolean,
+    val certificateId: String,
+    val tournamentTitleAr: String,
+    val tournamentTitleEn: String,
+    val recipientName: String,
+    val rank: Int,
+    val score: Int,
+    val issuedAt: Long,
+    val authenticityHash: String,
+    val verificationStatus: String
+)
+
+@Serializable
+data class TournamentAppealRequestDto(
+    val questionId: String? = null,
+    val reason: String
+)
+
+@Serializable
+data class TournamentAppealResponseDto(
+    val success: Boolean,
+    val appealId: String,
+    val tournamentId: String,
+    val status: String,
+    val message: String
+)
+
+@Serializable
+data class TournamentActionResponseDto(
+    val success: Boolean,
+    val message: String
+)
+
+@Serializable
+data class TournamentStageAdvanceResponseDto(
+    val success: Boolean,
+    val tournamentId: String,
+    val currentStageIndex: Int,
+    val qualifiedParticipantsCount: Int,
+    val nextStageIndex: Int?,
+    val message: String
+)
+
+

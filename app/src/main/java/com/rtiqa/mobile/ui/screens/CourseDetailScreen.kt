@@ -386,11 +386,28 @@ fun CourseDetailScreen(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
                         )
-                        Text(
-                            text = stringResource(R.string.lesson_duration_format, lesson.durationMinutes),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.lesson_duration_format, lesson.durationMinutes),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val typeLabel = when {
+                                lesson.videoUrl.isNotBlank() -> if (isArabic) "🎥 فيديو" else "🎥 Video"
+                                lesson.audioUrl.isNotBlank() -> if (isArabic) "🎧 صوتي" else "🎧 Audio"
+                                lesson.hasQuiz -> if (isArabic) "📝 اختبار" else "📝 Quiz"
+                                else -> if (isArabic) "⚡ تفاعلي" else "⚡ Interactive"
+                            }
+                            Text(
+                                text = "• $typeLabel",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
 
                     IconButton(

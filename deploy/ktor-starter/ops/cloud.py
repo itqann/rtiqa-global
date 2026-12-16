@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import warnings
 
 HERE = Path(__file__).resolve().parent
@@ -38,10 +39,6 @@ def request(host, path, body=None, missing=False, headers=None):
                      None if body is None else json.dumps(body),
                      {"Content-Type": "application/json", **headers})
         response = conn.getresponse()
-        if response.status == 403 and host == "policytroubleshooter.googleapis.com":
-            raise SystemExit("STOP IAM_UNVERIFIED HTTP_403. Check the audit caller, Policy Troubleshooter API, "
-                             "serviceusage.services.use on the quota project and policy visibility. "
-                             "Use an authorized IAM reviewer. Do not grant the workload extra roles.")
         if missing and response.status == 404:
             return None
         require(200 <= response.status < 300, f"STOP {host} HTTP_{response.status}")
@@ -51,40 +48,95 @@ def request(host, path, body=None, missing=False, headers=None):
 
 
 def google(service, path, body=None, missing=False):
-    headers = {"Authorization": "Bearer " + TOKEN}
-    if service == "policytroubleshooter":
-        headers["X-Goog-User-Project"] = PROJECT
-    return request(service + ".googleapis.com", path, body, missing, headers)
+    return request(service + ".googleapis.com", path, body, missing, {"Authorization": "Bearer " + TOKEN})
 
 
-def explanation_error(node):
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def invalid_number(_):
+    raise ValueError("non-JSON number")
+
+
+def cli_json(args, context):
+    """Only non-secret arguments. Never print raw IAM policies, logs or diagnostics."""
+    try:
+        result = subprocess.run(["gcloud", *args, "--format=json", "--quiet"],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+        require(result.returncode == 0, f"STOP {context} gcloud_exit={result.returncode}")
+        require(not re.search(rb"(?im)^\s*(?:ERROR|CRITICAL|FATAL)\b", result.stderr),
+                f"STOP {context} gcloud_error")
+        return json.loads(result.stdout, object_pairs_hook=unique_keys, parse_constant=invalid_number)
+    except (ValueError, OSError, subprocess.TimeoutExpired, RecursionError):
+        raise SystemExit(f"STOP {context} missing, invalid or timed-out gcloud response") from None
+
+
+# Also check binding, policy, group and condition explanations, not just the root.
+DECISIONS = {
+    "overallAccessState": {"CAN_ACCESS", "CANNOT_ACCESS"},
+    "allowAccessState": {"ALLOW_ACCESS_STATE_GRANTED", "ALLOW_ACCESS_STATE_NOT_GRANTED"},
+    "denyAccessState": {"DENY_ACCESS_STATE_DENIED", "DENY_ACCESS_STATE_NOT_DENIED"},
+    "membership": {"MEMBERSHIP_MATCHED", "MEMBERSHIP_NOT_MATCHED"},
+    "rolePermission": {"ROLE_PERMISSION_INCLUDED", "ROLE_PERMISSION_NOT_INCLUDED"},
+    "permissionMatchingState": {"PERMISSION_PATTERN_MATCHED", "PERMISSION_PATTERN_NOT_MATCHED"},
+}
+
+
+def explanation_issue(node):
     if isinstance(node, list):
-        return any(explanation_error(item) for item in node)
-    if isinstance(node, dict):
-        return any((key in ("error", "errors") and value != []) or explanation_error(value)
-                   for key, value in node.items())
-    return False
+        for item in node:
+            issue = explanation_issue(item)
+            if issue:
+                return issue
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if key.lower() in ("error", "errors") and value != []:
+                return "error_in_explanation"
+            if key in DECISIONS and (not isinstance(value, str) or value not in DECISIONS[key]):
+                return "incomplete_" + key
+            if isinstance(value, str) and re.fullmatch(
+                    r"(?:[A-Z0-9]+_)*(?:UNKNOWN|UNSPECIFIED|UNSUPPORTED|INDETERMINATE|ERROR)(?:_[A-Z0-9]+)*", value):
+                return "indeterminate_explanation"
+            issue = explanation_issue(value)
+            if issue:
+                return issue
+    return None
 
 
 def permission(email, resource, action):
-    result = google("policytroubleshooter", "v3/iam:troubleshoot", {
-        "accessTuple": {"principal": email, "fullResourceName": resource, "permission": action}})
+    subject = "runtime" if email == RUNTIME else "builder"
+    context = f"IAM_UNVERIFIED {subject} {action}"
+    result = cli_json(["policy-intelligence", "troubleshoot-policy", "iam", resource,
+                       "--principal-email=" + email, "--permission=" + action], context)
+    require(isinstance(result, dict), "STOP " + context + " expected JSON object")
+    echoed = result.get("accessTuple")
+    if "accessTuple" in result:
+        require(isinstance(echoed, dict) and echoed.get("principal") == email
+                and echoed.get("permission") == action and echoed.get("fullResourceName") == resource,
+                "STOP " + context + " request mismatch")
     overall = result.get("overallAccessState")
-    allow = (result.get("allowPolicyExplanation") or {}).get("allowAccessState")
-    deny = (result.get("denyPolicyExplanation") or {}).get("denyAccessState")
-    failed = explanation_error(result)
-    # A deny overriding an allow is effective denial, but still an excessive
-    # allow binding for our isolation checks. Do not certify that as least privilege.
-    if not failed and deny == "DENY_ACCESS_STATE_NOT_DENIED":
+    allow_info = result.get("allowPolicyExplanation")
+    deny_info = result.get("denyPolicyExplanation")
+    allow = allow_info.get("allowAccessState") if isinstance(allow_info, dict) else None
+    deny = deny_info.get("denyAccessState") if isinstance(deny_info, dict) else None
+    issue = explanation_issue(result)
+    # An explicit deny masking an excessive allow cannot certify least privilege.
+    if not issue and deny == "DENY_ACCESS_STATE_NOT_DENIED":
         if overall == "CAN_ACCESS" and allow == "ALLOW_ACCESS_STATE_GRANTED":
             return True
         if overall == "CANNOT_ACCESS" and allow == "ALLOW_ACCESS_STATE_NOT_GRANTED":
             return False
+
     def label(value):
         return value if isinstance(value, str) and re.fullmatch("[A-Z_]{1,64}", value) else "MISSING_OR_INVALID"
-    subject = "runtime" if email == RUNTIME else "builder"
-    raise SystemExit(f"STOP IAM_UNVERIFIED {subject} {action} overall={label(overall)} "
-                     f"allow={label(allow)} deny={label(deny)} explanation_error={failed}")
+    raise SystemExit(f"STOP {context} overall={label(overall)} allow={label(allow)} "
+                     f"deny={label(deny)} reason={issue or 'inconsistent_or_incomplete'}")
 
 
 def reviewer():
@@ -108,7 +160,7 @@ def reviewer():
     print("Caller diagnostics only. No permissions granted.")
 
 
-def audit(region):
+def trigger_metadata(region):
     require(re.fullmatch(r"global|[a-z]+-[a-z]+[0-9]+", region), "Invalid trigger region")
     trigger = google("cloudbuild", f"v1/projects/{PROJECT}/locations/{region}/triggers/rtiqa-ktor-api-deploy")
     builder = trigger.get("serviceAccount", "").split("/")[-1]
@@ -118,6 +170,11 @@ def audit(region):
             "STOP missing or shared builder")
     require(trigger.get("approvalConfig", {}).get("approvalRequired") and not trigger.get("disabled")
             and trigger.get("filename") == "cloudbuild.yaml", "STOP trigger changed")
+    return trigger, builder
+
+
+def audit(region, metadata=None):
+    trigger, builder = metadata or trigger_metadata(region)
     service = google("run", "v2/" + SERVICE)
     spec = service["template"]
     require(spec.get("serviceAccount") == RUNTIME and len(spec["containers"]) == 1,
@@ -165,38 +222,64 @@ def audit(region):
     return builder, number
 
 
-def inventory(builder, number):
-    pending = {}
+def secret_snapshot():
+    """List only the five exact Android resources before making IAM calls. No payload access."""
+    snapshot = {}
     for field in FIELDS:
         name = PREFIX + field
         path = f"v1/projects/{PROJECT}/secrets/{name}"
         info = google("secretmanager", path, missing=True)
-        if info is not None:
-            require(info.get("labels") == LABEL, "STOP unowned name " + name)
-            versions = google("secretmanager", path + "/versions")
-            require(not versions.get("nextPageToken"), "STOP unexpected versions")
-            items = versions.get("versions", [])
-            require(not items or (len(items) == 1 and items[0]["name"].endswith("/versions/1")
-                                  and items[0]["state"] == "ENABLED"), "STOP review pinned version " + name)
-            policy = google("secretmanager", path + ":getIamPolicy?options.requestedPolicyVersion=3")
-            for binding in policy.get("bindings", []):
-                require(binding == {"role":"roles/secretmanager.secretAccessor",
-                                    "members":["serviceAccount:" + RUNTIME]}, "STOP unexpected secret grant " + name)
-            resource = f"//secretmanager.googleapis.com/projects/{number}/secrets/{name}"
-            require(not permission(builder, resource, ACCESS), "STOP builder can read runtime secret")
-            for account in (builder, RUNTIME):
-                for action in ("secretmanager.secrets.setIamPolicy", "secretmanager.versions.add"):
-                    require(not permission(account, resource, action), "STOP workload can mutate Android secrets")
-            readable = permission(RUNTIME, resource, ACCESS)
-            require(not readable or policy.get("bindings"), "STOP inherited secret access")
-            require(not policy.get("bindings") or readable, "STOP runtime access not effective. Check propagation.")
-            if items and readable:
-                print(name, "pinned v1, runtime access verified")
-                continue
-            pending[field] = (path, False, not items, not policy.get("bindings"))
-        else:
+        if info is None:
+            print(name, "MISSING")
+            snapshot[field] = (path, True, True)
+            continue
+        require(info.get("labels") == LABEL, f"STOP unowned name {name}. Check Android labels.")
+        versions = google("secretmanager", path + "/versions")
+        items = versions.get("versions", [])
+        require(isinstance(items, list) and not versions.get("nextPageToken") and
+                (not items or (len(items) == 1 and items[0]["name"].endswith("/versions/1")
+                               and items[0]["state"] == "ENABLED")), "STOP review pinned version " + name)
+        print(name, "V1_ENABLED" if items else "EMPTY")
+        snapshot[field] = (path, False, not items)
+    return snapshot
+
+
+def inventory(builder, number, snapshot=None, new_grants=()):
+    if snapshot is None:
+        snapshot = secret_snapshot()
+    pending = {}
+    for field in FIELDS:
+        path, missing, empty = snapshot[field]
+        name = PREFIX + field
+        if missing:
             pending[field] = (path, True, True, True)
-        print(name, "pending")
+            continue
+        policy = google("secretmanager", path + ":getIamPolicy?options.requestedPolicyVersion=3")
+        bindings = policy.get("bindings", [])
+        require(bindings in ([], [{"role":"roles/secretmanager.secretAccessor",
+                                  "members":["serviceAccount:" + RUNTIME]}]),
+                "STOP unexpected secret grant " + name)
+        resource = f"//secretmanager.googleapis.com/projects/{number}/secrets/{name}"
+        require(not permission(builder, resource, ACCESS), "STOP builder can read runtime secret")
+        for account in (builder, RUNTIME):
+            for action in ("secretmanager.secrets.setIamPolicy", "secretmanager.versions.add"):
+                require(not permission(account, resource, action), "STOP workload can mutate Android secrets")
+        readable = permission(RUNTIME, resource, ACCESS)
+        # Retry only a definitive absence immediately after our own direct grant.
+        # Indeterminate or failed policy explanations always stop in permission().
+        if field in new_grants and bindings and not readable:
+            for seconds in (5, 15, 30, 60):
+                print(name, "waiting for IAM propagation", seconds, flush=True)
+                time.sleep(seconds)
+                readable = permission(RUNTIME, resource, ACCESS)
+                if readable:
+                    break
+        require(not readable or bindings, "STOP inherited secret access")
+        require(not bindings or readable, "STOP runtime access not effective. Check propagation.")
+        if not empty and readable:
+            print(name, "pinned v1, runtime access verified")
+            continue
+        pending[field] = (path, False, empty, not bindings)
     return pending
 
 
@@ -286,11 +369,18 @@ def provision(pending, builder, number, initialize=False):
         require(settings.get("mailer_autoconfirm") is False and settings.get("external", {}).get("email")
                 and not settings.get("external", {}).get("anonymous_users_enabled"), "STOP review Auth settings")
         values.update(SUPABASE_URL=f"https://{REF}.supabase.co", SUPABASE_PUBLISHABLE_KEY=key)
-    if initialize:
+    if initialize is not False:
         require(set(pending) == set(FIELDS) and all(row[2] for row in pending.values()),
                 "STOP existing versions. Never reset a live credential.")
+    if initialize is None:
+        choice = input("Type INITIALIZE only for a never-set password, or RESUME to use the existing one: ")
+        require(choice in ("INITIALIZE", "RESUME"), "STOP cancelled")
+        initialize = choice == "INITIALIZE"
+    elif initialize:
         require(input("Type INITIALIZE for first password only: ") == "INITIALIZE", "STOP cancelled")
+    if initialize:
         initial_password(input("Android Session pooler hostname from Connect: ").strip())
+        print("PASSWORD_STEP_COMPLETED. If interrupted, select RESUME.")
     # Check even when a previous attempt has created all versions but grants are still pending.
     values.update(pooler_inputs())
     for field, (path, create, populate, grant) in pending.items():
@@ -308,8 +398,9 @@ def provision(pending, builder, number, initialize=False):
             require(not policy.get("bindings") and policy.get("etag"), "STOP concurrent policy change")
             policy["bindings"] = [{"role":"roles/secretmanager.secretAccessor","members":["serviceAccount:"+RUNTIME]}]
             google("secretmanager", path + ":setIamPolicy", {"policy":policy})
-    if any(row[3] for row in pending.values()):
-        pending = inventory(builder, number)
+    new_grants = {field for field, row in pending.items() if row[3]}
+    if new_grants:
+        pending = inventory(builder, number, new_grants=new_grants)
     require(expected == {field for field, row in pending.items() if row[2]} and
             not any(row[1] or row[3] for row in pending.values()), "STOP verify secret policies and versions")
     for field, (path, create, populate, grant) in pending.items():
@@ -320,6 +411,115 @@ def provision(pending, builder, number, initialize=False):
             require(result["name"].endswith("/versions/1"), "STOP version conflict")
     require(not inventory(builder, number), "STOP verify propagation using audit")
     print("ANDROID_SECRETS_VERIFIED=5")
+
+
+# The approved server on main. Updating this pin requires reviewing cloudbuild.yaml again.
+SERVER_COMMIT = "0711c43da7b2156150a65a37c4780239e3d0fecf"
+IMAGE = f"{REGION}-docker.pkg.dev/{PROJECT}/rtiqa/rtiqa-ktor-api"
+TAG = IMAGE + ":" + SERVER_COMMIT
+DIGEST = r"sha256:[a-f0-9]{64}"
+
+
+def check_build(build, build_id, trigger, builder):
+    subst = build.get("substitutions", {})
+    approval = build.get("approval", {})
+    require(build.get("projectId") == PROJECT and build.get("id") == build_id
+            and trigger.get("id") and build.get("buildTriggerId") == trigger["id"]
+            and build.get("serviceAccount", "").split("/")[-1] == builder
+            and subst.get("COMMIT_SHA") == SERVER_COMMIT and subst.get("BRANCH_NAME") == "main",
+            "STOP build does not match approved Android trigger, identity or commit")
+    github = trigger.get("github", {})
+    repo = subst.get("REPO_FULL_NAME")
+    if not repo and github and not github.get("enterpriseConfigResourceName"):
+        repo = github.get("owner", "") + "/" + github.get("name", "")
+    if not repo:
+        # A v2 trigger may omit REPO_FULL_NAME. Verify the connected repository itself.
+        link = trigger.get("repositoryEventConfig", {}).get("repository", "")
+        require(re.fullmatch(rf"projects/(?:{PROJECT}|[0-9]+)/locations/[a-z0-9-]+/connections/[\w.-]+/repositories/[\w.-]+",
+                             link) and build.get("source", {}).get("connectedRepository", {}).get("repository") == link,
+                "STOP unverified connected repository")
+        uri = google("cloudbuild", "v2/" + link).get("remoteUri", "").lower().rstrip("/")
+        require(uri in ("https://github.com/itqann/rtiqa-global", "https://github.com/itqann/rtiqa-global.git"),
+                "STOP unexpected connected repository")
+        repo = "itqann/rtiqa-global"
+    require(repo.lower() == "itqann/rtiqa-global", "STOP unverified build repository")
+    require(approval.get("state") == "APPROVED" and
+            approval.get("result", {}).get("decision", "APPROVED") == "APPROVED",
+            "STOP no approved build")
+    steps = build.get("steps", [])
+    require(build.get("status") == "FAILURE" and
+            [step.get("status") for step in steps] == ["SUCCESS"] * 3 + ["FAILURE"]
+            and not any(s.get("allowFailure") or s.get("allowExitCodes") for s in steps),
+            "STOP expected a successful package, build and push followed by failed deployment")
+    build_args, push_args, deploy_args = [
+        [arg.replace("${COMMIT_SHA}", SERVER_COMMIT).replace("$COMMIT_SHA", SERVER_COMMIT)
+         for arg in step.get("args", [])] for step in steps[1:]]
+    require(steps[0].get("id") == "test-and-package"
+            and steps[0].get("args") == ["gradlew", "-p", "deploy/ktor-starter", "test", "installDist", "--no-daemon"]
+            and steps[1].get("name") == steps[2].get("name") == "gcr.io/cloud-builders/docker"
+            and build_args[:3] == ["build", "-t", TAG] and push_args == ["push", TAG]
+            and deploy_args[:3] == ["run", "deploy", "rtiqa-ktor-api"]
+            and "--image=" + TAG in deploy_args and "--no-traffic" in deploy_args
+            and "--service-account=" + RUNTIME in deploy_args and "--project=" + PROJECT in deploy_args
+            and "--region=" + REGION in deploy_args
+            and "--set-secrets=" + ",".join(f"{k}={PREFIX}{k}:1" for k in FIELDS) in deploy_args,
+            "STOP unexpected image, push or deployment target")
+
+
+def push_digest(build):
+    images = build.get("results", {}).get("images", [])
+    evidence = {item.get("digest") for item in images if item.get("name") == TAG}
+    if not evidence:
+        # cloudbuild.yaml uses an explicit docker push, not a top-level images list.
+        query = (f'resource.type="build" AND resource.labels.build_id="{build["id"]}" '
+                 f'AND logName="projects/{PROJECT}/logs/cloudbuild" '
+                 'AND (textPayload:"digest: sha256:" OR jsonPayload.message:"digest: sha256:")')
+        rows = cli_json(["logging", "read", query, "--project=" + PROJECT, "--freshness=90d", "--limit=50"],
+                        "PUSH_LOG_UNAVAILABLE")
+        require(isinstance(rows, list) and len(rows) < 50, "STOP incomplete push log")
+        for row in rows:
+            if row.get("resource", {}).get("labels", {}).get("build_id") != build["id"]:
+                continue
+            line = row.get("textPayload") or row.get("jsonPayload", {}).get("message", "")
+            match = re.fullmatch(r'(?:Step #2(?: - "[^"]+")?:\s*)?' + SERVER_COMMIT +
+                                 r':\s+digest:\s+(' + DIGEST + r')\s+size:\s+\d+', line.strip())
+            if match:
+                evidence.add(match[1])
+    require(len(evidence) == 1 and re.fullmatch(DIGEST, next(iter(evidence)) or ""),
+            "STOP no unique approved push digest. Do not deploy by tag.")
+    return evidence.pop()
+
+
+def verify_image(region, build_id, trigger, builder):
+    require(re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", build_id),
+            "STOP expected the failed Cloud Build UUID")
+    build = google("cloudbuild", f"v1/projects/{PROJECT}/locations/{region}/builds/{build_id}")
+    check_build(build, build_id, trigger, builder)
+    digest = push_digest(build)
+    report = cli_json(["artifacts", "docker", "images", "describe", TAG, "--project=" + PROJECT],
+                      "REGISTRY_LOOKUP_FAILED")
+    summary = report.get("image_summary") or report.get("imageSummary") or {}
+    pinned = IMAGE + "@" + digest
+    require(summary.get("digest") == digest and
+            summary.get("fully_qualified_digest", summary.get("fullyQualifiedDigest", pinned)) == pinned,
+            "STOP artifact digest mismatch or unavailable")
+    print("IMAGE_REUSE=VERIFIED", pinned)
+    print("No build, deployment or traffic change requested.")
+
+
+def prepare(snapshot, builder, number):
+    pending = inventory(builder, number, snapshot)
+    if not pending:
+        print("All five secret grants already effective. Testing supplied runtime credentials.")
+        pooler_inputs()
+        print("ANDROID_SECRETS_VERIFIED=5")
+        return
+    fresh = all(row[2] for row in snapshot.values())
+    if not fresh:
+        print("Existing pinned versions are never read, replaced or rotated.")
+        choice = input("Type RESUME only if you know these versions belong to this exact Android configuration: ")
+        require(choice == "RESUME", "STOP review existing Android versions")
+    provision(pending, builder, number, initialize=None if fresh else False)
 
 
 def alerts(channel):
@@ -346,8 +546,9 @@ def alerts(channel):
 def main():
     global TOKEN
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", nargs="?", choices=["plan","reviewer","audit","bootstrap","pooler","migrate","secrets","alerts","backup"], default="plan")
+    parser.add_argument("mode", nargs="?", choices=["plan","prepare","image","reviewer","audit","bootstrap","pooler","migrate","secrets","alerts","backup"], default="plan")
     parser.add_argument("--region", default="global", help="Existing trigger region")
+    parser.add_argument("--build-id", default="", help="Approved build with failed deployment")
     parser.add_argument("--channel", default="")
     parser.add_argument("--approve", default="")
     args = parser.parse_args()
@@ -358,7 +559,7 @@ def main():
     if args.mode == "pooler":
         pooler_inputs()
         return
-    if args.mode not in ("audit", "reviewer"):
+    if args.mode not in ("audit", "reviewer", "image"):
         require(args.approve == args.mode + "-" + REF, "STOP explicit phase approval required")
     if args.mode == "backup":
         subprocess.run(["bash",HERE/"project-db.sh","backup"],check=True)
@@ -367,6 +568,20 @@ def main():
                            text=True,check=True).stdout.strip()
     if args.mode == "reviewer":
         reviewer()
+        return
+    if args.mode in ("prepare", "image"):
+        snapshot = secret_snapshot() if args.mode == "prepare" else None
+        metadata = trigger_metadata(args.region)
+        if args.mode == "prepare":
+            builder, number = audit(args.region, metadata)
+            prepare(snapshot, builder, number)
+        print("IMAGE_CHECK read-only")
+        build_id = args.build_id or input("Failed approved Cloud Build ID (UUID): ").strip()
+        try:
+            verify_image(args.region, build_id, *metadata)
+        except (SystemExit, Exception):
+            print("IMAGE_REUSE=UNVERIFIED. Do not deploy a tag. Retry only image mode.")
+            raise
         return
     builder, number = audit(args.region)
     pending = inventory(builder, number)
@@ -387,12 +602,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except SystemExit as exc:
-        if "IAM_UNVERIFIED" in str(exc):
-            try:
-                reviewer()
-            except (Exception, SystemExit):
-                print("CALLER hierarchy diagnostics incomplete. Ask an authorized reviewer.")
-        raise
     except Exception as exc:
         sys.exit("STOP " + type(exc).__name__ + " (details suppressed)")

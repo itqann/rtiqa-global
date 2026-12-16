@@ -19,6 +19,8 @@ class RestNetworkClient(private val sessionStore: RestSessionStore, isDebug: Boo
         
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -26,7 +28,7 @@ class RestNetworkClient(private val sessionStore: RestSessionStore, isDebug: Boo
             .addInterceptor(RestTenantInterceptor(sessionStore))
             .addInterceptor(RestRetryInterceptor())
             .addInterceptor(HttpLoggingInterceptor().apply {
-                level = if (isDebug) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
+                level = if (isDebug) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
             })
             .build()
     }

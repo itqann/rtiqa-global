@@ -18,6 +18,7 @@ import com.rtiqa.core.data.mapper.toEntity
 import com.rtiqa.core.database.entity.CourseEntity
 import com.rtiqa.core.database.entity.LessonEntity
 import com.rtiqa.core.network.api.LessonProgressRequestDto
+import com.rtiqa.core.data.sync.QueuedLesson
 import com.rtiqa.core.network.api.NetworkCourseDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -335,6 +336,9 @@ class CourseRepositoryImpl(
         progressPercent: Float
     ): RtiqaResult<Unit> {
         return try {
+            if (progressPercent !in 0f..100f) return RtiqaResult.Error(
+                com.rtiqa.core.domain.error.RtiqaError.ValidationError(listOf("Invalid lesson progress"))
+            )
             val normalizedProgress = if (progressPercent > 1f) {
                 (progressPercent / 100f).coerceIn(0f, 1f)
             } else {
@@ -349,13 +353,19 @@ class CourseRepositoryImpl(
                 try {
                     val requestDto = LessonProgressRequestDto(
                         completed = shouldBeCompleted,
-                        score = score
+                        score = score,
+                        fraction = if (shouldBeCompleted) 1.0 else normalizedProgress.toDouble()
                     )
                     val response = apiService.updateLessonProgress(
                         courseId = courseId,
                         lessonId = lessonId,
                         request = requestDto
                     )
+                    if (response.code() in 400..499 && response.code() !in listOf(408,429)) {
+                        return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError(
+                            "Progress rejected", statusCode = response.code()
+                        ))
+                    }
                     if (response.isSuccessful) {
                         val completion = response.body()
                         if (completion != null) {
@@ -389,7 +399,9 @@ class CourseRepositoryImpl(
                             remoteSuccess = true
                         }
                     }
-                } catch (e: Exception) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
                     // Network failure: fallback to local Room update and offline action queue
                 }
             }
@@ -422,13 +434,18 @@ class CourseRepositoryImpl(
                 val finalProgress = maxOf(existingCourse?.progressPercent ?: 0f, calculatedProgress)
                 courseDao.updateCourseProgress(courseId, finalProgress)
 
-                offlineSyncManager?.enqueueOfflineAction(
+                val queued = offlineSyncManager?.enqueueOfflineAction(
                     actionType = "LESSON_PROGRESS_UPDATE",
-                    payloadJson = "{\"lessonId\":\"$lessonId\",\"courseId\":\"$courseId\",\"progress\":$progressPercent}"
+                    payloadJson = QueuedLesson.adapter.toJson(
+                        QueuedLesson(lessonId, courseId, if (shouldBeCompleted) 1.0 else normalizedProgress.toDouble())
+                    )
                 )
+                if (queued is RtiqaResult.Error) return queued
             }
 
             RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.DatabaseError("Failed to update lesson progress", e))
         }
@@ -529,7 +546,7 @@ class CourseRepositoryImpl(
                     val paths = dtos.map { dto ->
                         com.rtiqa.core.domain.model.LearningPath(
                             id = dto.id,
-                            orgId = "org_001",
+                            orgId = dto.organizationId,
                             title = dto.titleAr,
                             description = dto.descriptionAr,
                             category = dto.targetDiscipline,
@@ -552,42 +569,7 @@ class CourseRepositoryImpl(
                 // Fall through to fallback
             }
         }
-        emit(
-            listOf(
-                com.rtiqa.core.domain.model.LearningPath(
-                    id = "lp_ai_mastery",
-                    orgId = "org_001",
-                    title = "مسار الذكاء الاصطناعي وخوارزميات المستقبل",
-                    description = "مسار متدرج يبدأ من أساسيات بايثون والمنطق إلى الشبكات العصبية العميقة",
-                    category = "AI",
-                    courseIds = listOf("c_ai_101", "c_ai_102"),
-                    titleEn = "AI & Future Algorithms Path",
-                    descriptionEn = "Gradual track from Python foundations and logic to deep neural networks",
-                    targetDiscipline = "AI",
-                    targetLevel = "متدرج (مبتدئ إلى متقدم)",
-                    targetAgeGroup = "12-18 سنة",
-                    totalCourses = 4,
-                    estimatedTotalHours = 32,
-                    iconName = "auto_awesome"
-                ),
-                com.rtiqa.core.domain.model.LearningPath(
-                    id = "lp_math_olympiad",
-                    orgId = "org_001",
-                    title = "مسار الأولمبياد والرياضيات الذهنية الفائقة",
-                    description = "تطوير سرعة الحساب التراكمي ونظريات الأعداد والهندسة التوافقية",
-                    category = "MATH",
-                    courseIds = listOf("c_math_speed", "c_math_olympiad"),
-                    titleEn = "Mental Math & Olympiad Master Track",
-                    descriptionEn = "Advanced speed calculation, number theory and combinatorics",
-                    targetDiscipline = "MATH",
-                    targetLevel = "متقدم",
-                    targetAgeGroup = "جميع الفئات",
-                    totalCourses = 3,
-                    estimatedTotalHours = 24,
-                    iconName = "calculate"
-                )
-            )
-        )
+        emit(emptyList())
     }
 
     override suspend fun getSmartRecommendations(): List<com.rtiqa.core.domain.model.SmartRecommendation> {
@@ -616,34 +598,7 @@ class CourseRepositoryImpl(
                 // Fallback
             }
         }
-        return listOf(
-            com.rtiqa.core.domain.model.SmartRecommendation(
-                id = "rec_ai_101",
-                studentId = "current_student",
-                courseId = "c_ai_101",
-                courseTitle = "الذكاء الاصطناعي وتعلم الآلة",
-                reasonText = "موصى به لتطوير مهاراتك المنطقية والتحليلية",
-                confidenceScore = 0.98f,
-                titleAr = "الذكاء الاصطناعي وتعلم الآلة",
-                titleEn = "Artificial Intelligence & Machine Learning",
-                reasonAr = "موصى به لتطوير مهاراتك المنطقية والتحليلية",
-                reasonEn = "Recommended to boost your logical and analytical skills",
-                level = "مبتدئ"
-            ),
-            com.rtiqa.core.domain.model.SmartRecommendation(
-                id = "rec_math_speed",
-                studentId = "current_student",
-                courseId = "c_math_speed",
-                courseTitle = "الرياضيات الذهنية والسرعة الحسابية",
-                reasonText = "مبني على نتائجك في تحديات جدول الضرب والتركيز الذهني",
-                confidenceScore = 0.92f,
-                titleAr = "الرياضيات الذهنية والسرعة الحسابية",
-                titleEn = "Mental Math & Speed Calculation",
-                reasonAr = "مبني على نتائجك في تحديات جدول الضرب والتركيز الذهني",
-                reasonEn = "Based on your high accuracy in math challenges",
-                level = "متوسط"
-            )
-        )
+        return emptyList()
     }
 
     override suspend fun getUserSkillsMastery(): List<com.rtiqa.core.domain.model.SkillMastery> {
@@ -666,23 +621,24 @@ class CourseRepositoryImpl(
                 // Fallback
             }
         }
-        return listOf(
-            com.rtiqa.core.domain.model.SkillMastery("MATH_LOGIC", "التفكير المنطقي والخوارزمي", "Logical & Algorithmic Thinking", "MATH", 88),
-            com.rtiqa.core.domain.model.SkillMastery("NEURAL_NETS", "معمارية الشبكات العصبية", "Neural Networks Architecture", "AI", 76),
-            com.rtiqa.core.domain.model.SkillMastery("SPEED_CALC", "الحساب الذهني السريع", "Rapid Mental Arithmetic", "MATH", 94)
-        )
+        return emptyList()
     }
 
     override suspend fun saveLearningResume(courseId: String, lessonId: String, positionSeconds: Int): RtiqaResult<Unit> {
         val service = apiService
         if (service != null) {
             try {
-                service.saveLearningResume(courseId, com.rtiqa.core.network.api.NetworkSaveResumeRequestDto(lessonId, positionSeconds))
+                val response = service.saveLearningResume(courseId, com.rtiqa.core.network.api.NetworkSaveResumeRequestDto(lessonId, positionSeconds))
+                if (response.isSuccessful && response.body()?.get("success") == true) {
+                    return RtiqaResult.Success(Unit)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                // Local only
+                return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Resume not saved", e))
             }
         }
-        return RtiqaResult.Success(Unit)
+        return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Resume not saved"))
     }
 
     override suspend fun getLearningResume(courseId: String): com.rtiqa.core.domain.model.LearningResume? {

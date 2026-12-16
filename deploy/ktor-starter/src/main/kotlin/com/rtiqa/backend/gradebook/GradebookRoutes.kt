@@ -81,7 +81,7 @@ fun Route.academicClassRoutes(
 
                         call.respond(HttpStatusCode.OK, classes)
                     } catch (e: Exception) {
-                        logger.error("Failed to retrieve classes for tenant ${tenantContext.orgId}", e)
+                        logger.error("Failed to retrieve classes: ${e.javaClass.simpleName}")
                         call.respond(
                             HttpStatusCode.InternalServerError,
                             ErrorResponseDto(500, "Internal server error retrieving classes")
@@ -212,7 +212,7 @@ fun Route.gradebookRoutes(
                             }
                         }
                     } catch (e: Exception) {
-                        logger.error("Failed to retrieve gradebook for class $classId and tenant ${tenantContext.orgId}", e)
+                        logger.error("Failed to retrieve gradebook: ${e.javaClass.simpleName}")
                         call.respond(
                             HttpStatusCode.InternalServerError,
                             ErrorResponseDto(500, "Internal server error retrieving gradebook")

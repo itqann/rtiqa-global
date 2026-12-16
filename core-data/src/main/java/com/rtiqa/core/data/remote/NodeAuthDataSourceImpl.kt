@@ -54,14 +54,27 @@ class NodeAuthDataSourceImpl(
     }
 
     override suspend fun resetPassword(email: String): RtiqaResult<Unit> {
-        RtiqaLog.w(tag, "REST resetPassword is not currently implemented in REST pilot")
-        return RtiqaResult.Error(RtiqaError.AuthError("Password reset via REST is currently unavailable."))
+        return try {
+            restApiContract.resetPassword(mapOf("email" to email))
+            RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RtiqaResult.Error(RtiqaError.NetworkError("Password reset failed", cause = e))
+        }
     }
 
     override suspend fun logout(): RtiqaResult<Unit> {
-        RtiqaLog.i(tag, "Backend logout POST /api/v1/auth/logout is not defined in RestApiContract. Gap reported.")
-        sessionStore.clearSession()
-        return RtiqaResult.Success(Unit)
+        return try {
+            if (!sessionStore.getSessionToken().isNullOrBlank()) restApiContract.logout()
+            RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RtiqaResult.Error(RtiqaError.NetworkError("Remote logout failed", cause = e))
+        } finally {
+            sessionStore.clearSession()
+        }
     }
 
     override suspend fun getCurrentUserId(): String? {

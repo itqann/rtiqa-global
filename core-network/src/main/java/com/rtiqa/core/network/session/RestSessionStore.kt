@@ -22,7 +22,7 @@ class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestS
     }
     override fun getSessionToken(): String? {
         val token = securityManager.getEncryptedString(KEY_AUTH_TOKEN)
-        return if (token.isNullOrBlank()) null else token
+        return token?.takeIf { currentAccessToken(it, System.currentTimeMillis() / 1000L) }
     }
     override fun getActiveOrganizationId(): String? {
         val orgId = securityManager.getEncryptedString(KEY_ACTIVE_ORG_ID)
@@ -50,3 +50,16 @@ class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestS
         securityManager.removeKey(KEY_SESSION_ID)
     }
 }
+
+// Local expiry is only a cache boundary. Ktor verifies signature, issuer and live session.
+@OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+internal fun currentAccessToken(token: String, now: Long): Boolean = runCatching {
+    val parts = token.split('.')
+    require(parts.size == 3 && parts.none { it.isBlank() })
+    val payload = kotlin.io.encoding.Base64.UrlSafe.decode(parts[1].let {
+        it.padEnd((it.length + 3) / 4 * 4, '=')
+    }).decodeToString()
+    val claims = com.squareup.moshi.Moshi.Builder().build().adapter(Map::class.java).fromJson(payload)
+    val expiry = (claims?.get("exp") as Number).toLong()
+    expiry > now && expiry - now <= 86400
+}.getOrDefault(false)

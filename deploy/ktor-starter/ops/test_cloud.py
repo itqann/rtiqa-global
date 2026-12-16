@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import unittest
@@ -13,17 +14,23 @@ class OperatorTests(unittest.TestCase):
             proc.assert_not_called()
 
     def test_all_mutations_require_specific_approval(self):
-        for phase in ("bootstrap","secrets","backup","alerts","migrate"):
+        for phase in ("prepare","bootstrap","secrets","backup","alerts","migrate"):
             with self.subTest(phase=phase), patch("sys.argv", ["cloud.py",phase,"--approve","other"]), \
                     patch("subprocess.run") as proc, self.assertRaises(SystemExit):
                 cloud.main()
             proc.assert_not_called()
 
     def test_principal_email_only(self):
-        with patch.object(cloud,"google",return_value=self.verdict()) as api:
+        verdict = self.verdict()
+        verdict["accessTuple"] = {"principal": cloud.RUNTIME, "permission": "test",
+                                  "fullResourceName": "//target"}
+        result = subprocess.CompletedProcess([], 0, json.dumps(verdict).encode(), b"")
+        with patch("subprocess.run",return_value=result) as api, patch.object(cloud, "google") as rest:
             self.assertTrue(cloud.permission(cloud.RUNTIME,"//target","test"))
-            self.assertEqual(api.call_args.args[1], "v3/iam:troubleshoot")
-            self.assertEqual(api.call_args.args[2]["accessTuple"]["principal"],cloud.RUNTIME)
+            self.assertEqual(api.call_args.args[0], [
+                "gcloud", "policy-intelligence", "troubleshoot-policy", "iam", "//target",
+                "--principal-email=" + cloud.RUNTIME, "--permission=test", "--format=json", "--quiet"])
+            rest.assert_not_called()
 
     @staticmethod
     def verdict():
@@ -34,7 +41,7 @@ class OperatorTests(unittest.TestCase):
     def test_v3_requires_complete_consistent_negative(self):
         result = self.verdict()
         result["overallAccessState"] = "CANNOT_ACCESS"
-        with patch.object(cloud,"google",return_value=result):
+        with patch.object(cloud,"cli_json",return_value=result):
             with self.assertRaises(SystemExit):
                 cloud.permission(cloud.RUNTIME,"//target","test")
             result["allowPolicyExplanation"]["allowAccessState"] = "ALLOW_ACCESS_STATE_NOT_GRANTED"
@@ -49,11 +56,8 @@ class OperatorTests(unittest.TestCase):
                     {"allowPolicyExplanation":{"allowAccessState":"ALLOW_ACCESS_STATE_GRANTED",
                      "explainedPolicies":[{"conditionExplanation":{"errors":[error]}}]}},
                     {"overallAccessState":"UNKNOWN_INFO"}, {"overallAccessState":"UNKNOWN_CONDITIONAL"}):
-            def metadata(service, path, *args):
-                if service == "policytroubleshooter":
-                    return dict(self.verdict(), **bad)
-                return self.metadata(service,path)
-            with patch.object(cloud,"google",side_effect=metadata), patch("subprocess.run"), \
+            with patch.object(cloud, "google", side_effect=self.metadata), patch("subprocess.run"), \
+                    patch.object(cloud, "cli_json", return_value=dict(self.verdict(), **bad)), \
                     patch("sys.argv",["cloud.py","bootstrap","--approve","bootstrap-"+cloud.REF]), \
                     patch.object(cloud,"provision") as write, self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED"):
                 cloud.main()
@@ -116,7 +120,7 @@ class OperatorTests(unittest.TestCase):
 
     def test_ambiguous_access_is_not_denial(self):
         for value in ("UNKNOWN_INFO_DENIED","UNKNOWN_CONDITIONAL",None):
-            with patch.object(cloud,"google",return_value={"access":value}), self.assertRaises(SystemExit):
+            with patch.object(cloud,"cli_json",return_value={"access":value}), self.assertRaises(SystemExit):
                 cloud.permission(cloud.RUNTIME,"//target","test")
 
     def test_api_denial_prevents_provision(self):
@@ -186,16 +190,38 @@ class OperatorTests(unittest.TestCase):
                 cloud.audit("global")
 
     def test_403_does_not_disclose_response_or_allow_fallback(self):
-        with patch("http.client.HTTPSConnection") as http, patch.object(cloud,"TOKEN","test",create=True):
-            conn = http.return_value
-            conn.getresponse.return_value.status = 403
-            with self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED HTTP_403"):
-                cloud.permission(cloud.RUNTIME,"//target","test")
-            conn.getresponse.return_value.read.assert_not_called()
-            self.assertEqual(conn.request.call_args.args[3]["X-Goog-User-Project"],cloud.PROJECT)
+        result = subprocess.CompletedProcess([], 1, b"{}", b"HTTP 403 sensitive response")
+        with patch("subprocess.run", return_value=result) as cli, patch.object(cloud, "google") as rest:
+            with self.assertRaisesRegex(SystemExit, "IAM_UNVERIFIED") as exc:
+                cloud.permission(cloud.RUNTIME, "//target", "test")
+            self.assertNotIn("sensitive", str(exc.exception))
+            self.assertEqual(cli.call_count, 1)
+            rest.assert_not_called()
+
+    def test_incomplete_or_ambiguous_cli_output_never_accepted(self):
+        valid = json.dumps(self.verdict()).encode()
+        for raw in [b"", b"not json", b"[]", b"null", valid + b"{}", b'{"a":NaN}',
+                    b'{"errors":[{}],"errors":[],' + valid[1:]]:
+            with patch("subprocess.run",return_value=subprocess.CompletedProcess([], 0, raw, b"")), \
+                    self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED"):
+                cloud.permission(cloud.RUNTIME, "//target", "test")
+
+    def test_rejects_nested_unknowns_and_wrong_request(self):
+        for detail in [{"membership":"MEMBERSHIP_UNKNOWN_INFO"},
+                       {"allowAccessState":"ALLOW_ACCESS_STATE_UNKNOWN_CONDITIONAL"},
+                       {"rolePermission":"ROLE_PERMISSION_UNKNOWN_INFO"},
+                       {"permissionMatchingState":"PERMISSION_PATTERN_MATCHING_STATE_UNSPECIFIED"},
+                       {"extra":"UNKNOWN_INFO"},{"evaluationStates":[{"errors":[{"code":13}]}]}]:
+            verdict = self.verdict()
+            verdict["allowPolicyExplanation"]["explainedPolicies"] = [{"bindingExplanations":[detail]}]
+            with patch.object(cloud,"cli_json",return_value=verdict), self.assertRaises(SystemExit):
+                cloud.permission(cloud.RUNTIME, "//target", "test")
+        with patch.object(cloud,"cli_json",return_value=dict(self.verdict(), accessTuple={"principal":"other"})), \
+                self.assertRaisesRegex(SystemExit, "request mismatch"):
+            cloud.permission(cloud.RUNTIME, "//target", "test")
 
     def test_partial_iam_explanation_cannot_prove_denial(self):
-        with patch.object(cloud,"google",return_value={"access":"NOT_GRANTED","errors":[{}]}), \
+        with patch.object(cloud,"cli_json",return_value={"access":"NOT_GRANTED","errors":[{}]}), \
                 self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED"):
             cloud.permission(cloud.RUNTIME,"//target","test")
 
@@ -239,6 +265,204 @@ class OperatorTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     cloud.check_pooler(host,"x"*30)
             proc.assert_not_called()
+
+
+    def test_prepare_lists_all_five_before_iam_and_no_payload_access(self):
+        order = []
+        def google(service,path,*args,**kwargs):
+            if service != "secretmanager":
+                return self.metadata(service,path)
+            self.assertIn("/secrets/RTIQA_ANDROID_",path)
+            self.assertNotIn(":access",path)
+            order.append(path)
+            return {"versions":[]} if path.endswith("/versions") else {"labels":cloud.LABEL}
+        with patch("sys.argv", ["cloud.py","prepare","--approve","prepare-"+cloud.REF]), \
+                patch("subprocess.run"), patch.object(cloud,"google",side_effect=google), \
+                patch.object(cloud,"cli_json",return_value={"overallAccessState":"UNKNOWN_INFO"}), \
+                patch.object(cloud,"initial_password") as change, self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED"):
+            cloud.main()
+        self.assertEqual(len(order),10)
+        self.assertEqual(sum(x.endswith("/versions") for x in order),5)
+        change.assert_not_called()
+
+    def test_disabled_or_multiple_versions_stop_before_iam(self):
+        for versions in ([{"name":"s/versions/1","state":"DISABLED"}],
+                         [{"name":"s/versions/2","state":"ENABLED"}],
+                         [{"name":"s/versions/1","state":"ENABLED"}]*2):
+            with patch.object(cloud,"google",side_effect=[{"labels":cloud.LABEL},{"versions":versions}]), \
+                    self.assertRaisesRegex(SystemExit,"pinned version"):
+                cloud.secret_snapshot()
+
+    def test_only_new_grants_retry_definitive_absence_and_never_unknown(self):
+        snapshot = {k:(k,True,True) for k in cloud.FIELDS}
+        snapshot["DATABASE_URL"] = ("DATABASE_URL",False,True)
+        acl = {"bindings":[{"role":"roles/secretmanager.secretAccessor",
+                            "members":["serviceAccount:"+cloud.RUNTIME]}]}
+        with patch.object(cloud,"google",return_value=acl), patch("time.sleep") as sleep, \
+                patch.object(cloud,"permission",side_effect=[False]*6+[True]):
+            pending = cloud.inventory("builder","1",snapshot,{"DATABASE_URL"})
+            self.assertEqual(pending["DATABASE_URL"], ("DATABASE_URL",False,True,False))
+            sleep.assert_called_once()
+        with patch.object(cloud,"google",return_value=acl), patch("time.sleep") as sleep, \
+                patch.object(cloud,"permission",side_effect=[False]*5+[SystemExit("IAM_UNVERIFIED")]), \
+                self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED"):
+            cloud.inventory("builder","1",snapshot,{"DATABASE_URL"})
+        sleep.assert_not_called()
+
+    def test_resume_existing_versions_only_grants_exact_secret_policy(self):
+        field = "DATABASE_PASSWORD"
+        path = f"v1/projects/{cloud.PROJECT}/secrets/{cloud.PREFIX}{field}"
+        pending = {field:(path,False,False,True)}
+        with patch.object(cloud,"inventory",side_effect=[pending,pending,{},{}]), \
+                patch.object(cloud,"google",return_value={"etag":"safe"}) as api, \
+                patch.object(cloud,"pooler_inputs",return_value={}) as pooler, \
+                patch.object(cloud,"initial_password") as reset, patch("sys.stdin.isatty",return_value=True), \
+                patch("builtins.input",return_value="RESUME"):
+            cloud.prepare({field:(path,False,False)},"builder","1")
+            reset.assert_not_called()
+            pooler.assert_called_once()
+            self.assertEqual(api.call_count,2)
+            self.assertEqual(api.call_args.args[1],path+":setIamPolicy")
+            self.assertEqual(api.call_args.args[2]["policy"]["bindings"],
+                             [{"role":"roles/secretmanager.secretAccessor","members":["serviceAccount:"+cloud.RUNTIME]}])
+
+    def test_ready_does_not_touch_versions_or_reset_password(self):
+        with patch.object(cloud,"inventory",return_value={}), patch.object(cloud,"google") as api, \
+                patch.object(cloud,"pooler_inputs") as pooler, patch.object(cloud,"initial_password") as reset:
+            cloud.prepare({},"builder","1")
+            api.assert_not_called()
+            reset.assert_not_called()
+            pooler.assert_called_once()
+
+
+    def test_prepare_full_cloud_shell_sequence(self):
+        """Exercise routing, gcloud argv/JSON and secret state transitions together."""
+        created, granted, written = set(), set(), set()
+        snapshots = []
+        events = []
+        grant = {"role":"roles/secretmanager.secretAccessor","members":["serviceAccount:"+cloud.RUNTIME]}
+
+        def google(service, path, body=None, missing=False):
+            if service != "secretmanager":
+                self.assertNotEqual(service, "policytroubleshooter")
+                return self.metadata(service, path)
+            self.assertNotIn(":access",path)
+            root = "v1/projects/" + cloud.PROJECT + "/secrets"
+            if "?secretId=" in path:
+                field = path.split("?secretId="+cloud.PREFIX)[1]
+                self.assertIn(field,cloud.FIELDS)
+                self.assertEqual(body["labels"],cloud.LABEL)
+                self.assertEqual(events[-1],"pooler")
+                self.assertNotIn(field,created)
+                created.add(field)
+                return {}
+            self.assertTrue(path.startswith(root+"/"+cloud.PREFIX))
+            field = path.split(cloud.PREFIX)[1].split(":")[0].split("/")[0]
+            self.assertIn(field,cloud.FIELDS)
+            if missing:
+                snapshots.append(field)
+                return {"labels":cloud.LABEL} if field in created else None
+            self.assertIn(field,created)
+            if path.endswith("/versions"):
+                return {"versions":[{"state":"ENABLED","name":path+"/1"}] if field in written else []}
+            if ":getIamPolicy" in path:
+                return {"etag":"new","bindings":[grant] if field in granted else []}
+            if path.endswith(":setIamPolicy"):
+                self.assertEqual(body["policy"]["bindings"],[grant])
+                self.assertNotIn(field,granted)
+                granted.add(field)
+                return {}
+            self.assertTrue(path.endswith(":addVersion"))
+            self.assertEqual(granted,set(cloud.FIELDS))
+            self.assertNotIn(field,written)
+            written.add(field)
+            return {"name":path.split(":")[0]+"/versions/1"}
+
+        def execute(argv,**kwargs):
+            if argv[:2] == ["gcloud","auth"]:
+                return subprocess.CompletedProcess(argv,0,"test-token","")
+            self.assertEqual(argv[:4],["gcloud","policy-intelligence","troubleshoot-policy","iam"])
+            self.assertEqual(snapshots[:5],list(cloud.FIELDS))
+            account = argv[5].split("=",1)[1]
+            action = argv[6].split("=",1)[1]
+            field = argv[4].split("/")[-1]
+            verdict = self.verdict()
+            if not self.intended(account,argv[4],action) and not (
+                    account == cloud.RUNTIME and action == cloud.ACCESS and
+                    field.startswith(cloud.PREFIX) and field[len(cloud.PREFIX):] in granted):
+                verdict["overallAccessState"]="CANNOT_ACCESS"
+                verdict["allowPolicyExplanation"]["allowAccessState"]="ALLOW_ACCESS_STATE_NOT_GRANTED"
+            return subprocess.CompletedProcess(argv,0,json.dumps(verdict).encode(),b"")
+
+        def pooler():
+            events.append("pooler")
+            return {field:"fixture" for field in cloud.FIELDS if field.startswith("DATABASE_")}
+
+        args = ["cloud.py","prepare","--approve","prepare-"+cloud.REF,"--build-id","test"]
+        with patch("sys.argv",args), patch("sys.stdin.isatty",return_value=True), \
+                patch.object(cloud,"google",side_effect=google), patch("subprocess.run",side_effect=execute), \
+                patch.object(cloud,"initial_password",side_effect=lambda host:events.append("password")), \
+                patch.object(cloud,"pooler_inputs",side_effect=pooler), \
+                patch("builtins.input",side_effect=["INITIALIZE","aws-0-ap-south-1.pooler.supabase.com"]), \
+                patch("getpass.getpass",return_value="sb_publishable_abcdefghijkl"), \
+                patch.object(cloud,"request",return_value={"mailer_autoconfirm":False,"external":{"email":True}}), \
+                patch.object(cloud,"verify_image",side_effect=lambda *args:events.append("image")):
+            cloud.main()
+            self.assertEqual(written,set(cloud.FIELDS))
+            self.assertEqual(events,["password","pooler","image"])
+            cloud.main()
+            self.assertEqual(events,["password","pooler","image","pooler","image"])
+
+
+class ImageTests(unittest.TestCase):
+    def setUp(self):
+        self.build_id = "12345678-1111-2222-3333-0123456789ab"
+        self.trigger = {"id":"android-trigger"}
+        self.digest = "sha256:" + "a"*64
+        self.build = {
+            "id":self.build_id,"projectId":cloud.PROJECT,"buildTriggerId":self.trigger["id"],
+            "serviceAccount":"projects/test/serviceAccounts/builder",
+            "substitutions":{"COMMIT_SHA":cloud.SERVER_COMMIT,"BRANCH_NAME":"main","REPO_FULL_NAME":"itqann/rtiqa-global"},
+            "approval":{"state":"APPROVED","result":{"decision":"APPROVED"}},"status":"FAILURE",
+            "steps":[
+                {"id":"test-and-package","status":"SUCCESS",
+                 "args":["gradlew","-p","deploy/ktor-starter","test","installDist","--no-daemon"]},
+                {"name":"gcr.io/cloud-builders/docker","status":"SUCCESS","args":["build","-t",cloud.TAG]},
+                {"name":"gcr.io/cloud-builders/docker","status":"SUCCESS","args":["push",cloud.TAG]},
+                {"status":"FAILURE","args":["run","deploy","rtiqa-ktor-api","--image="+cloud.TAG,
+                    "--service-account="+cloud.RUNTIME,"--region="+cloud.REGION,"--project="+cloud.PROJECT,
+                    "--no-traffic","--set-secrets="+",".join(f"{k}={cloud.PREFIX}{k}:1" for k in cloud.FIELDS)]}
+            ]}
+        self.log = {"resource":{"labels":{"build_id":self.build_id}},
+                    "textPayload":f"Step #2: {cloud.SERVER_COMMIT}: digest: {self.digest} size: 1024"}
+
+    def test_explicit_push_agrees_with_registry_no_deploy(self):
+        with patch.object(cloud,"google",return_value=self.build) as api, \
+                patch.object(cloud,"cli_json",side_effect=[[self.log],{"image_summary":{"digest":self.digest}}]) as cli:
+            cloud.verify_image("global",self.build_id,self.trigger,"builder")
+            self.assertEqual(api.call_count,1)
+            self.assertEqual(cli.call_args_list[0].args[0][:2],["logging","read"])
+            self.assertEqual(cli.call_args_list[1].args[0][:4],["artifacts","docker","images","describe"])
+
+    def test_missing_or_conflicting_push_proof_blocks_reuse(self):
+        for logs in ([],[dict(self.log,resource={})],[self.log,dict(self.log,
+                      textPayload=self.log["textPayload"].replace("a"*64,"c"*64))]):
+            with patch.object(cloud,"cli_json",return_value=logs), self.assertRaises(SystemExit):
+                cloud.push_digest(self.build)
+
+    def test_retagged_image_rejected(self):
+        self.build["results"]={"images":[{"name":cloud.TAG,"digest":self.digest}]}
+        with patch.object(cloud,"google",return_value=self.build), \
+                patch.object(cloud,"cli_json",return_value={"image_summary":{"digest":"sha256:"+"b"*64}}), \
+                self.assertRaisesRegex(SystemExit,"digest mismatch"):
+            cloud.verify_image("global",self.build_id,self.trigger,"builder")
+
+    def test_wrong_build_approval_or_push_blocks_verification(self):
+        for change in [{"approval":{"state":"PENDING"}},{"buildTriggerId":"other"},
+                       {"serviceAccount":"other"},{"substitutions":dict(self.build["substitutions"],BRANCH_NAME="other")},
+                       {"steps":self.build["steps"][:2]+[{"status":"FAILURE"}]*2}]:
+            with self.assertRaises(SystemExit):
+                cloud.check_build(dict(self.build,**change),self.build_id,self.trigger,"builder")
 
 
 if __name__ == "__main__":

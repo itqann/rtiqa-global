@@ -140,7 +140,7 @@ class RegisterRouteTest {
 
         assertEquals(HttpStatusCode.BadRequest, response.status)
         val bodyText = response.bodyAsText()
-        assertTrue(bodyText.contains("User already registered"))
+        assertTrue(bodyText.contains("Registration failed") && !bodyText.contains("User already registered"))
     }
 
     @Test

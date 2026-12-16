@@ -11,6 +11,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -70,6 +72,24 @@ fun GamesHubScreen(
             descEn = "Solve reasoning puzzles and number sequence challenges.",
             icon = Icons.Default.Extension,
             category = if (isArabic) "منطق واستدلال" else "Logic & Reasoning"
+        ),
+        GameItem(
+            type = GameType.WORD_VOCAB,
+            titleAr = "لعبة الكلمات والمصطلحات 🔤",
+            titleEn = "Vocab & Code Words 🔤",
+            descAr = "فك شفرة الكلمات البرمجية والمصطلحات العلمية واللغوية بدقة.",
+            descEn = "Unscramble programming and scientific vocabulary words.",
+            icon = Icons.Default.Language,
+            category = if (isArabic) "لغات ومصطلحات" else "Languages & Vocab"
+        ),
+        GameItem(
+            type = GameType.SCIENCE_TRIVIA,
+            titleAr = "مسابقة العلوم والمعرفة 🔬",
+            titleEn = "Science & Knowledge Trivia 🔬",
+            descAr = "اختبر معلوماتك العامة والعلمية في الفلك والفيزياء والكيمياء.",
+            descEn = "Test your general and scientific knowledge across disciplines.",
+            icon = Icons.Default.Science,
+            category = if (isArabic) "علوم ومعرفة" else "Science & Knowledge"
         )
     )
 

@@ -1,0 +1,16 @@
+[Unit]
+Description=Encrypted Rtiqa Android application backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=rtiqa-backup
+UMask=0077
+EnvironmentFile=/etc/rtiqa-android/backup.env
+ExecStart=/usr/bin/python3 -B /opt/rtiqa-global/deploy/ktor-starter/ops/cloud.py backup --approve backup-utihaatmnfqtlugrhpkj
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/rtiqa-android
+TimeoutStartSec=30min

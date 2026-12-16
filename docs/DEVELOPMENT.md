@@ -47,17 +47,10 @@ RTIQA uses fast JVM-based local testing for ViewModels, Repositories, DAOs, and 
 
 ## 🔑 Environment Variables & API Keys
 
-RTIQA uses `.env` files and `BuildConfig` injection for API keys (such as Gemini API key).
-
-1. Copy `.env.example` to `.env` in the project root:
-   ```bash
-   cp .env.example .env
-   ```
-2. Open `.env` and set your API key:
-   ```env
-   GEMINI_API_KEY=your_gemini_api_key_here
-   ```
-3. Rebuild the app to update `BuildConfig.GEMINI_API_KEY`.
+Use an installed JDK 17 and the checked-in Gradle wrapper. The build does not provision Java toolchains.
+Set RTIQA_API_ORIGIN to the approved Android Ktor HTTPS origin before building a connected app.
+The unconfigured debug build uses an invalid domain. Provider credentials belong on the server.
+Android does not consume the backend .env file. Local guidance remains available without provider access.
 
 ---
 

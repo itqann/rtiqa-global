@@ -12,6 +12,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receiveNullable
+import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -67,13 +68,75 @@ fun Route.courseRoutes(
                     } as List<CourseResponseDto>
                     call.respond(HttpStatusCode.OK, courses)
                 } catch (e: Exception) {
-                    logger.error("Failed to fetch courses for tenant ${tenantContext.orgId}", e)
+                    logger.error("Failed to fetch courses: ${e.javaClass.simpleName}")
                     call.respond(
                         HttpStatusCode.InternalServerError,
                         ErrorResponseDto(500, "Internal server error fetching courses")
                     )
                 }
             }
+
+            // GET /api/v1/courses/learning-paths - Structured multi-level learning tracks
+            get("/learning-paths") {
+                val tenantContext = call.attributes.getOrNull(TenantContextKey)
+                if (tenantContext == null) {
+                    call.respond(HttpStatusCode.Forbidden, ErrorResponseDto(403, "Tenant context missing"))
+                    return@get
+                }
+
+                val discipline = call.request.queryParameters["discipline"]
+                try {
+                    @Suppress("UNCHECKED_CAST")
+                    val paths = runTransaction(tenantContext) { conn ->
+                        courseRepository.getLearningPaths(conn, tenantContext.orgId, discipline)
+                    } as List<LearningPathDto>
+                    call.respond(HttpStatusCode.OK, paths)
+                } catch (e: Exception) {
+                    logger.error("Failed to fetch learning paths: ${e.javaClass.simpleName}")
+                    call.respond(HttpStatusCode.InternalServerError, ErrorResponseDto(500, "Internal server error fetching learning paths"))
+                }
+            }
+
+            // GET /api/v1/courses/recommendations - Smart personalized course recommendations
+            get("/recommendations") {
+                val tenantContext = call.attributes.getOrNull(TenantContextKey)
+                if (tenantContext == null) {
+                    call.respond(HttpStatusCode.Forbidden, ErrorResponseDto(403, "Tenant context missing"))
+                    return@get
+                }
+
+                try {
+                    @Suppress("UNCHECKED_CAST")
+                    val recommendations = runTransaction(tenantContext) { conn ->
+                        courseRepository.getSmartRecommendations(conn, tenantContext.orgId, tenantContext.userId)
+                    } as List<LearningRecommendationDto>
+                    call.respond(HttpStatusCode.OK, recommendations)
+                } catch (e: Exception) {
+                    logger.error("Failed to fetch recommendations: ${e.javaClass.simpleName}")
+                    call.respond(HttpStatusCode.InternalServerError, ErrorResponseDto(500, "Internal server error fetching recommendations"))
+                }
+            }
+
+            // GET /api/v1/courses/skills-mastery - User skills and competencies progress
+            get("/skills-mastery") {
+                val tenantContext = call.attributes.getOrNull(TenantContextKey)
+                if (tenantContext == null) {
+                    call.respond(HttpStatusCode.Forbidden, ErrorResponseDto(403, "Tenant context missing"))
+                    return@get
+                }
+
+                try {
+                    @Suppress("UNCHECKED_CAST")
+                    val skills = runTransaction(tenantContext) { conn ->
+                        courseRepository.getUserSkillsMastery(conn, tenantContext.userId)
+                    } as List<SkillMasteryDto>
+                    call.respond(HttpStatusCode.OK, skills)
+                } catch (e: Exception) {
+                    logger.error("Failed to fetch skills mastery: ${e.javaClass.simpleName}")
+                    call.respond(HttpStatusCode.InternalServerError, ErrorResponseDto(500, "Internal server error fetching skills"))
+                }
+            }
+
 
             // POST /api/v1/courses
             requireRole(EnterpriseRole.TEACHER, EnterpriseRole.ORG_ADMIN, EnterpriseRole.PRINCIPAL, EnterpriseRole.SUPER_ADMIN) {
@@ -119,7 +182,7 @@ fun Route.courseRoutes(
                             )
                         }
                     } catch (e: Exception) {
-                        logger.error("Failed to create course for tenant ${tenantContext.orgId}", e)
+                        logger.error("Failed to create course: ${e.javaClass.simpleName}")
                         call.respond(
                             HttpStatusCode.InternalServerError,
                             ErrorResponseDto(500, "Internal server error creating course")
@@ -169,13 +232,114 @@ fun Route.courseRoutes(
                         )
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed to fetch course $courseIdParam for tenant ${tenantContext.orgId}", e)
+                    logger.error("Failed to fetch course: ${e.javaClass.simpleName}")
                     call.respond(
                         HttpStatusCode.InternalServerError,
                         ErrorResponseDto(500, "Internal server error fetching course")
                     )
                 }
             }
+
+            // POST /api/v1/courses/{courseId}/bookmark - Toggle bookmark
+            post("/{courseId}/bookmark") {
+                val tenantContext = call.attributes.getOrNull(TenantContextKey)
+                if (tenantContext == null) {
+                    call.respond(HttpStatusCode.Forbidden, ErrorResponseDto(403, "Tenant context missing"))
+                    return@post
+                }
+                val courseIdParam = call.parameters["courseId"]
+                if (!isUUID(courseIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponseDto(400, "Invalid course ID format"))
+                    return@post
+                }
+                val courseId = UUID.fromString(courseIdParam)
+
+                try {
+                    val result = runTransaction(tenantContext) { conn ->
+                        courseRepository.toggleCourseBookmark(conn, courseId, tenantContext.userId)
+                    } as? BookmarkActionResponseDto
+
+                    if (result != null) {
+                        call.respond(HttpStatusCode.OK, result)
+                    } else {
+                        call.respond(HttpStatusCode.InternalServerError, ErrorResponseDto(500, "Failed to update bookmark"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Failed to bookmark course: ${e.javaClass.simpleName}")
+                    call.respond(HttpStatusCode.InternalServerError, ErrorResponseDto(500, "Internal server error"))
+                }
+            }
+
+            // POST /api/v1/courses/{courseId}/resume - Save user learning position
+            post("/{courseId}/resume") {
+                val tenantContext = call.attributes.getOrNull(TenantContextKey)
+                if (tenantContext == null) {
+                    call.respond(HttpStatusCode.Forbidden, ErrorResponseDto(403, "Tenant context missing"))
+                    return@post
+                }
+                val courseIdParam = call.parameters["courseId"]
+                if (!isUUID(courseIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponseDto(400, "Invalid course ID format"))
+                    return@post
+                }
+                val courseId = UUID.fromString(courseIdParam)
+                val req = try {
+                    call.receiveNullable<SaveResumeRequestDto>()
+                } catch (e: Exception) {
+                    null
+                }
+
+                if (req == null || req.lastLessonId.isBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponseDto(400, "lastLessonId is required"))
+                    return@post
+                }
+
+                try {
+                    val saved = runTransaction(tenantContext) { conn ->
+                        courseRepository.saveLearningResume(conn, courseId, tenantContext.userId, req)
+                    } as? Boolean ?: false
+
+                    if (saved) {
+                        call.respond(HttpStatusCode.OK, mapOf("success" to true))
+                    } else {
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponseDto(400, "Invalid lesson reference"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Failed to save resume: ${e.javaClass.simpleName}")
+                    call.respond(HttpStatusCode.InternalServerError, ErrorResponseDto(500, "Internal server error"))
+                }
+            }
+
+            // GET /api/v1/courses/{courseId}/resume - Get user last learning position
+            get("/{courseId}/resume") {
+                val tenantContext = call.attributes.getOrNull(TenantContextKey)
+                if (tenantContext == null) {
+                    call.respond(HttpStatusCode.Forbidden, ErrorResponseDto(403, "Tenant context missing"))
+                    return@get
+                }
+                val courseIdParam = call.parameters["courseId"]
+                if (!isUUID(courseIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponseDto(400, "Invalid course ID format"))
+                    return@get
+                }
+                val courseId = UUID.fromString(courseIdParam)
+
+                try {
+                    val resume = runTransaction(tenantContext) { conn ->
+                        courseRepository.getLearningResume(conn, courseId, tenantContext.userId)
+                    } as? LearningResumeDto
+
+                    if (resume != null) {
+                        call.respond(HttpStatusCode.OK, resume)
+                    } else {
+                        call.respond(HttpStatusCode.NotFound, ErrorResponseDto(404, "No resume position found for this course"))
+                    }
+                } catch (e: Exception) {
+                    logger.error("Failed to fetch resume: ${e.javaClass.simpleName}")
+                    call.respond(HttpStatusCode.InternalServerError, ErrorResponseDto(500, "Internal server error"))
+                }
+            }
+
 
             // GET /api/v1/courses/{courseId}/lessons
             get("/{courseId}/lessons") {
@@ -228,7 +392,7 @@ fun Route.courseRoutes(
                         call.respond(HttpStatusCode.OK, result)
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed to fetch lessons for course $courseIdParam", e)
+                    logger.error("Failed to fetch lessons: ${e.javaClass.simpleName}")
                     call.respond(
                         HttpStatusCode.InternalServerError,
                         ErrorResponseDto(500, "Internal server error fetching lessons")
@@ -302,7 +466,7 @@ fun Route.courseRoutes(
                         }
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed to fetch lesson $lessonIdParam for course $courseIdParam", e)
+                    logger.error("Failed to fetch lesson: ${e.javaClass.simpleName}")
                     call.respond(
                         HttpStatusCode.InternalServerError,
                         ErrorResponseDto(500, "Internal server error fetching lesson")
@@ -375,7 +539,7 @@ fun Route.courseRoutes(
                             }
                         }
                     } catch (e: Exception) {
-                        logger.error("Failed to create lesson for course $courseIdParam in tenant ${tenantContext.orgId}", e)
+                        logger.error("Failed to create lesson: ${e.javaClass.simpleName}")
                         call.respond(
                             HttpStatusCode.InternalServerError,
                             ErrorResponseDto(500, "Internal server error creating lesson")
@@ -426,10 +590,17 @@ private suspend fun handleLessonCompletion(
     val courseId = UUID.fromString(courseIdParam)
     val lessonId = UUID.fromString(lessonIdParam)
 
-    val reqDto = try {
-        call.receiveNullable<CompleteLessonRequestDto>()
-    } catch (e: Exception) {
-        null
+    val completionEndpoint = call.request.local.uri.substringBefore('?').endsWith("/complete")
+    val reqDto = if (completionEndpoint &&
+        (call.request.headers[io.ktor.http.HttpHeaders.ContentLength] == "0" ||
+            call.request.headers[io.ktor.http.HttpHeaders.ContentType] == null)) null
+    else try {
+        call.receive<CompleteLessonRequestDto>()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        call.respond(HttpStatusCode.BadRequest)
+        return
     }
 
     if (reqDto?.score != null && reqDto.score < 0) {
@@ -440,7 +611,14 @@ private suspend fun handleLessonCompletion(
         return
     }
 
-    val score = reqDto?.score ?: 100
+    // Completion is self-reported. Only a trusted assessment may award points.
+    val completed = reqDto?.completed ?: completionEndpoint
+    val fraction = reqDto?.fraction ?: if (completed) 1.0 else 0.0
+    if ((!completionEndpoint && reqDto?.completed == null) ||
+        fraction !in 0.0..1.0 || completed != (fraction == 1.0)) {
+        call.respond(HttpStatusCode.BadRequest)
+        return
+    }
 
     try {
         val result = runTransaction(tenantContext) { conn ->
@@ -450,7 +628,7 @@ private suspend fun handleLessonCompletion(
                 lessonId = lessonId,
                 tenantId = tenantContext.orgId,
                 userId = tenantContext.userId,
-                score = score
+                fraction = fraction
             )
         } as? CompleteLessonResult
 
@@ -472,7 +650,7 @@ private suspend fun handleLessonCompletion(
             }
         }
     } catch (e: Exception) {
-        logger.error("Failed to complete lesson $lessonIdParam for course $courseIdParam", e)
+        logger.error("Failed to complete lesson: ${e.javaClass.simpleName}")
         call.respond(
             HttpStatusCode.InternalServerError,
             ErrorResponseDto(500, "Internal server error completing lesson")

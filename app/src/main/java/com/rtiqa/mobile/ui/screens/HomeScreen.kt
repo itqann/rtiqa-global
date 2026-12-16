@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Download
@@ -71,6 +72,13 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LinearScale
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.LinearProgressIndicator
 
 @Composable
@@ -382,13 +390,93 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 2. Continue Learning Section (قسم: استمر بالتعلم)
-            Text(
-                text = if (isArabic) "استمر بالتعلم 📖" else "Continue Learning 📖",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.testTag("section_continue_learning_header")
-            )
+            // 1.5. Structured Learning Paths Carousel (المسارات التعليمية المتدرجة)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.School,
+                        contentDescription = "المسارات التعليمية",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isArabic) "المسارات التعليمية المتدرجة 🚀" else "Progressive Learning Tracks 🚀",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("section_learning_paths_header")
+                    )
+                }
+
+                Text(
+                    text = if (isArabic) "عرض الكل" else "View All",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable { onNavigate("courses") }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.testTag("learning_paths_row")
+            ) {
+                item {
+                    LearningPathCard(
+                        title = if (isArabic) "مسار الذكاء الاصطناعي وخوارزميات المستقبل" else "AI & Future Algorithms Track",
+                        level = if (isArabic) "مبتدئ إلى متقدم • 4 مقررات" else "Beginner to Advanced • 4 Courses",
+                        duration = if (isArabic) "32 ساعة تدريبية" else "32 Total Hours",
+                        disciplines = if (isArabic) "البرمجة والذكاء الاصطناعي" else "AI & Programming",
+                        icon = Icons.Default.Psychology,
+                        accentColor = Color(0xFF4F46E5),
+                        onClick = { onNavigate("courses") }
+                    )
+                }
+                item {
+                    LearningPathCard(
+                        title = if (isArabic) "مسار الأولمبياد والرياضيات الذهنية الفائقة" else "Olympiad & Mental Math Master Track",
+                        level = if (isArabic) "متوسط إلى متقدم • 3 مقررات" else "Intermediate to Advanced • 3 Courses",
+                        duration = if (isArabic) "24 ساعة تدريبية" else "24 Total Hours",
+                        disciplines = if (isArabic) "الرياضيات والمنطق" else "Math & Logic",
+                        icon = Icons.AutoMirrored.Filled.TrendingUp,
+                        accentColor = Color(0xFF0D9488),
+                        onClick = { onNavigate("courses") }
+                    )
+                }
+                item {
+                    LearningPathCard(
+                        title = if (isArabic) "مسار التفكير المنطقي وحل المشكلات" else "Logical Thinking & Problem Solving",
+                        level = if (isArabic) "جميع الفئات • 3 مقررات" else "All Levels • 3 Courses",
+                        duration = if (isArabic) "18 ساعة تدريبية" else "18 Total Hours",
+                        disciplines = if (isArabic) "المنطق والعلوم" else "Logic & Sciences",
+                        icon = Icons.Default.Lightbulb,
+                        accentColor = Color(0xFFD97706),
+                        onClick = { onNavigate("courses") }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // 2. Resume & Continue Learning Section (قسم: استئناف التعلم من آخر نقطة)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isArabic) "استئناف التعلم من آخر نقطة ⏱️" else "Resume Learning from Last Point ⏱️",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("section_continue_learning_header")
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
 
             continueCourse?.let { course ->
@@ -407,12 +495,36 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (isArabic) course.titleAr else course.title,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Videocam,
+                                        contentDescription = "فيديو وتفاعلي",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = if (isArabic) course.titleAr else course.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = if (isArabic) "مستوى: ${course.level} • ${course.category}" else "Level: ${course.level} • ${course.category}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             Text(
                                 text = if (course.progressPercent >= 1.0f) {
                                     if (isArabic) "%100 (مكتمل)" else "100% (Completed)"
@@ -425,18 +537,53 @@ fun HomeScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = if (course.progressPercent >= 1.0f) {
                                 if (isArabic) "🎉 تم إكمال جميع دروس هذا المقرر بنجاح!" else "🎉 All lessons in this course completed!"
                             } else {
-                                if (isArabic) "الدرس الحالي: الخلية العصبية الاصطناعية ومعمارية Deep Learning" else "Current Lesson: Artificial Neuron & Deep Learning Architecture"
+                                if (isArabic) "الدرس 2: الخلية العصبية الاصطناعية ومعمارية Deep Learning (استئناف من 04:30 دقيقة)"
+                                else "Lesson 2: Artificial Neuron & Deep Learning Architecture (Resume from 04:30)"
                             },
                             fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Multimedia & skills tags
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = if (isArabic) "🎥 مرئي وتفاعلي" else "🎥 Interactive Video",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = if (isArabic) "🎯 +35 XP مهارات" else "🎯 +35 XP Skills",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
                         LinearProgressIndicator(
                             progress = { course.progressPercent.coerceIn(0f, 1f) },
                             modifier = Modifier
@@ -461,12 +608,81 @@ fun HomeScreen(
                                 text = if (course.progressPercent >= 1.0f) {
                                     if (isArabic) "مراجعة المقرر ➔" else "Review Course ➔"
                                 } else {
-                                    if (isArabic) "متابعة التعلم ➔" else "Continue Lesson ➔"
+                                    if (isArabic) "استئناف التعلم من آخر نقطة ➔" else "Resume Lesson from Last Point ➔"
                                 },
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // 2.5 Smart Recommendations & Skill Mastery Section (التوصيات الذكية وتطوير المهارات)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("smart_recommendations_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = "توصيات ذكية",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isArabic) "توصيات مخصصة وتطوير المهارات 💡" else "Adaptive Recommendations & Skills 💡",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                        Text(
+                            text = if (isArabic) "تطابق 98%" else "98% Match",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (isArabic) "استناداً إلى أدائك المتميز في اختبارات التفكير الخوارزمي، نقترح عليك دراسة: 'خوارزميات البحث والاستدلال الذكي'."
+                        else "Based on your high score in algorithmic reasoning, we recommend: 'Search Algorithms & Intelligent Inference'.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Mini skill mastery bars
+                    SkillMasteryBar(
+                        name = if (isArabic) "التفكير المنطقي والخوارزمي" else "Logical & Algorithmic Thinking",
+                        percent = 0.88f,
+                        color = Color(0xFF3B82F6)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SkillMasteryBar(
+                        name = if (isArabic) "الحساب الذهني السريع" else "Mental Arithmetic Speed",
+                        percent = 0.94f,
+                        color = Color(0xFF10B981)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SkillMasteryBar(
+                        name = if (isArabic) "معمارية الشبكات العصبية" else "Neural Networks Architecture",
+                        percent = 0.76f,
+                        color = Color(0xFF8B5CF6)
+                    )
                 }
             }
 
@@ -751,5 +967,102 @@ fun NotificationCard(title: String, time: String, desc: String) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = desc, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+fun LearningPathCard(
+    title: String,
+    level: String,
+    duration: String,
+    disciplines: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .width(260.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable { onClick() }
+            .testTag("learning_path_card_${title.take(10)}"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accentColor.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = disciplines,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor
+                    )
+                    Text(
+                        text = duration,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                lineHeight = 20.sp,
+                maxLines = 2
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = level,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun SkillMasteryBar(
+    name: String,
+    percent: Float,
+    color: Color
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = name, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(text = "${(percent * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color)
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        LinearProgressIndicator(
+            progress = { percent.coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = color
+        )
     }
 }

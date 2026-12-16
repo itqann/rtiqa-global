@@ -34,6 +34,9 @@ fun TournamentsHubScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Global, 2: National
+    var selectedTournamentForStages by remember { mutableStateOf<TournamentItem?>(null) }
+    var selectedTournamentForTeam by remember { mutableStateOf<TournamentItem?>(null) }
+    var teamNameInput by remember { mutableStateOf("") }
 
     Scaffold(
         topBar = {
@@ -159,9 +162,7 @@ fun TournamentsHubScreen(
                             tournament = tournament,
                             isArabic = isArabic,
                             onRegister = {
-                                viewModel.registerForTournament(tournament.id) {
-                                    // Registered callback
-                                }
+                                viewModel.registerForTournament(tournament.id) {}
                             },
                             onStart = {
                                 viewModel.selectTournament(tournament)
@@ -170,14 +171,114 @@ fun TournamentsHubScreen(
                             onLeaderboard = {
                                 viewModel.selectTournament(tournament)
                                 onViewLeaderboard(tournament)
+                            },
+                            onViewStages = {
+                                viewModel.loadStages(tournament.id)
+                                selectedTournamentForStages = tournament
+                            },
+                            onRegisterTeam = {
+                                selectedTournamentForTeam = tournament
+                                teamNameInput = ""
                             }
                         )
                     }
                 }
             }
         }
+
+        if (selectedTournamentForStages != null) {
+            val tourn = selectedTournamentForStages!!
+            AlertDialog(
+                onDismissRequest = { selectedTournamentForStages = null },
+                title = { Text(if (isArabic) "مراحل البطولة ومسار التأهيل 🏆" else "Tournament Stages & Brackets 🏆") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (isArabic) "البطولة: ${tourn.title(true)}" else "Tournament: ${tourn.title(false)}",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        if (uiState.stages.isEmpty()) {
+                            CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                        } else {
+                            uiState.stages.forEach { stage ->
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (stage.isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(stage.label(isArabic), fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (isArabic) "درجة العبور: ${stage.passingScore} | الحد الأقصى للمتأهلين: ${stage.maxQualifiers}" else "Passing: ${stage.passingScore} | Max Qualifiers: ${stage.maxQualifiers}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { selectedTournamentForStages = null }) {
+                        Text(if (isArabic) "إغلاق" else "Close")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        val t = selectedTournamentForStages
+                        selectedTournamentForStages = null
+                        if (t != null) {
+                            selectedTournamentForTeam = t
+                            teamNameInput = ""
+                        }
+                    }) {
+                        Text(if (isArabic) "تسجيل فريق جماعي" else "Register Team")
+                    }
+                }
+            )
+        }
+
+        if (selectedTournamentForTeam != null) {
+            val tourn = selectedTournamentForTeam!!
+            AlertDialog(
+                onDismissRequest = { selectedTournamentForTeam = null },
+                title = { Text(if (isArabic) "تسجيل فريق جماعي جديد 👥" else "Register New Team 👥") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (isArabic) "أدخل اسم الفريق المشارك في البطولة:" else "Enter team name for the tournament:")
+                        OutlinedTextField(
+                            value = teamNameInput,
+                            onValueChange = { teamNameInput = it },
+                            label = { Text(if (isArabic) "اسم الفريق" else "Team Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (teamNameInput.isNotBlank()) {
+                                viewModel.registerTeam(tourn.id, teamNameInput) {
+                                    selectedTournamentForTeam = null
+                                }
+                            }
+                        }
+                    ) {
+                        Text(if (isArabic) "تأكيد التسجيل" else "Confirm Registration")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { selectedTournamentForTeam = null }) {
+                        Text(if (isArabic) "إلغاء" else "Cancel")
+                    }
+                }
+            )
+        }
     }
 }
+
 
 @Composable
 fun TournamentCard(
@@ -185,7 +286,9 @@ fun TournamentCard(
     isArabic: Boolean,
     onRegister: () -> Unit,
     onStart: () -> Unit,
-    onLeaderboard: () -> Unit
+    onLeaderboard: () -> Unit,
+    onViewStages: () -> Unit,
+    onRegisterTeam: () -> Unit
 ) {
     Card(
         modifier = Modifier
@@ -208,13 +311,22 @@ fun TournamentCard(
                     onClick = {},
                     label = { Text(tournament.scope.getLabel(isArabic), fontSize = 12.sp) }
                 )
-                AssistChip(
-                    onClick = {},
-                    label = { Text(tournament.status.getLabel(isArabic), fontSize = 12.sp) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        labelColor = if (tournament.status == TournamentStatus.ACTIVE) Color(0xFF10B981) else MaterialTheme.colorScheme.primary
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(
+                        onClick = onViewStages,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text(if (isArabic) "المراحل والفرق" else "Stages & Teams", fontSize = 10.sp)
+                    }
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(tournament.status.getLabel(isArabic), fontSize = 12.sp) },
+                        colors = AssistChipDefaults.assistChipColors(
+                            labelColor = if (tournament.status == TournamentStatus.ACTIVE) Color(0xFF10B981) else MaterialTheme.colorScheme.primary
+                        )
                     )
-                )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -335,3 +447,4 @@ fun TournamentCard(
         }
     }
 }
+

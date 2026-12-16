@@ -33,13 +33,20 @@ class TournamentPostgresIntegrationTest {
                         "V2__gradebook_foundation.sql",
                         "V3__class_teacher_assignments.sql",
                         "V4__global_user_sync_and_child_protection.sql",
-                        "V5__global_tournaments_and_competitions.sql"
+                        "V5__global_tournaments_and_competitions.sql",
+                        "V6__tournament_lifecycle_stages_teams_and_appeals.sql",
+                        "V7__comprehensive_curriculum_and_interactive_learning.sql",
+                        "V8__integrity_and_locales.sql"
                     )
                     for (migration in migrations) {
                         val resource = checkNotNull(javaClass.getResourceAsStream("/db/migration/$migration")) {
                             "Missing migration: $migration"
                         }
                         statement.execute(resource.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                    }
+                    for (version in listOf(5, 6)) {
+                        val fixture = checkNotNull(javaClass.getResourceAsStream("/fixtures/V$version.sql"))
+                        statement.execute(fixture.bufferedReader().use { it.readText() })
                     }
                 }
 
@@ -63,6 +70,22 @@ class TournamentPostgresIntegrationTest {
                 val repository = TournamentRepository()
                 assertTrue(repository.getTournaments(connection, null, "GLOBAL", "MATH", "ACTIVE").any { it.id == tournamentId.toString() })
                 assertEquals(5, repository.getTournamentQuestions(connection, tournamentId).size)
+
+                // Verify V6 multi-stage loading
+                val stages = repository.getTournamentStages(connection, tournamentId)
+                assertTrue(stages.isNotEmpty())
+                assertEquals("QUALIFIER", stages.first().stageName)
+
+                // Verify V6 team registration
+                val teamRes = repository.registerTeam(
+                    connection,
+                    tournamentId,
+                    userId,
+                    TeamRegistrationRequestDto("فريق الأبطال", emptyList())
+                )
+                assertTrue(teamRes.success)
+                assertEquals("فريق الأبطال", teamRes.teamName)
+
                 assertTrue(repository.registerUser(connection, tournamentId, userId).success)
                 assertTrue(repository.registerUser(connection, tournamentId, userId).success)
                 val request = TournamentSubmitRequestDto(
@@ -79,11 +102,40 @@ class TournamentPostgresIntegrationTest {
                 assertEquals(300, result.xpEarned)
                 assertFalse(repository.submitTournamentAnswers(connection, tournamentId, userId, request).success)
 
+                // Verify V6 Certificate verification
+                val certId = checkNotNull(result.certificateId)
+                val certCheck = repository.verifyCertificate(connection, certId)
+                assertTrue(checkNotNull(certCheck).isValid)
+                assertEquals("OFFICIALLY_VERIFIED_AUTHENTIC", certCheck.verificationStatus)
+
+                // Verify V6 Appeals submission & resolution
+                val appealRes = repository.submitAppeal(
+                    connection,
+                    tournamentId,
+                    userId,
+                    TournamentAppealRequestDto("00000000-0000-0000-0002-000000000001", "Mathematical ambiguity in question prompt.")
+                )
+                assertTrue(appealRes.success)
+                val appealResolution = repository.resolveAppeal(
+                    connection,
+                    UUID.fromString(appealRes.appealId),
+                    approved = true,
+                    adjustedPoints = 10,
+                    reviewerNotes = "Reviewed and approved by academic committee."
+                )
+                assertTrue(appealResolution.success)
+
+                // Verify V6 Stage Advancement
+                val advanceRes = repository.advanceTournamentStage(connection, tournamentId, 1)
+                assertTrue(advanceRes.success)
+                assertEquals(2, advanceRes.nextStageIndex)
+
                 val leaderboard = repository.getLeaderboard(connection, tournamentId, userId)
                 val entry = checkNotNull(leaderboard.currentUserEntry)
                 assertTrue(entry.isChildMasked)
                 assertFalse(entry.displayName.contains("Private test learner"))
-                assertEquals(40, entry.score)
+                // Score adjusted by appeal (+10)
+                assertEquals(50, entry.score)
 
                 connection.prepareStatement("SELECT level_xp FROM profiles WHERE id = ?").use {
                     it.setObject(1, userId)
@@ -102,6 +154,7 @@ class TournamentPostgresIntegrationTest {
                         assertEquals(2, rows.getInt(1))
                     }
                 }
+
             } finally {
                 connection.rollback()
             }

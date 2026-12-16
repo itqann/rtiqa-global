@@ -30,6 +30,7 @@ data class LessonViewerUiState(
 sealed interface LessonViewerUiAction : ViewUiAction {
     data class InitializeLesson(val lessonId: String, val courseId: String, val title: String = "", val content: String = "") : LessonViewerUiAction
     data class SaveProgress(val progressPercent: Float) : LessonViewerUiAction
+    data class ProgressUpdated(val progressPercent: Float) : LessonViewerUiAction
     object MarkLessonCompleteClicked : LessonViewerUiAction
     object NextLessonClicked : LessonViewerUiAction
     object PrevLessonClicked : LessonViewerUiAction
@@ -54,6 +55,7 @@ class LessonViewerViewModel(
         when (action) {
             is LessonViewerUiAction.InitializeLesson -> loadLesson(action.lessonId, action.courseId, action.title, action.content)
             is LessonViewerUiAction.SaveProgress -> updateProgress(action.progressPercent)
+            is LessonViewerUiAction.ProgressUpdated -> updateProgress(action.progressPercent)
             is LessonViewerUiAction.MarkLessonCompleteClicked -> markComplete()
             is LessonViewerUiAction.NextLessonClicked -> handleNextLesson()
             is LessonViewerUiAction.PrevLessonClicked -> handlePrevLesson()

@@ -88,6 +88,19 @@ fun RtiqaApp(
     val scope = rememberCoroutineScope()
 
     val activeSession by appDiContainer.authRepository.observeUserSession().collectAsState(initial = null)
+    androidx.compose.runtime.LaunchedEffect(appDiContainer) {
+        val sessions = appDiContainer.restSessionStore
+        while (true) {
+            val id = sessions.getSessionId()
+            if (id != null && (sessions.getSessionToken() == null ||
+                    com.rtiqa.core.network.interceptor.RestAuthInterceptor.expiredSession.value == id)) {
+                if (appDiContainer.expireSession(id)) {
+                    navController.navigate("login") { popUpTo(navController.graph.id) { inclusive = true } }
+                }
+            }
+            kotlinx.coroutines.delay(3000)
+        }
+    }
     val userProfile by mainViewModel.userProfile.collectAsState()
     val isOnline by mainViewModel.isOnline.collectAsState()
 
@@ -109,6 +122,9 @@ fun RtiqaApp(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: "home"
     val isArabic = userProfile.language == "ar"
+    androidx.compose.runtime.LaunchedEffect(activeSession?.id, appDiContainer.restSessionStore.getSessionId()) {
+        aiTutorViewModel.resetConversation(isArabic)
+    }
     val layoutDirection = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
@@ -200,6 +216,11 @@ fun RtiqaApp(
             composable("forgot_password") {
                 val loginViewModel: LoginViewModel = viewModel(factory = LoginViewModelFactory(appDiContainer.authRepository))
                 ForgotPasswordScreen(
+                    completeRecovery = { email, code, password ->
+                        appDiContainer.restNetworkClient.api.completeRecovery(
+                            mapOf("email" to email.trim(), "code" to code, "password" to password)
+                        )
+                    },
                     viewModel = loginViewModel,
                     onBack = { navController.popBackStack() },
                     isArabic = isArabic
@@ -472,48 +493,10 @@ fun RtiqaApp(
 
             composable("identity_security") {
                 com.rtiqa.mobile.ui.screens.IdentitySecurityScreen(
-                    userProfile = userProfile,
                     isArabic = isArabic,
                     onBack = { navController.popBackStack() },
-                    onUpdateChildMode = { enabled ->
-                        scope.launch {
-                            try {
-                                appDiContainer.apiService.updateChildSafety(
-                                    com.rtiqa.core.network.api.NetworkChildSafetyDto(
-                                        isChildMode = enabled,
-                                        parentConsentVerified = true
-                                    )
-                                )
-                            } catch (e: Exception) {
-                                android.util.Log.w("RtiqaNavGraph", "Child safety update queued offline: ${e.message}")
-                            }
-                        }
-                    },
-                    onExportData = {
-                        scope.launch {
-                            try {
-                                val response = appDiContainer.apiService.exportUserData()
-                                if (response.isSuccessful) {
-                                    android.util.Log.i("RtiqaNavGraph", "GDPR Export generated successfully")
-                                }
-                            } catch (e: Exception) {
-                                android.util.Log.w("RtiqaNavGraph", "Export request: ${e.message}")
-                            }
-                        }
-                    },
-                    onDeleteAccount = {
-                        scope.launch {
-                            try {
-                                appDiContainer.apiService.deleteUserAccount()
-                            } catch (e: Exception) {
-                                android.util.Log.w("RtiqaNavGraph", "Account delete request: ${e.message}")
-                            }
-                            appDiContainer.authRepository.logout()
-                            navController.navigate("welcome") {
-                                popUpTo("home") { inclusive = true }
-                            }
-                        }
-                    }
+                    loadProfile = { appDiContainer.apiService.getUserProfile().body() },
+                    requestReview = { action -> appDiContainer.restNetworkClient.api.requestPrivacyReview(action) }
                 )
             }
 
@@ -843,6 +826,22 @@ fun RtiqaApp(
                     }
                     com.rtiqa.mobile.ui.games.GameType.LOGIC_PUZZLE -> {
                         com.rtiqa.mobile.ui.games.LogicGameScreen(
+                            difficulty = difficulty,
+                            isArabic = isArabic,
+                            onBack = { navController.popBackStack() },
+                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                        )
+                    }
+                    com.rtiqa.mobile.ui.games.GameType.WORD_VOCAB -> {
+                        com.rtiqa.mobile.ui.games.WordGameScreen(
+                            difficulty = difficulty,
+                            isArabic = isArabic,
+                            onBack = { navController.popBackStack() },
+                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                        )
+                    }
+                    com.rtiqa.mobile.ui.games.GameType.SCIENCE_TRIVIA -> {
+                        com.rtiqa.mobile.ui.games.ScienceGameScreen(
                             difficulty = difficulty,
                             isArabic = isArabic,
                             onBack = { navController.popBackStack() },

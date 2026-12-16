@@ -10,8 +10,18 @@ data class DatabaseConfig(
 ) {
     companion object {
         fun fromEnvironment(): DatabaseConfig {
-            val url = System.getenv("DATABASE_URL") ?: ""
+            val raw = System.getenv("DATABASE_URL").orEmpty().trim()
+            val url = when {
+                raw.startsWith("postgres://") -> "jdbc:postgresql://" + raw.removePrefix("postgres://")
+                raw.startsWith("postgresql://") -> "jdbc:$raw"
+                else -> raw
+            }
+            require(url.startsWith("jdbc:postgresql://") && '@' !in url &&
+                !Regex("[?&](user|password)=", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
+                "DATABASE_URL must use PostgreSQL with credentials supplied separately"
+            }
             val user = System.getenv("DATABASE_USER") ?: ""
+            if (GlobalProject.production) GlobalProject.validateDatabase(url, user)
             val pass = System.getenv("DATABASE_PASSWORD") ?: ""
             val maxPool = System.getenv("DB_MAX_POOL_SIZE")?.toIntOrNull() ?: 10
             val minIdle = System.getenv("DB_MIN_IDLE")?.toIntOrNull() ?: 2

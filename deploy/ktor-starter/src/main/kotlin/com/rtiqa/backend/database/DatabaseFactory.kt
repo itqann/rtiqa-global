@@ -8,6 +8,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.sql.Connection
+import java.util.UUID
+import com.rtiqa.backend.config.GlobalProject
+
+data class SessionProfile(val organizationId: String?, val name: String, val streak: Int, val xp: Int)
 
 object DatabaseFactory {
     private val logger = LoggerFactory.getLogger(DatabaseFactory::class.java)
@@ -34,15 +38,24 @@ object DatabaseFactory {
             connectionTimeout = config.connectionTimeoutMs
             isAutoCommit = false
             transactionIsolation = "TRANSACTION_REPEATABLE_READ"
-            connectionTestQuery = "SELECT 1"
+            // Use JDBC4 isValid. A validation query opens a transaction before Hikari sets isolation.
+            addDataSourceProperty("prepareThreshold", "0")
+            addDataSourceProperty("connectTimeout", "5")
+            addDataSourceProperty("socketTimeout", "15")
+            if (GlobalProject.production) {
+                addDataSourceProperty("sslmode", "verify-full")
+                addDataSourceProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory")
+            }
+            // Let Netty bind PORT while the startup probe waits for PostgreSQL.
+            initializationFailTimeout = -1
             validate()
         }
 
         try {
             dataSource = HikariDataSource(hikariConfig)
-            logger.info("HikariCP PostgreSQL connection pool initialized successfully for URL: ${redactUrl(config.jdbcUrl)}")
+            logger.info("HikariCP PostgreSQL connection pool initialized successfully")
         } catch (e: Exception) {
-            logger.error("Failed to initialize HikariCP connection pool: ${e.message}")
+            logger.error("Failed to initialize HikariCP connection pool: ${e.javaClass.simpleName}")
             throw e
         }
     }
@@ -51,86 +64,103 @@ object DatabaseFactory {
         return try {
             dataSource?.connection
         } catch (e: Exception) {
-            logger.error("Failed to acquire database connection: ${e.message}")
+            logger.error("Failed to acquire database connection: ${e.javaClass.simpleName}")
             null
         }
     }
 
-    suspend fun <T> transactionWithTenant(context: TenantContext, block: suspend (Connection) -> T): T = withContext(Dispatchers.IO) {
-        val ds = dataSource ?: throw IllegalStateException("Database not initialized")
-        val conn = ds.connection
-        val originalAutoCommit = conn.autoCommit
-        conn.autoCommit = false
-        try {
-            conn.prepareStatement("SELECT set_config('app.current_tenant_id', ?, true)").use { stmt ->
-                stmt.setString(1, context.orgId.toString())
-                stmt.executeQuery().use { it.next() }
-            }
-            conn.prepareStatement("SELECT set_config('app.current_user_id', ?, true)").use { stmt ->
-                stmt.setString(1, context.userId.toString())
-                stmt.executeQuery().use { it.next() }
-            }
-            
-            val result = block(conn)
-            conn.commit()
-            result
-        } catch (e: Exception) {
-            conn.rollback()
-            throw e
-        } finally {
-            conn.autoCommit = originalAutoCommit
-            conn.close()
+    suspend fun <T> transactionWithTenant(context: TenantContext, block: suspend (Connection) -> T): T =
+        scoped(context.userId, context.orgId, context.locale) { conn ->
+            // Recheck in the same snapshot used by the protected query.
+            check(membership(conn) == context.role.name) { "Membership changed" }
+            block(conn)
+        }
+
+    private fun membership(conn: Connection): String? = conn.createStatement().use { stmt ->
+        stmt.executeQuery("SELECT mobile.member_role()").use { rows ->
+            if (rows.next()) rows.getString(1) else null
         }
     }
 
-    suspend fun <T> transaction(block: suspend (Connection) -> T): T = withContext(Dispatchers.IO) {
-        val ds = dataSource ?: throw IllegalStateException("Database not initialized")
-        val conn = ds.connection
-        val originalAutoCommit = conn.autoCommit
-        conn.autoCommit = false
-        try {
-            val result = block(conn)
-            conn.commit()
-            result
-        } catch (e: Exception) {
-            conn.rollback()
-            throw e
-        } finally {
-            conn.autoCommit = originalAutoCommit
-            conn.close()
+    suspend fun role(user: UUID, org: UUID): String? = scoped(user, org) { conn ->
+        val role = membership(conn) ?: return@scoped null
+        conn.createStatement().use { stmt ->
+            stmt.executeQuery("SELECT mobile.allow_learning()").use {
+                if (it.next() && it.getBoolean(1)) role else null
+            }
         }
     }
 
-    fun checkHealth(): Boolean {
-        val ds = dataSource ?: return false
-        return try {
-            ds.connection.use { conn ->
-                conn.createStatement().use { stmt ->
-                    stmt.executeQuery("SELECT 1").use { rs ->
-                        rs.next()
-                    }
+    suspend fun <T> scoped(
+        user: UUID?, org: UUID? = null, locale: String = "", block: suspend (Connection) -> T
+    ): T = withContext(Dispatchers.IO) {
+        checkNotNull(dataSource).connection.use { conn ->
+            try {
+                conn.prepareStatement(
+                    """SELECT set_config('search_path','pg_catalog,mobile,pg_temp',true),
+                       set_config('statement_timeout','7000',true), set_config('lock_timeout','2500',true),
+                       set_config('app.current_user_id',?,true), set_config('app.current_tenant_id',?,true),
+                       set_config('app.locale',?,true)"""
+                ).use { stmt ->
+                    stmt.setString(1, user?.toString().orEmpty())
+                    stmt.setString(2, org?.toString().orEmpty())
+                    stmt.setString(3, locale)
+                    stmt.execute()
+                }
+                val result = block(conn)
+                conn.commit()
+                result
+            } catch (error: Throwable) {
+                runCatching { conn.rollback() }
+                throw error
+            }
+        }
+    }
+
+    suspend fun checkHealth(): Boolean = try {
+        scoped(null) { conn ->
+            conn.createStatement().use { statement ->
+                statement.executeQuery(
+                    """SELECT current_user='rtiqa_runtime' AND NOT rolsuper AND NOT rolbypassrls
+                       AND NOT has_schema_privilege(current_user,'mobile','CREATE')
+                       AND (SELECT count(*) FROM mobile.schema_history WHERE version BETWEEN 1 AND 14)=14
+                       AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace
+                          AND relkind IN ('r','p') AND NOT relrowsecurity)
+                       FROM pg_roles WHERE rolname=current_user"""
+                ).use { it.next() && it.getBoolean(1) }
+            }
+        }
+    } catch (e: Exception) {
+        logger.error("Database readiness failure: ${e.javaClass.simpleName}")
+        false
+    }
+
+    fun close() = dataSource?.close()
+
+    // Only called with the user returned by a successful Supabase grant.
+    suspend fun startSession(id: String, email: String, name: String): SessionProfile =
+        scoped(UUID.fromString(id)) { conn ->
+            conn.prepareStatement(
+                """INSERT INTO profiles(id,email,name) VALUES (actor(),?,?)
+                   ON CONFLICT(id) DO UPDATE SET email=excluded.email
+                   WHERE profiles.email IS DISTINCT FROM excluded.email"""
+            ).use {
+                it.setString(1, email)
+                it.setString(2, name.trim().take(255))
+                it.executeUpdate()
+            }
+            conn.createStatement().use { stmt ->
+                stmt.executeUpdate("INSERT INTO user_child_safety(user_id) VALUES (actor()) ON CONFLICT DO NOTHING")
+                val organization = stmt.executeQuery(
+                    """SELECT m.organization_id FROM organization_members m
+                       JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=actor()
+                       AND m.status='ACTIVE' AND o.status='ACTIVE'
+                       ORDER BY m.created_at, m.organization_id LIMIT 1"""
+                ).use { if (it.next()) it.getString(1) else null }
+                stmt.executeQuery("SELECT name,streak_days,level_xp FROM profiles WHERE id=actor()").use {
+                    check(it.next())
+                    SessionProfile(organization, it.getString(1), it.getInt(2), it.getInt(3))
                 }
             }
-        } catch (e: Exception) {
-            logger.error("Database health check query failed: ${e.message}")
-            false
         }
-    }
-
-    fun close() {
-        try {
-            dataSource?.close()
-            logger.info("HikariCP connection pool closed gracefully.")
-        } catch (e: Exception) {
-            logger.error("Error closing connection pool: ${e.message}")
-        }
-    }
-
-    private fun redactUrl(url: String): String {
-        return if (url.contains("@")) {
-            url.substringBefore("@") + "@[REDACTED]"
-        } else {
-            url
-        }
-    }
 }

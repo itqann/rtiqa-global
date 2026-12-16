@@ -18,7 +18,7 @@ data class SyncResponseDto(
 
 @Serializable
 data class ChildSafetyDto(
-    val isChildMode: Boolean = false,
+    val isChildMode: Boolean = true,
     val parentConsentVerified: Boolean = false,
     val maxDailyMinutes: Int = 60,
     val contentFilterLevel: String = "STRICT"
@@ -26,12 +26,12 @@ data class ChildSafetyDto(
 
 @Serializable
 data class UserProfileResponseDto(
-    val userId: String,
+    @kotlinx.serialization.SerialName("id") val userId: String,
     val email: String,
     val name: String,
     val avatarUrl: String? = null,
     val totalXp: Int = 0,
-    val streakDays: Int = 0,
+    @kotlinx.serialization.SerialName("streakCount") val streakDays: Int = 0,
     val childSafety: ChildSafetyDto? = null
 )
 

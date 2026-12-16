@@ -1,6 +1,7 @@
 package com.rtiqa.mobile.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
@@ -33,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -319,6 +324,145 @@ fun LessonPlayerScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     lineHeight = 22.sp
                 )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Interactive Exercise Checkpoint (تمرين تفاعلي لتطبيق المفهوم)
+        var exerciseSelected by remember { mutableStateOf<Int?>(null) }
+        var exerciseSubmitted by remember { mutableStateOf(false) }
+        val correctIndex = 1
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lesson_checkpoint_exercise"),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            )
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Lightbulb,
+                        contentDescription = "تمرين",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isArabic) "تمرين تفاعلي سريع 💡" else "Quick Interactive Practice 💡",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = if (isArabic) "أي مما يلي يُعد العنصر الأهم لتحديث أوزان النموذج أثناء التعلم؟"
+                    else "Which of the following is critical for updating model weights during learning?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val exerciseOptions = if (isArabic) listOf(
+                    "إيقاف التشغيل العشوائي للمعالج",
+                    "الانحدار التدريجي والانتشار الخلفي (Backpropagation)",
+                    "إلغاء دوال الخسارة (Loss Functions)"
+                ) else listOf(
+                    "Halting processor random threads",
+                    "Gradient Descent & Backpropagation",
+                    "Disabling loss functions completely"
+                )
+
+                exerciseOptions.forEachIndexed { idx, opt ->
+                    val isOptSelected = exerciseSelected == idx
+                    val isOptCorrect = idx == correctIndex
+                    val bg = when {
+                        exerciseSubmitted && isOptCorrect -> Color(0xFF10B981).copy(alpha = 0.15f)
+                        exerciseSubmitted && isOptSelected && !isOptCorrect -> Color(0xFFEF4444).copy(alpha = 0.15f)
+                        isOptSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        else -> MaterialTheme.colorScheme.surface
+                    }
+                    val border = when {
+                        exerciseSubmitted && isOptCorrect -> Color(0xFF10B981)
+                        exerciseSubmitted && isOptSelected && !isOptCorrect -> Color(0xFFEF4444)
+                        isOptSelected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = bg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clickable(enabled = !exerciseSubmitted) { exerciseSelected = idx }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${idx + 1}. $opt",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (exerciseSubmitted) {
+                                if (isOptCorrect) {
+                                    Icon(Icons.Default.Check, contentDescription = "صحيح", tint = Color(0xFF10B981), modifier = Modifier.size(16.dp))
+                                } else if (isOptSelected) {
+                                    Icon(Icons.Default.Close, contentDescription = "خطأ", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (!exerciseSubmitted) {
+                    Button(
+                        onClick = {
+                            if (exerciseSelected != null) {
+                                exerciseSubmitted = true
+                                if (exerciseSelected == correctIndex) {
+                                    onSaveProgress?.invoke(0.9f)
+                                }
+                            }
+                        },
+                        enabled = exerciseSelected != null,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isArabic) "تأكيد الإجابة" else "Submit Answer")
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (exerciseSelected == correctIndex) Color(0xFF10B981).copy(alpha = 0.12f) else Color(0xFFEF4444).copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (exerciseSelected == correctIndex)
+                                (if (isArabic) "🎉 رائع! خوارزمية الانتشار الخلفي تقوم بحساب مشتقات دوال الخطأ لتحديث الأوزان."
+                                else "🎉 Excellent! Backpropagation computes gradients of the loss function to update weights.")
+                            else
+                                (if (isArabic) "💡 حاول مراجعة مفهوم Backpropagation والانحدار التدريجي."
+                                else "💡 Review Gradient Descent and Backpropagation concepts."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (exerciseSelected == correctIndex) Color(0xFF047857) else Color(0xFFB91C1C),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
             }
         }
 

@@ -6,7 +6,9 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.util.UUID
 
-class TournamentRepository {
+class TournamentRepository(localized: Boolean = false) {
+    private val catalog = if (localized) "localized_tournaments" else "tournaments"
+    private val questions = if (localized) "localized_tournament_questions" else "tournament_questions"
     private val logger = LoggerFactory.getLogger(TournamentRepository::class.java)
 
     fun getTournaments(
@@ -23,7 +25,7 @@ class TournamentRepository {
                 t.duration_minutes, t.total_questions, t.reward_xp, t.reward_coins,
                 t.badge_id, t.requires_parent_consent,
                 p.status AS user_status, p.score AS user_score, p.leaderboard_rank AS user_rank
-            FROM tournaments t
+            FROM $catalog t
             LEFT JOIN tournament_participants p ON t.id = p.tournament_id AND p.user_id = ?
             WHERE 1=1
         """.trimIndent())
@@ -68,7 +70,7 @@ class TournamentRepository {
                 t.duration_minutes, t.total_questions, t.reward_xp, t.reward_coins,
                 t.badge_id, t.requires_parent_consent,
                 p.status AS user_status, p.score AS user_score, p.leaderboard_rank AS user_rank
-            FROM tournaments t
+            FROM $catalog t
             LEFT JOIN tournament_participants p ON t.id = p.tournament_id AND p.user_id = ?
             WHERE t.id = ?
         """.trimIndent()
@@ -88,7 +90,7 @@ class TournamentRepository {
     fun getTournamentQuestions(conn: Connection, tournamentId: UUID): List<TournamentQuestionDto> {
         val sql = """
             SELECT id, tournament_id, question_index, prompt_ar, prompt_en, options_ar, options_en, points
-            FROM tournament_questions
+            FROM $questions
             WHERE tournament_id = ?
             ORDER BY question_index ASC
         """.trimIndent()
@@ -351,8 +353,8 @@ class TournamentRepository {
             if (userSelected != null && participantId != null) {
                 val newAnsId = UUID.randomUUID()
                 val insertAnswerSql = """
-                    INSERT INTO tournament_answers (id, participant_id, question_id, selected_option_index, is_correct, points_awarded, answered_at)
-                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    INSERT INTO tournament_answers (id, participant_id, question_id, selected_option_index, is_correct, points_awarded, answered_at, tournament_id)
+                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
                 """.trimIndent()
                 conn.prepareStatement(insertAnswerSql).use { stmt ->
                     stmt.setObject(1, newAnsId)
@@ -361,6 +363,7 @@ class TournamentRepository {
                     stmt.setInt(4, userSelected)
                     stmt.setBoolean(5, isCorrect)
                     stmt.setInt(6, awardedPoints)
+                    stmt.setObject(7, tournamentId)
                     stmt.executeUpdate()
                 }
             }

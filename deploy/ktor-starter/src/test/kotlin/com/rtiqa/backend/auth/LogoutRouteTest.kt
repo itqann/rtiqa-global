@@ -135,6 +135,6 @@ class LogoutRouteTest {
 
         assertEquals(HttpStatusCode.BadRequest, response.status)
         val bodyText = response.bodyAsText()
-        assertTrue(bodyText.contains("Supabase token revocation failed"))
+        assertTrue(bodyText.contains("Logout failed"))
     }
 }

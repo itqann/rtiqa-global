@@ -1,0 +1,26 @@
+{
+  "displayName": "Rtiqa Global Android | P95 latency above 2 seconds for 5 minutes",
+  "combiner": "OR",
+  "enabled": false,
+  "notificationChannels": [],
+  "conditions": [
+    {
+      "displayName": "P95 latency above 2 seconds for 5 minutes",
+      "conditionThreshold": {
+        "filter": "resource.type = \"cloud_run_revision\" AND resource.labels.service_name = \"rtiqa-ktor-api\" AND resource.labels.location = \"asia-south1\" AND resource.labels.project_id = \"gen-lang-client-0307115404\" AND metric.type = \"run.googleapis.com/request_latencies\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 2000,
+        "duration": "300s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_PERCENTILE_95"
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ]
+}

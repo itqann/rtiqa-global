@@ -353,6 +353,7 @@ class GradebookRoutesTest {
         connection.createStatement().use { stmt ->
             stmt.execute("CREATE TABLE organizations (id UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, slug VARCHAR(100) NOT NULL)")
             stmt.execute("CREATE TABLE profiles (id UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) NOT NULL)")
+            stmt.execute("CREATE VIEW roster_names AS SELECT id,name FROM profiles")
             stmt.execute("CREATE TABLE academic_classes (id UUID PRIMARY KEY, organization_id UUID NOT NULL, name VARCHAR(255) NOT NULL, academic_year VARCHAR(100), term VARCHAR(100), created_at TIMESTAMP DEFAULT NOW())")
             stmt.execute("CREATE TABLE class_students (id UUID PRIMARY KEY, class_id UUID NOT NULL, student_id UUID NOT NULL, student_number VARCHAR(100), created_at TIMESTAMP DEFAULT NOW())")
             stmt.execute("CREATE TABLE gradebook_assessments (id UUID PRIMARY KEY, class_id UUID NOT NULL, title VARCHAR(255) NOT NULL, max_score NUMERIC NOT NULL, weight NUMERIC NULL, created_at TIMESTAMP DEFAULT NOW())")
@@ -607,6 +608,7 @@ class GradebookRoutesTest {
         connection.createStatement().use { stmt ->
             stmt.execute("CREATE TABLE organizations (id UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, slug VARCHAR(100) NOT NULL)")
             stmt.execute("CREATE TABLE profiles (id UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) NOT NULL)")
+            stmt.execute("CREATE VIEW roster_names AS SELECT id,name FROM profiles")
             stmt.execute("CREATE TABLE academic_classes (id UUID PRIMARY KEY, organization_id UUID NOT NULL, name VARCHAR(255) NOT NULL, academic_year VARCHAR(100), term VARCHAR(100), created_at TIMESTAMP DEFAULT NOW())")
             stmt.execute("CREATE TABLE class_students (id UUID PRIMARY KEY, class_id UUID NOT NULL, student_id UUID NOT NULL, student_number VARCHAR(100), created_at TIMESTAMP DEFAULT NOW())")
             stmt.execute("CREATE TABLE gradebook_assessments (id UUID PRIMARY KEY, class_id UUID NOT NULL, title VARCHAR(255) NOT NULL, max_score NUMERIC NOT NULL, weight NUMERIC NULL, created_at TIMESTAMP DEFAULT NOW())")

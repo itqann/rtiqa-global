@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
  * Factory class for creating configured Retrofit and OkHttpClient instances.
  */
 object RetrofitNetworkClient {
-    private const val DEFAULT_BASE_URL = "https://api.rtiqa.com/"
+    private val DEFAULT_BASE_URL = BuildConfig.API_URL
     private const val CONNECT_TIMEOUT_SECONDS = 30L
     private const val READ_TIMEOUT_SECONDS = 30L
 
@@ -32,12 +32,14 @@ object RetrofitNetworkClient {
         isDebug: Boolean = false
     ): OkHttpClient {
         val loggingInterceptor = HttpLoggingInterceptor().apply {
-            level = if (isDebug) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
+            level = if (isDebug) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
             redactHeader("Authorization")
             redactHeader("X-Tenant-Id")
         }
 
         return OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)

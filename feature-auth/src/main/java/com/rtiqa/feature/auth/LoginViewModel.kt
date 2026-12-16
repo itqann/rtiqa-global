@@ -104,7 +104,7 @@ class LoginViewModel(
                 when (val result = useCase(currentState.email)) {
                     is RtiqaResult.Success -> {
                         setState { copy(isLoading = false) }
-                        sendEvent(LoginUiEvent.ShowMessage("تم إرسال رابط إعادة تعيين كلمة المرور إلى ${currentState.email}"))
+                        sendEvent(LoginUiEvent.ShowMessage("RECOVERY_REQUESTED"))
                     }
                     is RtiqaResult.Error -> {
                         val msg = result.error.message
@@ -117,7 +117,7 @@ class LoginViewModel(
                 }
             } else {
                 setState { copy(isLoading = false) }
-                sendEvent(LoginUiEvent.ShowMessage("تم تقديم طلب إعادة تعيين كلمة المرور لـ ${currentState.email}"))
+                sendEvent(LoginUiEvent.ShowMessage("RECOVERY_UNAVAILABLE"))
             }
         }
     }

@@ -14,7 +14,8 @@ data class NetworkUserDto(
     val email: String,
     val name: String,
     val streakCount: Int,
-    val totalXp: Int
+    val totalXp: Int,
+    val childSafety: NetworkChildSafetyDto? = null
 )
 
 data class LoginRequestDto(
@@ -30,7 +31,8 @@ data class RegisterRequestDto(
 
 data class AuthResponseDto(
     val token: String,
-    val user: NetworkUserDto
+    val user: NetworkUserDto,
+    val organization_id: String? = null
 )
 
 data class NetworkCourseDto(
@@ -80,7 +82,8 @@ data class NetworkLearningPathDto(
     val estimatedTotalHours: Int,
     val iconName: String = "school",
     val status: String = "PUBLISHED",
-    val courses: List<NetworkCourseDto> = emptyList()
+    val courses: List<NetworkCourseDto> = emptyList(),
+    val organizationId: String = ""
 )
 
 data class NetworkLearningResumeDto(
@@ -138,7 +141,8 @@ typealias LessonProgressResponseDto = LessonCompletionResponseDto
 
 data class LessonProgressRequestDto(
     val completed: Boolean? = true,
-    val score: Int? = null
+    val score: Int? = null,
+    val fraction: Double? = null
 )
 
 data class NetworkSyncPayloadDto(
@@ -345,7 +349,7 @@ interface RtiqaApiService {
 }
 
 data class NetworkChildSafetyDto(
-    val isChildMode: Boolean = false,
+    val isChildMode: Boolean = true,
     val parentConsentVerified: Boolean = false,
     val maxDailyMinutes: Int = 60,
     val contentFilterLevel: String = "STRICT"

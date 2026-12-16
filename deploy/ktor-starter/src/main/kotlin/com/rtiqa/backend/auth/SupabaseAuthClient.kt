@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 
 open class SupabaseAuthClient(private val config: SupabaseConfig) {
     private val client = HttpClient(CIO) {
+        followRedirects = false
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true
@@ -22,7 +23,7 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
     }
 
     open suspend fun login(request: LoginRequest): Result<SupabaseTokenResponse> {
-        val password = (request.password ?: request.passwordHash)?.trim()
+        val password = request.password ?: request.passwordHash
         if (password.isNullOrBlank()) {
             return Result.failure(IllegalArgumentException("Password is required"))
         }
@@ -48,12 +49,12 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 Result.failure(Exception(errorMsg))
             }
         } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable: ${e.message}"))
+            Result.failure(Exception("Service unavailable"))
         }
     }
 
     open suspend fun register(request: RegisterRequest): Result<SupabaseAuthResponse> {
-        val password = (request.password ?: request.passwordHash)?.trim()
+        val password = request.password ?: request.passwordHash
         if (password.isNullOrBlank()) {
             return Result.failure(IllegalArgumentException("Password is required"))
         }
@@ -92,7 +93,7 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 Result.failure(Exception(errorMsg))
             }
         } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable: ${e.message}"))
+            Result.failure(Exception("Service unavailable"))
         }
     }
 
@@ -122,7 +123,7 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 Result.failure(Exception(errorMsg))
             }
         } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable: ${e.message}"))
+            Result.failure(Exception("Service unavailable"))
         }
     }
 
@@ -153,7 +154,7 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 Result.failure(Exception(errorMsg))
             }
         } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable: ${e.message}"))
+            Result.failure(Exception("Service unavailable"))
         }
     }
 }

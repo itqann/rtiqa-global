@@ -292,9 +292,9 @@ class AuthRepositoryImplTest {
         assertEquals("u2", ds.activeUserId)
     }
 
-    // Test 5: Account already exists offline fallback
+    // Test 5: Registration rejected
     @Test
-    fun register_apiFailure_fallbackCreatesLocalProfile() = runTest {
+    fun register_apiFailure_doesNotCreateLocalProfile() = runTest {
         val apiService = DynamicFakeApiService().apply { shouldFailRegister = true }
         val dao = DynamicFakeUserProfileDao()
         val sec = FakeSecurityManager()
@@ -302,8 +302,9 @@ class AuthRepositoryImplTest {
         val repo = createRepository(apiService, dao, sec, ds)
 
         val result = repo.register("Existing User", "exist@rtiqa.com", "pass")
-        assertTrue(result is RtiqaResult.Success)
-        assertEquals("Existing User", (result as RtiqaResult.Success).data.name)
+        assertTrue(result is RtiqaResult.Error)
+        assertNull(ds.activeUserId)
+        assertNull(sec.getEncryptedString("rtiqa_rest_auth_token"))
     }
 
     // Test 6: Forgot password
@@ -344,7 +345,10 @@ class AuthRepositoryImplTest {
         val repo = createRepository(
             DynamicFakeApiService(),
             dao,
-            FakeSecurityManager(),
+            FakeSecurityManager().apply {
+                putEncryptedString("user_id", "u1")
+                putEncryptedString("rtiqa_rest_auth_token", "test-session")
+            },
             FakeDataStore(ApplicationProvider.getApplicationContext())
         )
 
@@ -370,7 +374,7 @@ class AuthRepositoryImplTest {
 
     // Test 10: Offline mode login with cached profile
     @Test
-    fun login_offlineWithCachedProfile_succeeds() = runTest {
+    fun login_offlineWithCachedProfile_rejectsLogin() = runTest {
         val apiService = DynamicFakeApiService().apply { isNetworkDown = true }
         val dao = DynamicFakeUserProfileDao().apply {
             insertOrUpdateProfile(UserProfileEntity("u1", "Alex", "alex@rtiqa.com", null, 100, 5))
@@ -379,9 +383,11 @@ class AuthRepositoryImplTest {
         val ds = FakeDataStore(ApplicationProvider.getApplicationContext())
         val repo = createRepository(apiService, dao, sec, ds)
 
+        assertNull(repo.observeUserSession().first())
         val result = repo.login("alex@rtiqa.com", "anypass")
-        assertTrue(result is RtiqaResult.Success)
-        assertEquals("Alex", (result as RtiqaResult.Success).data.name)
+        assertTrue(result is RtiqaResult.Error)
+        assertNull(ds.activeUserId)
+        assertNull(sec.getEncryptedString("rtiqa_rest_auth_token"))
     }
 }
 

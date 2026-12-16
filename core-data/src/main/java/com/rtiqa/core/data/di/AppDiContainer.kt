@@ -126,7 +126,6 @@ class AppDiContainer(val context: Context) {
             preferencesDataStore = preferencesDataStore,
             securityManager = coreDiContainer.securityManager,
             authRemoteDataSource = authRemoteDataSource,
-            remoteSyncDataSource = remoteSyncDataSource,
             sessionStore = restSessionStore,
             syncMutex = globalSyncMutex
         )

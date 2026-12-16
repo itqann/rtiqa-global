@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS skills_mastery (
     discipline VARCHAR(100) NOT NULL DEFAULT 'MATH',
     mastery_score INT NOT NULL DEFAULT 0 CHECK (mastery_score >= 0 AND mastery_score <= 100),
     last_assessed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT unique_user_skill UNIQUE (user_id, skill_code)
+    CONSTRAINT unique_user_skill_code UNIQUE (user_id, skill_code)
 );
 
 -- Indexes for high speed catalog discovery and personalized recommendations

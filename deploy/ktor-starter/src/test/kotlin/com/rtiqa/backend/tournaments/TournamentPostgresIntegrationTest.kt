@@ -34,7 +34,8 @@ class TournamentPostgresIntegrationTest {
                         "V3__class_teacher_assignments.sql",
                         "V4__global_user_sync_and_child_protection.sql",
                         "V5__global_tournaments_and_competitions.sql",
-                        "V6__tournament_lifecycle_stages_teams_and_appeals.sql"
+                        "V6__tournament_lifecycle_stages_teams_and_appeals.sql",
+                        "V7__comprehensive_curriculum_and_interactive_learning.sql"
                     )
                     for (migration in migrations) {
                         val resource = checkNotNull(javaClass.getResourceAsStream("/db/migration/$migration")) {

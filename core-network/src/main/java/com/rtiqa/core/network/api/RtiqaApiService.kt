@@ -30,7 +30,8 @@ data class RegisterRequestDto(
 
 data class AuthResponseDto(
     val token: String,
-    val user: NetworkUserDto
+    val user: NetworkUserDto,
+    val organization_id: String? = null
 )
 
 data class NetworkCourseDto(

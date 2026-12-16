@@ -10,7 +10,10 @@ import io.ktor.server.routing.*
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-fun Route.authRoutes(authClient: SupabaseAuthClient) {
+fun Route.authRoutes(
+    authClient: SupabaseAuthClient,
+    activeOrganization: suspend (String) -> String? = { null }
+) {
     route("/api/v1/auth") {
         post("/login") {
             val request = try {
@@ -46,7 +49,7 @@ fun Route.authRoutes(authClient: SupabaseAuthClient) {
                         streakCount = 1,
                         totalXp = 0
                     ),
-                    organization_id = null
+                    organization_id = activeOrganization(tokenResponse.user.id)
                 )
                 call.respond(HttpStatusCode.OK, loginResponse)
             } else {

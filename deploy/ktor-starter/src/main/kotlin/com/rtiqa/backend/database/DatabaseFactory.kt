@@ -34,15 +34,20 @@ object DatabaseFactory {
             connectionTimeout = config.connectionTimeoutMs
             isAutoCommit = false
             transactionIsolation = "TRANSACTION_REPEATABLE_READ"
-            connectionTestQuery = "SELECT 1"
+            // Use JDBC4 isValid. A validation query opens a transaction before Hikari sets isolation.
+            if (System.getenv("KTOR_ENV") == "production") {
+                addDataSourceProperty("sslmode", "require")
+            }
+            // Let Netty bind PORT while the startup probe waits for PostgreSQL.
+            initializationFailTimeout = -1
             validate()
         }
 
         try {
             dataSource = HikariDataSource(hikariConfig)
-            logger.info("HikariCP PostgreSQL connection pool initialized successfully for URL: ${redactUrl(config.jdbcUrl)}")
+            logger.info("HikariCP PostgreSQL connection pool initialized successfully")
         } catch (e: Exception) {
-            logger.error("Failed to initialize HikariCP connection pool: ${e.message}")
+            logger.error("Failed to initialize HikariCP connection pool: ${e.javaClass.simpleName}")
             throw e
         }
     }
@@ -51,7 +56,7 @@ object DatabaseFactory {
         return try {
             dataSource?.connection
         } catch (e: Exception) {
-            logger.error("Failed to acquire database connection: ${e.message}")
+            logger.error("Failed to acquire database connection: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -106,13 +111,17 @@ object DatabaseFactory {
         return try {
             ds.connection.use { conn ->
                 conn.createStatement().use { stmt ->
+                    stmt.executeQuery(
+                        """SELECT 1 FROM profiles, organization_members, organizations,
+                           courses, tournaments, skills_mastery WHERE FALSE"""
+                    ).close()
                     stmt.executeQuery("SELECT 1").use { rs ->
                         rs.next()
                     }
                 }
             }
         } catch (e: Exception) {
-            logger.error("Database health check query failed: ${e.message}")
+            logger.error("Database health check query failed: ${e.javaClass.simpleName}")
             false
         }
     }
@@ -122,15 +131,19 @@ object DatabaseFactory {
             dataSource?.close()
             logger.info("HikariCP connection pool closed gracefully.")
         } catch (e: Exception) {
-            logger.error("Error closing connection pool: ${e.message}")
+            logger.error("Error closing connection pool: ${e.javaClass.simpleName}")
         }
     }
 
-    private fun redactUrl(url: String): String {
-        return if (url.contains("@")) {
-            url.substringBefore("@") + "@[REDACTED]"
-        } else {
-            url
+    suspend fun activeOrganization(userId: String): String? = transaction { connection ->
+        connection.prepareStatement(
+            """SELECT m.organization_id FROM organization_members m
+               JOIN organizations o ON o.id = m.organization_id
+               WHERE m.user_id = ? AND m.status = 'ACTIVE' AND o.status = 'ACTIVE'
+               ORDER BY m.created_at, m.organization_id LIMIT 1"""
+        ).use { statement ->
+            statement.setObject(1, java.util.UUID.fromString(userId))
+            statement.executeQuery().use { if (it.next()) it.getString(1) else null }
         }
     }
 }

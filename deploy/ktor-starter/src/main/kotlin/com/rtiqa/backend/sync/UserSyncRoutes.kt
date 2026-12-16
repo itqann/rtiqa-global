@@ -19,6 +19,21 @@ fun Route.userSyncRoutes(repository: UserSyncRepository = UserSyncRepository()) 
             val profile = DatabaseFactory.scoped(id) { repository.getUserProfile(it, id) }
             if (profile == null) call.respond(HttpStatusCode.NotFound) else call.respond(profile)
         }
+        post("/api/v1/user/requests/{action}") {
+            val action = call.parameters["action"]
+            if (action !in setOf("EXPORT", "ERASURE", "REVOKE_CONSENT")) {
+                return@post call.respond(HttpStatusCode.BadRequest)
+            }
+            val subject = call.principal<JWTPrincipal>()?.payload?.subject
+                ?: return@post call.respond(HttpStatusCode.Unauthorized)
+            DatabaseFactory.scoped(UUID.fromString(subject)) { conn ->
+                conn.prepareStatement(
+                    """INSERT INTO privacy_requests(subject_id,action) VALUES(actor(),?)
+                       ON CONFLICT(subject_id,action) WHERE resolved_at IS NULL DO NOTHING"""
+                ).use { stmt -> stmt.setString(1, action); stmt.executeUpdate() }
+            }
+            call.respond(HttpStatusCode.Accepted)
+        }
         // No production grants for client-authored rewards, consent, AI spend or account administration.
         post("/api/v1/sync") { call.respond(HttpStatusCode.Forbidden) }
         post("/api/v1/ai/generate") { call.respond(HttpStatusCode.Forbidden) }

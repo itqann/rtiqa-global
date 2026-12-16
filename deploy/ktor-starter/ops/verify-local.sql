@@ -5,7 +5,7 @@ SET LOCAL search_path=mobile,pg_catalog,pg_temp;
 DO $$
 BEGIN
  IF current_database() <> 'foundation' OR EXISTS (SELECT FROM tournaments)
-    OR EXISTS (SELECT FROM profiles) OR (SELECT count(*) FROM schema_history)<>10
+    OR EXISTS (SELECT FROM profiles) OR (SELECT count(*) FROM schema_history)<>13
  THEN RAISE EXCEPTION 'Expected clean local fixture'; END IF;
 END $$;
 INSERT INTO auth.users(id) VALUES
@@ -23,6 +23,8 @@ INSERT INTO organization_members(organization_id,user_id,role) VALUES
 INSERT INTO courses(id,organization_id,title) SELECT id,id,slug FROM organizations;
 INSERT INTO lessons(id,course_id,title,module_order) SELECT id,id,title,1 FROM courses;
 INSERT INTO course_translations(course_id,locale,title) SELECT id,'fr','Cours' FROM courses;
+INSERT INTO skills_mastery(user_id,skill_code,skill_name_ar,skill_name_en) SELECT id,'add','جمع','Add' FROM profiles;
+INSERT INTO skills_mastery_translations(parent_id,locale,skill_name) SELECT id,'fr','Addition' FROM skills_mastery;
 INSERT INTO academic_classes(id,organization_id,name) SELECT id,id,name FROM organizations;
 INSERT INTO class_students(organization_id,class_id,student_id)
  SELECT organization_id,organization_id,user_id FROM organization_members WHERE role='STUDENT';
@@ -45,18 +47,41 @@ SET LOCAL ROLE rtiqa_runtime;
 SET LOCAL app.current_user_id='00000000-0000-4000-8000-000000000001';
 SET LOCAL app.current_tenant_id='10000000-0000-4000-8000-000000000001';
 SET LOCAL app.locale='fr-CA';
+DO $$ BEGIN
+ IF member_role() IS NOT NULL OR EXISTS(SELECT FROM courses) OR live_session(actor())
+ THEN RAISE EXCEPTION 'Unverified account or missing session accepted'; END IF;
+END $$;
+RESET ROLE;
+INSERT INTO auth.sessions(id,user_id) VALUES(actor(),actor());
+INSERT INTO user_child_safety(user_id) SELECT id FROM profiles;
+INSERT INTO safety_reviews(subject_id,kind,evidence_ref,policy_version,expires_at)
+ SELECT id,'ADULT',gen_random_uuid(),'v1',now()+interval '1 day' FROM profiles WHERE id<>actor();
+INSERT INTO safety_reviews(subject_id,guardian_id,kind,evidence_ref,policy_version,expires_at)
+ VALUES(actor(),'00000000-0000-4000-8000-000000000002','GUARDIAN',gen_random_uuid(),'v1',now()+interval '1 day');
+SET LOCAL ROLE rtiqa_runtime;
+DO $$ BEGIN
+ IF NOT live_session(actor()) OR NOT (SELECT parent_consent_verified FROM effective_safety)
+ OR EXISTS(SELECT FROM courses) THEN RAISE EXCEPTION 'Unsafe content visible or missing consent'; END IF;
+END $$;
+RESET ROLE;
+UPDATE courses SET child_reviewed_at=now();
+UPDATE lessons SET child_reviewed_at=now();
+SET LOCAL ROLE rtiqa_runtime;
 DO $$
 BEGIN
  IF (SELECT count(*) FROM profiles)<>1 OR (SELECT count(*) FROM courses)<>1
  OR EXISTS(SELECT FROM roster_names) OR EXISTS(SELECT FROM class_students) OR (SELECT title FROM localized_courses) IS DISTINCT FROM 'Cours'
  OR (SELECT count(*) FROM localized_lessons)<>1 OR member_role() IS DISTINCT FROM 'STUDENT'
+ OR (SELECT skill_name_en FROM localized_skills_mastery) IS DISTINCT FROM 'Addition'
+ OR EXISTS(SELECT FROM localized_tournament_questions) OR EXISTS(SELECT FROM localized_tournaments) OR EXISTS(SELECT FROM localized_learning_paths)
  THEN RAISE EXCEPTION 'Student visibility or localization incorrect'; END IF;
  BEGIN
   UPDATE organization_members SET role='ORG_ADMIN';
   RAISE EXCEPTION 'Role elevation accepted';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN
-  INSERT INTO user_child_safety(user_id,parent_consent_verified) VALUES(actor(),true);
+  INSERT INTO safety_reviews(subject_id,kind,evidence_ref,policy_version,expires_at)
+  VALUES(actor(),'ADULT',gen_random_uuid(),'v1',now()+interval '1 day');
   RAISE EXCEPTION 'Consent elevation accepted';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN
@@ -68,6 +93,31 @@ BEGIN
    VALUES(actor(),tenant(),'10000000-0000-4000-8000-000000000002');
   RAISE EXCEPTION 'Wrong resume lesson accepted';
  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+END $$;
+DO $$ BEGIN
+ IF NOT allow_learning() OR NOT allow_learning() THEN RAISE EXCEPTION 'Valid usage denied'; END IF;
+ INSERT INTO privacy_requests(subject_id,action) VALUES(actor(),'EXPORT');
+ BEGIN
+  INSERT INTO privacy_requests(subject_id,action) VALUES('00000000-0000-4000-8000-000000000003','ERASURE');
+  RAISE EXCEPTION 'Cross-account request'; EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+END $$;
+RESET ROLE;
+UPDATE learning_usage SET active_minutes=60,last_minute=now()-interval '1 minute';
+SET LOCAL ROLE rtiqa_runtime;
+DO $$ BEGIN
+ IF date_trunc('day',now(),'UTC')=date_trunc('day',now()-interval '1 minute','UTC') AND allow_learning()
+ THEN RAISE EXCEPTION 'Daily quota exceeded'; END IF;
+ INSERT INTO privacy_requests(subject_id,action) VALUES(actor(),'REVOKE_CONSENT');
+ IF clearance() IS NOT NULL THEN RAISE EXCEPTION 'Withdrawal not applied'; END IF;
+END $$;
+RESET ROLE;
+UPDATE safety_reviews SET revoked_at=now() WHERE subject_id='00000000-0000-4000-8000-000000000002';
+DELETE FROM auth.sessions;
+SET LOCAL ROLE rtiqa_runtime;
+DO $$ BEGIN
+ IF clearance() IS NOT NULL OR EXISTS(SELECT FROM courses) OR live_session(actor())
+ THEN RAISE EXCEPTION 'Revoked guardian or session remained valid'; END IF;
 END $$;
 SET LOCAL app.current_tenant_id='10000000-0000-4000-8000-000000000002';
 DO $$ BEGIN

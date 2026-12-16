@@ -50,11 +50,10 @@ class AppDiContainer(val context: Context) {
 
     companion object {
         const val REST_AUTH_ENABLED = true
+        private val sharedSyncMutex = Mutex()
     }
 
-    val globalSyncMutex: Mutex by lazy {
-        Mutex()
-    }
+    val globalSyncMutex: Mutex get() = sharedSyncMutex
     val coreDiContainer: RtiqaCoreDiContainer by lazy {
         RtiqaCoreDiContainer(context)
     }
@@ -75,7 +74,7 @@ class AppDiContainer(val context: Context) {
         RetrofitNetworkClient.createOkHttpClient(
             sessionStore = restSessionStore,
             securityManager = coreDiContainer.securityManager,
-            isDebug = true
+            isDebug = false
         )
     }
 
@@ -89,7 +88,7 @@ class AppDiContainer(val context: Context) {
 
 
     val restNetworkClient: RestNetworkClient by lazy {
-        RestNetworkClient(restSessionStore, isDebug = true)
+        RestNetworkClient(restSessionStore, isDebug = false)
     }
 
     val authRemoteDataSource: AuthRemoteDataSource by lazy {
@@ -118,7 +117,9 @@ class AppDiContainer(val context: Context) {
         offlineSyncManager
     }
 
-    val authRepository: AuthRepositoryContract by lazy {
+    suspend fun expireSession(id: String): Boolean = authRepository.expireSession(id)
+
+    val authRepository: AuthRepositoryImpl by lazy {
         AuthRepositoryImpl(
             database = database,
             apiService = apiService,

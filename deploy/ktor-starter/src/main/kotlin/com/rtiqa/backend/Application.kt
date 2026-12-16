@@ -97,6 +97,6 @@ fun Application.module() {
         courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
         userSyncRoutes()
-        tournamentRoutes()
+        tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
     }
 }

@@ -11,7 +11,9 @@ import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
 import io.ktor.server.response.*
+import com.rtiqa.backend.database.DatabaseFactory
 import java.net.URL
+import java.util.UUID
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.TimeUnit
@@ -41,7 +43,8 @@ fun Application.configureSecurity(config: SupabaseConfig) {
                 if (credential.payload.audience.contains(jwtAudience) && credential.payload.issuer == jwtIssuer &&
                     isUUID(credential.payload.subject) && credential.payload.expiresAt != null &&
                     credential.payload.getClaim("role").asString() == "authenticated" &&
-                    credential.payload.getClaim("is_anonymous").asBoolean() != true) {
+                    credential.payload.getClaim("is_anonymous").asBoolean() != true &&
+                    liveSession(credential.payload.subject, credential.payload.getClaim("session_id").asString())) {
                     JWTPrincipal(credential.payload)
                 } else {
                     null
@@ -118,6 +121,16 @@ internal fun createCustomVerifier(
 
             requireNotNull(jwt.expiresAt) { "Missing expiration" }
             return verifier.verify(jwt)
+        }
+    }
+}
+
+private suspend fun liveSession(subject: String, session: String?): Boolean {
+    if (!isUUID(session)) return false
+    return DatabaseFactory.scoped(UUID.fromString(subject)) { conn ->
+        conn.prepareStatement("SELECT mobile.live_session(?)").use { stmt ->
+            stmt.setObject(1, UUID.fromString(session))
+            stmt.executeQuery().use { it.next() && it.getBoolean(1) }
         }
     }
 }

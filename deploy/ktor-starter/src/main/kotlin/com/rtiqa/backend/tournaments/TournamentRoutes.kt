@@ -9,6 +9,7 @@ import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
 import io.ktor.server.request.receiveNullable
+import io.ktor.server.request.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -27,7 +28,10 @@ fun Route.tournamentRoutes(
     transactionRunner: (suspend (suspend (Connection) -> Any?) -> Any?)? = null
 ) {
     suspend fun runTransaction(call: ApplicationCall, block: suspend (Connection) -> Any?): Any? =
-        if (transactionRunner != null) transactionRunner(block) else DatabaseFactory.scoped(extractTournamentUserId(call), block = block)
+        if (transactionRunner != null) transactionRunner(block) else DatabaseFactory.scoped(
+            extractTournamentUserId(call),
+            locale = com.rtiqa.backend.auth.requestLocale(call.request.header("Accept-Language")), block = block
+        )
 
     authenticate(authProvider, optional = true) {
         route("/api/v1/tournaments") {

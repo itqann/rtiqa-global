@@ -106,6 +106,12 @@ class AuthRepositoryImpl(
         database.clearSensitiveData()
     }
 
+    suspend fun expireSession(id: String): Boolean = syncMutex.withLock {
+        if (sessionStore.getSessionId() != id) return@withLock false
+        clearLocalSession()
+        true
+    }
+
     override suspend fun logout(): RtiqaResult<Unit> {
         return try {
             syncMutex.withLock {

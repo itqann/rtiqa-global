@@ -18,7 +18,7 @@ data class SyncResponseDto(
 
 @Serializable
 data class ChildSafetyDto(
-    val isChildMode: Boolean = false,
+    val isChildMode: Boolean = true,
     val parentConsentVerified: Boolean = false,
     val maxDailyMinutes: Int = 60,
     val contentFilterLevel: String = "STRICT"

@@ -82,7 +82,14 @@ object DatabaseFactory {
         }
     }
 
-    suspend fun role(user: UUID, org: UUID): String? = scoped(user, org) { membership(it) }
+    suspend fun role(user: UUID, org: UUID): String? = scoped(user, org) { conn ->
+        val role = membership(conn) ?: return@scoped null
+        conn.createStatement().use { stmt ->
+            stmt.executeQuery("SELECT mobile.allow_learning()").use {
+                if (it.next() && it.getBoolean(1)) role else null
+            }
+        }
+    }
 
     suspend fun <T> scoped(
         user: UUID?, org: UUID? = null, locale: String = "", block: suspend (Connection) -> T
@@ -116,7 +123,7 @@ object DatabaseFactory {
                 statement.executeQuery(
                     """SELECT current_user='rtiqa_runtime' AND NOT rolsuper AND NOT rolbypassrls
                        AND NOT has_schema_privilege(current_user,'mobile','CREATE')
-                       AND (SELECT count(*) FROM mobile.schema_history WHERE version BETWEEN 1 AND 10)=10
+                       AND (SELECT count(*) FROM mobile.schema_history WHERE version BETWEEN 1 AND 13)=13
                        AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace
                           AND relkind IN ('r','p') AND NOT relrowsecurity)
                        FROM pg_roles WHERE rolname=current_user"""

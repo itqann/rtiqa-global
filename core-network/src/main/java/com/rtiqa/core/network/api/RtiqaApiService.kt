@@ -14,7 +14,8 @@ data class NetworkUserDto(
     val email: String,
     val name: String,
     val streakCount: Int,
-    val totalXp: Int
+    val totalXp: Int,
+    val childSafety: NetworkChildSafetyDto? = null
 )
 
 data class LoginRequestDto(
@@ -347,7 +348,7 @@ interface RtiqaApiService {
 }
 
 data class NetworkChildSafetyDto(
-    val isChildMode: Boolean = false,
+    val isChildMode: Boolean = true,
     val parentConsentVerified: Boolean = false,
     val maxDailyMinutes: Int = 60,
     val contentFilterLevel: String = "STRICT"

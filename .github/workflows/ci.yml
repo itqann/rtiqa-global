@@ -78,5 +78,8 @@ jobs:
       - name: Build Ktor Microservice Gateway
         run: bash ./gradlew -p deploy/ktor-starter build postgresIntegrationTest --stacktrace
 
+      - name: Check operator safeguards without credentials
+        run: python3 -B deploy/ktor-starter/ops/test_cloud.py
+
       - name: Verify fresh schema, access boundaries and restore on PostgreSQL 17
         run: bash deploy/ktor-starter/ops/verify.sh "${{ job.services.postgres.id }}"

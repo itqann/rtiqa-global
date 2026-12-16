@@ -347,7 +347,10 @@ class AuthRepositoryImplTest {
             dao,
             FakeSecurityManager().apply {
                 putEncryptedString("user_id", "u1")
-                putEncryptedString("rtiqa_rest_auth_token", "test-session")
+                val expiry = System.currentTimeMillis() / 1000 + 120
+                val claims = java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString("""{"exp":$expiry}""".toByteArray())
+                putEncryptedString("rtiqa_rest_auth_token", "header.$claims.signature")
             },
             FakeDataStore(ApplicationProvider.getApplicationContext())
         )

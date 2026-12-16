@@ -5,6 +5,8 @@ import java.util.UUID
 
 class CourseRepository(private val localized: Boolean = false) {
     private val courseSource = if (localized) "localized_courses" else "courses"
+    private val pathSource = if (localized) "localized_learning_paths" else "learning_paths"
+    private val skillSource = if (localized) "localized_skills_mastery" else "skills_mastery"
     private val lessonSource = if (localized) "localized_lessons" else "lessons"
 
 
@@ -510,9 +512,9 @@ class CourseRepository(private val localized: Boolean = false) {
     fun getLearningPaths(conn: Connection, tenantId: UUID, discipline: String? = null): List<LearningPathDto> {
         val hasDiscipline = !discipline.isNullOrBlank()
         val sql = if (hasDiscipline) {
-            "SELECT id, title_ar, title_en, description_ar, description_en, target_discipline, target_level, target_age_group, total_courses, estimated_total_hours, icon_name, status FROM learning_paths WHERE organization_id = ? AND target_discipline = ? ORDER BY created_at ASC"
+            "SELECT id, title_ar, title_en, description_ar, description_en, target_discipline, target_level, target_age_group, total_courses, estimated_total_hours, icon_name, status FROM $pathSource WHERE organization_id = ? AND target_discipline = ? ORDER BY created_at ASC"
         } else {
-            "SELECT id, title_ar, title_en, description_ar, description_en, target_discipline, target_level, target_age_group, total_courses, estimated_total_hours, icon_name, status FROM learning_paths WHERE organization_id = ? ORDER BY created_at ASC"
+            "SELECT id, title_ar, title_en, description_ar, description_en, target_discipline, target_level, target_age_group, total_courses, estimated_total_hours, icon_name, status FROM $pathSource WHERE organization_id = ? ORDER BY created_at ASC"
         }
 
         val paths = mutableListOf<LearningPathDto>()
@@ -692,7 +694,7 @@ class CourseRepository(private val localized: Boolean = false) {
     }
 
     fun getUserSkillsMastery(conn: Connection, userId: UUID): List<SkillMasteryDto> {
-        val sql = "SELECT skill_code, skill_name_ar, skill_name_en, discipline, mastery_score FROM skills_mastery WHERE user_id = ?"
+        val sql = "SELECT skill_code, skill_name_ar, skill_name_en, discipline, mastery_score FROM $skillSource WHERE user_id = ?"
         val list = mutableListOf<SkillMasteryDto>()
         conn.prepareStatement(sql).use { stmt ->
             stmt.setObject(1, userId)

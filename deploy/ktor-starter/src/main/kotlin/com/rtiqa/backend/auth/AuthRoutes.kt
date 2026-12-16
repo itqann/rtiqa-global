@@ -14,7 +14,27 @@ fun Route.authRoutes(
     authClient: SupabaseAuthClient,
     startSession: suspend (String, String, String) -> SessionProfile = { _, _, name -> SessionProfile(null, name, 0, 0) }
 ) {
+    val budget = AuthBudget()
     route("/api/v1/auth") {
+        intercept(ApplicationCallPipeline.Plugins) {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            if ((call.request.contentLength() ?: 0L) > 8192L) {
+                call.respond(HttpStatusCode.PayloadTooLarge)
+                finish()
+            }
+        }
+        post("/recover/complete") {
+            val input = try { call.receive<Recovery>() }
+                catch (_: io.ktor.server.plugins.ContentTransformationException) { null }
+                catch (_: io.ktor.server.plugins.BadRequestException) { null }
+            when {
+                input == null || !input.valid() -> call.respond(HttpStatusCode.BadRequest)
+                !budget.accept("verify", input.email) -> call.respond(HttpStatusCode.TooManyRequests)
+                authClient.completeRecovery(input) -> call.respond(HttpStatusCode.NoContent)
+                else -> call.respond(HttpStatusCode.BadRequest)
+            }
+        }
+
         post("/login") {
             val request = try {
                 call.receive<LoginRequest>()
@@ -29,6 +49,10 @@ fun Route.authRoutes(
                 return@post
             }
 
+            if (!budget.accept("login", request.email)) {
+                call.respond(HttpStatusCode.TooManyRequests)
+                return@post
+            }
             val result = authClient.login(request)
             
             if (result.isSuccess) {
@@ -75,6 +99,10 @@ fun Route.authRoutes(
                 return@post
             }
 
+            if (!budget.accept("register", request.email)) {
+                call.respond(HttpStatusCode.TooManyRequests)
+                return@post
+            }
             val result = authClient.register(request)
 
             if (result.isSuccess) {
@@ -109,11 +137,11 @@ fun Route.authRoutes(
         }
 
         post("/reset-password") {
-            handlePasswordReset(call, authClient)
+            handlePasswordReset(call, authClient, budget)
         }
 
         post("/forgot-password") {
-            handlePasswordReset(call, authClient)
+            handlePasswordReset(call, authClient, budget)
         }
 
         authenticate("auth-jwt") {
@@ -155,7 +183,7 @@ fun Route.authRoutes(
     }
 }
 
-private suspend fun handlePasswordReset(call: ApplicationCall, authClient: SupabaseAuthClient) {
+private suspend fun handlePasswordReset(call: ApplicationCall, authClient: SupabaseAuthClient, budget: AuthBudget) {
     val request = try {
         call.receive<PasswordResetRequest>()
     } catch (e: Exception) {
@@ -169,6 +197,10 @@ private suspend fun handlePasswordReset(call: ApplicationCall, authClient: Supab
         return
     }
 
+    if (!budget.accept("recover", trimmedEmail)) {
+        call.respond(HttpStatusCode.TooManyRequests)
+        return
+    }
     val result = authClient.resetPassword(trimmedEmail)
 
     val genericSuccessMessage = "If an account exists with this email, password reset instructions have been sent"

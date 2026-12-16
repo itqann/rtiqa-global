@@ -94,10 +94,7 @@ fun Route.tenantAuthorization(checkMembership: suspend (UUID, UUID) -> Enterpris
             return@intercept
         }
 
-        val language = call.request.header(HttpHeaders.AcceptLanguage).orEmpty()
-            .substringBefore(',').substringBefore(';').trim()
-        val locale = java.util.Locale.forLanguageTag(language).toLanguageTag()
-            .takeIf { it.length <= 63 && it != "und" }.orEmpty()
+        val locale = requestLocale(call.request.header(HttpHeaders.AcceptLanguage))
         val tenantContext = TenantContext(userId, orgId, role, locale)
         call.attributes.put(TenantContextKey, tenantContext)
     }
@@ -131,4 +128,13 @@ fun Route.requireRole(vararg allowedRoles: EnterpriseRole, build: Route.() -> Un
     }
     
     authorizedRoute.build()
+}
+
+internal fun requestLocale(header: String?): String {
+    val ranges = runCatching { java.util.Locale.LanguageRange.parse(header.orEmpty().take(512)) }
+        .getOrNull() ?: return ""
+    return ranges.firstNotNullOfOrNull { range ->
+        java.util.Locale.forLanguageTag(range.range).toLanguageTag()
+            .takeIf { range.weight > 0 && it.length <= 63 && it != "und" }
+    }.orEmpty()
 }

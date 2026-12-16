@@ -8,7 +8,7 @@ files = sorted(base.glob('V*.sql'), key=lambda x: int(x.name.split('__')[0][1:])
 for n, f in enumerate(files, 1):
     if not re.fullmatch(fr'V{n}__[a-z0-9_]+\.sql', f.name):
         raise SystemExit('Unexpected migration name or missing version')
-if len(files) < 10:
+if len(files) < 13:
     raise SystemExit('Incomplete baseline')
 
 print(r"""

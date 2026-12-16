@@ -36,7 +36,7 @@ class UserSyncRepository {
 
         val childSafetySql = """
             SELECT is_child_mode, parent_consent_verified, max_daily_minutes, content_filter_level 
-            FROM user_child_safety 
+            FROM effective_safety
             WHERE user_id = ?
         """.trimIndent()
 

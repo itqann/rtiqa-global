@@ -137,6 +137,32 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
         }
     }
 
+    open suspend fun completeRecovery(request: Recovery): Boolean {
+        if (!request.valid()) return false
+        return try {
+            val verified = client.post("${config.url}/auth/v1/verify") {
+                header("apikey", config.publishableKey)
+                contentType(ContentType.Application.Json)
+                setBody(mapOf("type" to "recovery", "email" to request.email.trim(), "token" to request.code))
+            }
+            if (!verified.status.isSuccess()) return false
+            val grant = verified.body<SupabaseTokenResponse>()
+            if (grant.access_token.isBlank()) return false
+            val changed = client.put("${config.url}/auth/v1/user") {
+                header("apikey", config.publishableKey)
+                header(HttpHeaders.Authorization, "Bearer ${grant.access_token}")
+                contentType(ContentType.Application.Json)
+                setBody(mapOf("password" to request.password))
+            }
+            val ended = logout(grant.access_token)
+            changed.status.isSuccess() && ended.isSuccess
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     open suspend fun resetPassword(email: String): Result<Unit> {
         val trimmedEmail = email.trim()
         if (trimmedEmail.isBlank()) {

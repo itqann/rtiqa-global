@@ -440,6 +440,22 @@ class CourseRoutesTest {
     }
 
     @Test
+    fun `ambiguous or contradictory progress cannot complete a lesson`() = testApplication {
+        application {
+            testCourseModule(mockSubject = UUID.randomUUID().toString(), mockRole = EnterpriseRole.STUDENT,
+                mockRepository = CourseRepository())
+        }
+        for (json in listOf("{}", """{"completed":false,"fraction":1}""", """{"completed":true,"fraction":0.2}""")) {
+            val response = client.post("/api/v1/courses/${UUID.randomUUID()}/lessons/${UUID.randomUUID()}/progress") {
+                header("X-Tenant-ID", UUID.randomUUID().toString())
+                contentType(ContentType.Application.Json)
+                setBody(json)
+            }
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+        }
+    }
+
+    @Test
     fun `POST progress lesson with unauthorized role PARENT returns 403`() = testApplication {
         application {
             testCourseModule(

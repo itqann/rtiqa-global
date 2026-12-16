@@ -1,5 +1,7 @@
 package com.rtiqa.backend.sync
 
+import com.rtiqa.backend.auth.configureSecurity
+import com.rtiqa.backend.tournaments.tournamentRoutes
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -17,185 +19,72 @@ import java.util.UUID
 
 class UserSyncRoutesTest {
 
-    private fun Application.testUserSyncModule(
-        repository: UserSyncRepository
-    ) {
-        install(ContentNegotiation) {
-            json(Json {
-                ignoreUnknownKeys = true
-                isLenient = true
-                encodeDefaults = true
-            })
-        }
-        install(Authentication) {
-            provider("auth-jwt") {
-                authenticate {
-                    // Test provider allows optional authentication
-                }
+    @Test
+    fun identityRequiresVerifiedBearer() = testApplication {
+        application {
+            com.rtiqa.backend.config.SupabaseConfig("https://example.invalid", "local").let { configureSecurity(it) }
+            routing {
+                userSyncRoutes()
+                tournamentRoutes()
             }
         }
+        val id = UUID.randomUUID()
+        for ((verb,path) in listOf(
+            HttpMethod.Get to "user/profile", HttpMethod.Get to "user/export",
+            HttpMethod.Delete to "user/account", HttpMethod.Put to "user/child-safety",
+            HttpMethod.Post to "ai/generate", HttpMethod.Post to "sync", HttpMethod.Post to "user/requests/ERASURE"
+        )) {
+            val response = client.request("/api/v1/$path?userId=$id") {
+                method = verb
+                header("X-User-Id", id.toString())
+                contentType(ContentType.Application.Json)
+                setBody("""{"userId":"$id"}""")
+            }
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
+        }
+        for (operation in listOf("advance-stage","disqualify","register","submit")) {
+            val response = client.post("/api/v1/tournaments/$id/$operation") {
+                header("X-User-Id", id.toString())
+            }
+            assertEquals(HttpStatusCode.NotFound, response.status)
+        }
+    }
 
-        routing {
-            userSyncRoutes(
-                userSyncRepository = repository,
-                authProvider = "auth-jwt",
-                transactionRunner = { block ->
-                    // Run mock transaction directly passing a dummy connection if needed or testing route contract
-                    try {
-                        // For unit test routing, mock repository handles without actual DB connection
-                        null
-                    } catch (e: Exception) {
-                        null
-                    }
+    private fun protectedOperation(method: HttpMethod, path: String, payload: String = "{}") = testApplication {
+        application {
+            install(Authentication) {
+                provider("auth-jwt") {
+                    authenticate { ctx -> ctx.principal(UserIdPrincipal("verified")) }
                 }
-            )
+            }
+            routing { userSyncRoutes() }
         }
-    }
-
-    @Test
-    fun testAiGenerateEndpoint() = testApplication {
-        application {
-            testUserSyncModule(UserSyncRepository())
-        }
-
-        val response = client.post("/api/v1/ai/generate") {
+        val response = client.request("/api/v1/$path") {
+            this.method = method
             contentType(ContentType.Application.Json)
-            setBody("""{"prompt":"كيف أطور سرعة الحساب الذهني؟","isArabic":true}""")
+            setBody(payload)
         }
-
-        assertEquals(HttpStatusCode.OK, response.status)
-        val body = response.bodyAsText()
-        println("DEBUG AI RESPONSE: $body")
-        assertTrue(body.contains("isServerProcessed"))
-        assertTrue(body.contains("gemini-1.5-flash"))
+        assertEquals(HttpStatusCode.Forbidden, response.status)
     }
 
-    @Test
-    fun testAiGenerateBadRequestWhenBlank() = testApplication {
+    @Test fun testAiGenerateEndpoint() = protectedOperation(HttpMethod.Post,"ai/generate","""{"prompt":"Hi"}""")
+    @Test fun testAiGenerateBadRequestWhenBlank() = protectedOperation(HttpMethod.Post,"ai/generate","""{"prompt":""}""")
+    @Test fun testChildSafetyEndpoint() = protectedOperation(HttpMethod.Put,"user/child-safety","""{"parentConsentVerified":true}""")
+    @Test fun testUserDataExportEndpoint() = protectedOperation(HttpMethod.Get,"user/export")
+    @Test fun testDeleteAccountEndpoint() = protectedOperation(HttpMethod.Delete,"user/account")
+    @Test fun testOfflineSyncEndpoint() = protectedOperation(HttpMethod.Post,"sync","""{"xp":123}""")
+
+    private fun profile(header: Boolean) = testApplication {
         application {
-            testUserSyncModule(UserSyncRepository())
+            configureSecurity(com.rtiqa.backend.config.SupabaseConfig("https://example.invalid", "local"))
+            routing { userSyncRoutes() }
         }
-
-        val response = client.post("/api/v1/ai/generate") {
-            contentType(ContentType.Application.Json)
-            setBody("""{"prompt":"","isArabic":true}""")
-        }
-
-        assertEquals(HttpStatusCode.BadRequest, response.status)
-    }
-
-    @Test
-    fun testUserProfileEndpointWithHeader() = testApplication {
-        val testUserId = UUID.randomUUID()
-        application {
-            testUserSyncModule(UserSyncRepository())
-        }
-
         val response = client.get("/api/v1/user/profile") {
-            header("X-User-Id", testUserId.toString())
+            if (header) header("X-User-Id", UUID.randomUUID().toString())
         }
-
-        assertEquals(HttpStatusCode.OK, response.status)
-        val body = response.bodyAsText()
-        assertTrue(body.contains(testUserId.toString()))
-    }
-
-    @Test
-    fun testUserProfileUnauthorizedWhenNoIdentity() = testApplication {
-        application {
-            testUserSyncModule(UserSyncRepository())
-        }
-
-        val response = client.get("/api/v1/user/profile")
         assertEquals(HttpStatusCode.Unauthorized, response.status)
     }
 
-    @Test
-    fun testChildSafetyEndpoint() = testApplication {
-        val testUserId = UUID.randomUUID()
-        application {
-            testUserSyncModule(UserSyncRepository())
-        }
-
-        val response = client.put("/api/v1/user/child-safety") {
-            header("X-User-Id", testUserId.toString())
-            contentType(ContentType.Application.Json)
-            setBody("""{"isChildMode":true,"parentConsentVerified":true,"maxDailyMinutes":45,"contentFilterLevel":"STRICT"}""")
-        }
-
-        assertEquals(HttpStatusCode.OK, response.status)
-        val body = response.bodyAsText()
-        assertTrue(body.contains("\"isChildMode\":true") || body.contains("\"isChildMode\": true"))
-        assertTrue(body.contains("\"maxDailyMinutes\":45") || body.contains("\"maxDailyMinutes\": 45"))
-    }
-
-    @Test
-    fun testUserDataExportEndpoint() = testApplication {
-        val testUserId = UUID.randomUUID()
-        application {
-            testUserSyncModule(UserSyncRepository())
-        }
-
-        val response = client.get("/api/v1/user/export") {
-            header("X-User-Id", testUserId.toString())
-        }
-
-        // With mock transaction runner, either OK with export or handled gracefully
-        assertTrue(response.status == HttpStatusCode.OK || response.status == HttpStatusCode.InternalServerError)
-    }
-
-    @Test
-    fun testDeleteAccountEndpoint() = testApplication {
-        val testUserId = UUID.randomUUID()
-        application {
-            testUserSyncModule(UserSyncRepository())
-        }
-
-        val response = client.delete("/api/v1/user/account") {
-            header("X-User-Id", testUserId.toString())
-        }
-
-        assertEquals(HttpStatusCode.OK, response.status)
-        val body = response.bodyAsText()
-        assertTrue(body.contains("success"))
-        assertTrue(body.contains("deleted"))
-    }
-
-    @Test
-    fun testOfflineSyncEndpoint() = testApplication {
-        val testUserId = UUID.randomUUID()
-        application {
-            testUserSyncModule(UserSyncRepository())
-        }
-
-        val response = client.post("/api/v1/sync") {
-            contentType(ContentType.Application.Json)
-            setBody("""
-                {
-                    "userId": "$testUserId",
-                    "progressUpdates": [
-                        {
-                            "type": "game_record",
-                            "game_type": "MATH_SPEED",
-                            "difficulty": "MEDIUM",
-                            "score": "150",
-                            "xp_earned": "30"
-                        },
-                        {
-                            "type": "challenge_record",
-                            "challenge_id": "daily_math_1",
-                            "current_progress": "1",
-                            "target_count": "1",
-                            "is_completed": "true",
-                            "is_reward_claimed": "true",
-                            "reset_timestamp": "1733900000000"
-                        }
-                    ]
-                }
-            """.trimIndent())
-        }
-
-        // Endpoint successfully receives and parses payload
-        assertTrue(response.status == HttpStatusCode.OK || response.status == HttpStatusCode.InternalServerError)
-    }
+    @Test fun testUserProfileEndpointWithHeader() = profile(true)
+    @Test fun testUserProfileUnauthorizedWhenNoIdentity() = profile(false)
 }

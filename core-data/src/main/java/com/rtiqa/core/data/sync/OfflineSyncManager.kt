@@ -13,10 +13,20 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.UUID
+import com.rtiqa.core.data.datastore.RtiqaPreferencesDataStore
+import com.rtiqa.core.network.RetrofitNetworkClient
 
 import com.rtiqa.core.network.session.RestSessionStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+internal data class QueuedLesson(
+    val lessonId: String, val courseId: String, val progress: Double, val orgId: String? = null
+) {
+    companion object {
+        val adapter = RetrofitNetworkClient.createMoshi().adapter(QueuedLesson::class.java)
+    }
+}
 
 /**
  * Manager responsible for triggering and queuing offline synchronization.
@@ -27,7 +37,9 @@ class OfflineSyncManager(
     private val syncDao: SyncDao,
     private val syncMutex: Mutex,
     private val sessionStore: RestSessionStore,
-    private val securityManager: com.rtiqa.core.security.SecurityManager? = null
+    private val securityManager: com.rtiqa.core.security.SecurityManager? = null,
+    private val preferences: RtiqaPreferencesDataStore? = null,
+    private val scheduleUpload: () -> Unit = {}
 ) : OfflineSyncContract {
     private val tag = "OfflineSyncManager"
 
@@ -65,7 +77,12 @@ class OfflineSyncManager(
             try {
                 var finalPayload = payloadJson
                 val orgId = sessionStore.getActiveOrganizationId()
-                if (!orgId.isNullOrBlank()) {
+                if (actionType == "LESSON_PROGRESS_UPDATE") {
+                    if (orgId.isNullOrBlank()) return@withLock RtiqaResult.Error(RtiqaError.AuthError())
+                    val lesson = requireNotNull(QueuedLesson.adapter.fromJson(payloadJson))
+                    require(lesson.progress in 0.0..1.0)
+                    finalPayload = QueuedLesson.adapter.toJson(lesson.copy(orgId = orgId))
+                } else if (!orgId.isNullOrBlank()) {
                     try {
                         val json = org.json.JSONObject(payloadJson)
                         json.put("orgId", orgId)
@@ -83,6 +100,7 @@ class OfflineSyncManager(
                     ownerSessionId = sessionId
                 )
                 syncDao.insertSyncItem(syncItem)
+                if (actionType == "LESSON_PROGRESS_UPDATE") scheduleUpload()
                 RtiqaLog.i(tag, "Queued offline action ($actionType) into SyncQueue database.")
                 RtiqaResult.Success(Unit)
             } catch (e: Exception) {
@@ -92,30 +110,37 @@ class OfflineSyncManager(
     }
 
     suspend fun syncPendingItemsNow(): RtiqaResult<Unit> {
-        // Simple direct sync logic mirroring the worker for immediate sync during logout.
-        // It's outside mutex in the caller.
-        try {
-            val sessionId = sessionStore.getSessionId() ?: return RtiqaResult.Success(Unit)
-            val userId = securityManager?.getEncryptedString("user_id")
-            if (userId.isNullOrBlank()) return RtiqaResult.Success(Unit)
-            val pendingItems = syncDao.getPendingSyncItemsList(userId, sessionId)
-            if (pendingItems.isEmpty()) return RtiqaResult.Success(Unit)
-            
-            val payload = com.rtiqa.core.network.api.NetworkSyncPayloadDto(
-                userId = userId,
-                progressUpdates = pendingItems.map { item ->
-                    mapOf("id" to item.id, "type" to item.actionType, "payload" to item.payloadJson)
-                },
-                lastSyncedTimestamp = System.currentTimeMillis()
-            )
-            val response = apiService.syncOfflineData(payload)
-            if (response.isSuccessful && response.body()?.success == true) {
-                pendingItems.forEach { syncDao.deleteSyncItem(it.id) }
-                return RtiqaResult.Success(Unit)
+        val session = sessionStore.getSessionId() ?: return RtiqaResult.Success(Unit)
+        val owner = securityManager?.getEncryptedString("user_id") ?: return RtiqaResult.Success(Unit)
+        val org = sessionStore.getActiveOrganizationId() ?: return RtiqaResult.Success(Unit)
+        return try {
+            val batches = syncDao.getPendingSyncItemsList(owner, session)
+                .filter { it.actionType == "LESSON_PROGRESS_UPDATE" &&
+                    runCatching { QueuedLesson.adapter.fromJson(it.payloadJson)?.orgId }.getOrNull() == org
+                }.chunked(25)
+            for (batch in batches) {
+                if (sessionStore.getSessionId() != session || sessionStore.getActiveOrganizationId() != org ||
+                    sessionStore.getSessionToken() == null) return RtiqaResult.Error(RtiqaError.AuthError())
+                val payload = com.rtiqa.core.network.api.NetworkSyncPayloadDto(
+                    userId = owner,
+                    progressUpdates = batch.map { mapOf("id" to it.id, "type" to it.actionType, "payload" to it.payloadJson) },
+                    lastSyncedTimestamp = System.currentTimeMillis()
+                )
+                val response = apiService.syncOfflineData(payload)
+                if (!response.isSuccessful || response.body()?.success != true) {
+                    return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
+                }
+                syncMutex.withLock {
+                    if (sessionStore.getSessionId() != session || sessionStore.getActiveOrganizationId() != org) return RtiqaResult.Error(RtiqaError.AuthError())
+                    batch.forEach { syncDao.deleteSyncItem(it.id) }
+                    preferences?.updateLastSyncTimestamp(System.currentTimeMillis())
+                }
             }
-            return RtiqaResult.Error(RtiqaError.NetworkError("Immediate sync failed"))
+            RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            return RtiqaResult.Error(RtiqaError.NetworkError("Immediate sync failed", cause = e))
+            RtiqaResult.Error(RtiqaError.SyncError(cause = e))
         }
     }
 

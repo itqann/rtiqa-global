@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Rtiqa Android backup
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=rtiqa-android-backup.service
+
+[Install]
+WantedBy=timers.target

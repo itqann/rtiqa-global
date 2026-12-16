@@ -10,7 +10,7 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import java.util.concurrent.TimeUnit
 
 object NetworkClientProvider {
-    private const val BASE_URL = "https://api.rtiqa.edu/"
+    private val BASE_URL = RestApiConfig.getBaseUrl()
 
     private val moshi: Moshi by lazy {
         Moshi.Builder()
@@ -20,9 +20,11 @@ object NetworkClientProvider {
 
     private val okHttpClient: OkHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
+            level = HttpLoggingInterceptor.Level.BASIC
         }
         OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .addInterceptor(logging)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)

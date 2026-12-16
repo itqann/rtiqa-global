@@ -56,8 +56,9 @@ data class LessonResponseDto(
 
 @Serializable
 data class CompleteLessonRequestDto(
-    val completed: Boolean? = true,
-    val score: Int? = null
+    val completed: Boolean? = null,
+    val score: Int? = null,
+    val fraction: Double? = null
 )
 
 @Serializable
@@ -118,7 +119,8 @@ data class LearningPathDto(
     val estimatedTotalHours: Int,
     val iconName: String = "school",
     val status: String = "PUBLISHED",
-    val courses: List<CourseResponseDto> = emptyList()
+    val courses: List<CourseResponseDto> = emptyList(),
+    val organizationId: String = ""
 )
 
 @Serializable

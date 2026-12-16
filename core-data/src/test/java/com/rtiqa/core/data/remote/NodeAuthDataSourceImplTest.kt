@@ -109,13 +109,22 @@ class NodeAuthDataSourceImplTest {
     
     @Test
     fun `logout clears REST session`() = runTest {
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
         mockSessionStore.saveSession("token123", "org123")
         
         val result = dataSource.logout()
+        assertEquals("/api/v1/auth/logout", mockWebServer.takeRequest().path)
         assertTrue(result is RtiqaResult.Success)
         
         assertEquals(null, mockSessionStore.getSessionToken())
         assertEquals(null, mockSessionStore.getActiveOrganizationId())
+    }
+
+    @Test
+    fun resetFailureIsNotReportedAsSuccess() = runTest {
+        mockWebServer.enqueue(MockResponse().setResponseCode(503))
+        assertTrue(dataSource.resetPassword("user@example.invalid") is RtiqaResult.Error)
+        assertEquals("/api/v1/auth/reset-password", mockWebServer.takeRequest().path)
     }
 
     class MockRestSessionStore : RestSessionStore {

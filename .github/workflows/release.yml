@@ -22,22 +22,6 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Verify and Inject Secrets
-        env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          UNUSED_VAR: ${{ secrets.UNUSED_VAR }}
-        run: |
-          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$UNUSED_VAR" ]; then
-            echo "Error: Production signing or Firebase secrets are missing."
-            echo "Configure STORE_PASSWORD, KEY_PASSWORD, ANDROID_KEYSTORE_BASE64, and UNUSED_VAR in GitHub Secrets."
-            exit 1
-          fi
-          umask 077
-          printf '%s' "$UNUSED_VAR" | base64 --decode > app/unused_services.json
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/rtiqa-release.keystore"
-
       - name: Build and Test Ktor Backend
         run: bash ./gradlew -p deploy/ktor-starter build --stacktrace
 
@@ -45,14 +29,44 @@ jobs:
         run: |
           bash ./gradlew testDebugUnitTest lintDebug --stacktrace
 
+      - name: Verify and Inject Secrets
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RTIQA_API_ORIGIN: ${{ vars.RTIQA_API_ORIGIN }}
+        run: |
+          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$RTIQA_API_ORIGIN" ]; then
+            echo "Error: Production signing credentials or API origin are missing."
+            echo "Configure STORE_PASSWORD, KEY_PASSWORD, ANDROID_KEYSTORE_BASE64 secrets and RTIQA_API_ORIGIN repository variable."
+            exit 1
+          fi
+          [[ "$RTIQA_API_ORIGIN" =~ ^https://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/?$ ]]
+          [[ ! "${RTIQA_API_ORIGIN,,}" =~ \.(invalid|example|test|localhost)/?$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/rtiqa-release.keystore"
+
       - name: Build Release Bundles & APKs
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEYSTORE_PATH: ${{ runner.temp }}/rtiqa-release.keystore
+          RTIQA_API_ORIGIN: ${{ vars.RTIQA_API_ORIGIN }}
           RTIQA_VERSION_NAME: ${{ github.ref_name }}
           RTIQA_VERSION_CODE: ${{ github.run_number }}
-        run: bash ./gradlew assembleRelease bundleRelease --stacktrace
+        run: bash ./gradlew --no-daemon --no-configuration-cache assembleRelease bundleRelease
+
+      - name: Check upload signatures and APK alignment
+        env:
+          RTIQA_UPLOAD_CERT_SHA256: ${{ vars.RTIQA_UPLOAD_CERT_SHA256 }}
+        run: bash scripts/verify-release.sh
+
+      - name: Cleanup Secrets
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/rtiqa-release.keystore"
 
       - name: Generate Changelog Notes
         id: changelog
@@ -62,15 +76,7 @@ jobs:
         uses: softprops/action-gh-release@v1
         with:
           name: RTIQA Release ${{ steps.changelog.outputs.RELEASE_TAG }}
-          body: |
-            ## 🚀 RTIQA Release ${{ steps.changelog.outputs.RELEASE_TAG }}
-            
-            ### Highlights
-            - Enhanced AI Tutor contextual reasoning engine
-            - Offline persistence & Room database performance improvements
-            - Production-ready Docker & Helm Kubernetes chart configurations
-            
-            Please see [CHANGELOG.md](CHANGELOG.md) for full release details.
+          generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
@@ -80,9 +86,3 @@ jobs:
             deploy/ktor-starter/build/libs/*.jar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Cleanup Secrets
-        if: always()
-        run: |
-          rm -f app/unused_services.json
-          rm -f "${RUNNER_TEMP}/rtiqa-release.keystore"

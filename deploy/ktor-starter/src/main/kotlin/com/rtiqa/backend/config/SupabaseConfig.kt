@@ -12,15 +12,16 @@ data class SupabaseConfig(
             if (rawUrl.isNullOrBlank()) {
                 throw IllegalStateException("Configuration error: SUPABASE_URL environment variable is required and cannot be blank.")
             }
-            val trimmedUrl = rawUrl.trim()
+            val trimmedUrl = rawUrl.trim().trimEnd('/')
             try {
                 val uri = URI(trimmedUrl)
-                if (uri.scheme?.lowercase() != "https" || uri.host.isNullOrBlank()) {
+                if (uri.scheme?.lowercase() != "https" || uri.host.isNullOrBlank() ||
+                    uri.userInfo != null || uri.query != null || uri.fragment != null || uri.path.isNotEmpty()) {
                     throw IllegalStateException("Configuration error: SUPABASE_URL must be a valid absolute HTTPS URL.")
                 }
             } catch (e: Exception) {
                 if (e is IllegalStateException) throw e
-                throw IllegalStateException("Configuration error: SUPABASE_URL is not a valid URL: ${e.message}")
+                throw IllegalStateException("Configuration error: SUPABASE_URL is not a valid URL")
             }
 
             val publishableKey = System.getenv("SUPABASE_PUBLISHABLE_KEY")
@@ -28,6 +29,7 @@ data class SupabaseConfig(
                 throw IllegalStateException("Configuration error: SUPABASE_PUBLISHABLE_KEY environment variable is required and cannot be blank.")
             }
 
+            if (GlobalProject.production) GlobalProject.validateAuth(trimmedUrl, publishableKey)
             return SupabaseConfig(trimmedUrl, publishableKey)
         }
     }

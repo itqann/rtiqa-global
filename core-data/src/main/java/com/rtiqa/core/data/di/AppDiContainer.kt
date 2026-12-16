@@ -42,6 +42,10 @@ import com.rtiqa.core.network.monitor.NetworkMonitor
 import com.rtiqa.core.ui.navigation.AppNavigator
 
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.rtiqa.core.database.entity.AiInsightEntity
+import com.rtiqa.core.domain.model.AiInsight
+import com.rtiqa.core.network.api.NetworkAiGenerateRequest
 
 /**
  * Root Application DI Container providing dependency graph binding across all core and feature modules.
@@ -50,11 +54,10 @@ class AppDiContainer(val context: Context) {
 
     companion object {
         const val REST_AUTH_ENABLED = true
+        private val sharedSyncMutex = Mutex()
     }
 
-    val globalSyncMutex: Mutex by lazy {
-        Mutex()
-    }
+    val globalSyncMutex: Mutex get() = sharedSyncMutex
     val coreDiContainer: RtiqaCoreDiContainer by lazy {
         RtiqaCoreDiContainer(context)
     }
@@ -75,7 +78,7 @@ class AppDiContainer(val context: Context) {
         RetrofitNetworkClient.createOkHttpClient(
             sessionStore = restSessionStore,
             securityManager = coreDiContainer.securityManager,
-            isDebug = true
+            isDebug = false
         )
     }
 
@@ -89,7 +92,7 @@ class AppDiContainer(val context: Context) {
 
 
     val restNetworkClient: RestNetworkClient by lazy {
-        RestNetworkClient(restSessionStore, isDebug = true)
+        RestNetworkClient(restSessionStore, isDebug = false)
     }
 
     val authRemoteDataSource: AuthRemoteDataSource by lazy {
@@ -110,7 +113,11 @@ class AppDiContainer(val context: Context) {
             syncDao = database.syncDao(),
             syncMutex = globalSyncMutex,
             sessionStore = restSessionStore,
-            securityManager = coreDiContainer.securityManager
+            securityManager = coreDiContainer.securityManager,
+            preferences = preferencesDataStore,
+            scheduleUpload = {
+                com.rtiqa.core.data.worker.OfflineSyncWorker.triggerImmediateSync(context.applicationContext)
+            }
         )
     }
 
@@ -118,7 +125,9 @@ class AppDiContainer(val context: Context) {
         offlineSyncManager
     }
 
-    val authRepository: AuthRepositoryContract by lazy {
+    suspend fun expireSession(id: String): Boolean = authRepository.expireSession(id)
+
+    val authRepository: AuthRepositoryImpl by lazy {
         AuthRepositoryImpl(
             database = database,
             apiService = apiService,
@@ -126,7 +135,6 @@ class AppDiContainer(val context: Context) {
             preferencesDataStore = preferencesDataStore,
             securityManager = coreDiContainer.securityManager,
             authRemoteDataSource = authRemoteDataSource,
-            remoteSyncDataSource = remoteSyncDataSource,
             sessionStore = restSessionStore,
             syncMutex = globalSyncMutex
         )
@@ -172,7 +180,26 @@ class AppDiContainer(val context: Context) {
     }
 
     val aiRepository: AiRepositoryContract by lazy {
-        GeminiAiRepositoryImpl(aiInsightDao = database.aiInsightDao())
+        val dao = database.aiInsightDao()
+        GeminiAiRepositoryImpl(dao) { prompt ->
+            val session = checkNotNull(restSessionStore.getSessionId())
+            val org = checkNotNull(restSessionStore.getActiveOrganizationId())
+            check(restSessionStore.getSessionToken() != null)
+            val arabic = context.resources.configuration.locales[0].language == "ar"
+            val response = apiService.generateAiGuidance(NetworkAiGenerateRequest(prompt, arabic))
+            check(response.isSuccessful)
+            val body = checkNotNull(response.body())
+            check(body.isServerProcessed && body.text.isNotBlank() && body.model.isNotBlank())
+            globalSyncMutex.withLock {
+                check(session == restSessionStore.getSessionId() && org == restSessionStore.getActiveOrganizationId()
+                    && restSessionStore.getSessionToken() != null)
+                val id = java.util.UUID.randomUUID().toString()
+                val time = System.currentTimeMillis()
+                dao.insertInsight(AiInsightEntity(id = id, prompt = prompt, response = body.text,
+                    timestamp = time, modelVersion = body.model))
+                AiInsight(id = id, prompt = prompt, response = body.text, timestamp = time, modelVersion = body.model)
+            }
+        }
     }
 
     val gradebookRemoteDataSource: GradebookRemoteDataSource by lazy {

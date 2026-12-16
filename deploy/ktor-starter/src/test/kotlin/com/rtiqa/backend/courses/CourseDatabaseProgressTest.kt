@@ -111,6 +111,7 @@ class CourseDatabaseProgressTest {
                     user_id UUID NOT NULL REFERENCES profiles(id),
                     lesson_id UUID NOT NULL REFERENCES lessons(id),
                     completed BOOLEAN DEFAULT FALSE,
+                    fraction DOUBLE PRECISION DEFAULT 0,
                     score INT DEFAULT 0,
                     updated_at TIMESTAMP NOT NULL,
                     CONSTRAINT unique_user_lesson_progress UNIQUE (user_id, lesson_id)
@@ -678,5 +679,24 @@ class CourseDatabaseProgressTest {
         )
         assertTrue(result is GetLessonResult.LessonNotFound)
     }
-}
 
+    @Test
+    fun partialReplayCannotAwardScoresOrUndoCompletion() {
+        fun save(fraction: Double) = (repository.completeLesson(
+            connection, courseId, lesson1Id, tenantA, userA, fraction = fraction
+        ) as CompleteLessonResult.Success).completion
+        assertFalse(save(0.6).completed)
+        assertEquals(0, save(0.3).completedLessons)
+        assertTrue(save(1.0).completed)
+        assertTrue(save(0.1).completed)
+        assertEquals(1,save(1.0).completedLessons)
+        connection.createStatement().use { stmt ->
+            stmt.executeQuery("SELECT fraction,score FROM progress_records").use {
+                assertTrue(it.next())
+                assertEquals(1.0,it.getDouble(1))
+                assertEquals(0,it.getInt(2))
+                assertFalse(it.next())
+            }
+        }
+    }
+}

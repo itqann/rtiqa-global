@@ -8,6 +8,9 @@ class RestRetryInterceptor(private val maxRetries: Int = 3, private val initialD
     private val tag = "RestRetryInterceptor"
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        if (request.method == "POST" && request.header("Idempotency-Key") == null) {
+            return chain.proceed(request)
+        }
         var response: Response? = null
         var exception: Exception? = null
         var tryCount = 0

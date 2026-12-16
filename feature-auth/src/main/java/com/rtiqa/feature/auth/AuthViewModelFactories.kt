@@ -12,47 +12,6 @@ import com.rtiqa.core.domain.usecase.ResetPasswordUseCase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
-class DefaultAuthRepository : AuthRepositoryContract {
-    private val userSession = MutableStateFlow<UserProfile?>(null)
-
-    override fun observeUserSession(): Flow<UserProfile?> = userSession
-
-    override suspend fun login(email: String, pass: String): RtiqaResult<UserProfile> {
-        val profile = UserProfile(
-            id = email.hashCode().toString(),
-            name = email.substringBefore("@").ifBlank { "المتعلم" },
-            email = email,
-            levelXp = 0,
-            streakDays = 1
-        )
-        userSession.value = profile
-        return RtiqaResult.Success(profile)
-    }
-
-    override suspend fun register(name: String, email: String, pass: String): RtiqaResult<UserProfile> {
-        val profile = UserProfile(
-            id = email.hashCode().toString(),
-            name = name.ifBlank { "المتعلم" },
-            email = email,
-            levelXp = 0,
-            streakDays = 1
-        )
-        userSession.value = profile
-        return RtiqaResult.Success(profile)
-    }
-
-    override suspend fun resetPassword(email: String): RtiqaResult<Unit> {
-        return RtiqaResult.Success(Unit)
-    }
-
-    override suspend fun logout(): RtiqaResult<Unit> {
-        userSession.value = null
-        return RtiqaResult.Success(Unit)
-    }
-
-    override suspend fun getCurrentUserId(): String? = userSession.value?.id
-}
-
 class LoginViewModelFactory(
     private val authRepository: AuthRepositoryContract
 ) : ViewModelProvider.Factory {

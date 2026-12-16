@@ -16,7 +16,11 @@
     <string name="confirm_password">Confirm Password</string>
     <string name="already_have_account">Already have an account?</string>
     <string name="reset_password">Reset Password</string>
-    <string name="reset_password_instruction">Enter your email and we will send you a password reset link</string>
-    <string name="send_reset_link">Send Reset Link</string>
     <string name="back">Back</string>
+    <string name="reset_password_instruction">Request an email code, then enter it and a new password of 12 or more characters.</string>
+    <string name="send_reset_link">Send code</string>
+    <string name="recovery_code">Email code</string>
+    <string name="recovery_confirm">Change password</string>
+    <string name="recovery_failed">Check the code and password or request a new code.</string>
+    <string name="recovery_sent">If the account exists, check your email for a code.</string>
 </resources>

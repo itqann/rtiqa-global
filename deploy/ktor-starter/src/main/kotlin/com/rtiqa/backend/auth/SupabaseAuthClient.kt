@@ -13,6 +13,11 @@ import kotlinx.serialization.json.Json
 
 open class SupabaseAuthClient(private val config: SupabaseConfig) {
     private val client = HttpClient(CIO) {
+        followRedirects = false
+        install(io.ktor.client.plugins.HttpTimeout) {
+            connectTimeoutMillis = 4000
+            requestTimeoutMillis = 10000
+        }
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true
@@ -22,7 +27,7 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
     }
 
     open suspend fun login(request: LoginRequest): Result<SupabaseTokenResponse> {
-        val password = (request.password ?: request.passwordHash)?.trim()
+        val password = request.password ?: request.passwordHash
         if (password.isNullOrBlank()) {
             return Result.failure(IllegalArgumentException("Password is required"))
         }
@@ -47,13 +52,15 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 }
                 Result.failure(Exception(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable: ${e.message}"))
+            Result.failure(Exception("Service unavailable"))
         }
     }
 
     open suspend fun register(request: RegisterRequest): Result<SupabaseAuthResponse> {
-        val password = (request.password ?: request.passwordHash)?.trim()
+        val password = request.password ?: request.passwordHash
         if (password.isNullOrBlank()) {
             return Result.failure(IllegalArgumentException("Password is required"))
         }
@@ -91,8 +98,10 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 }
                 Result.failure(Exception(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable: ${e.message}"))
+            Result.failure(Exception("Service unavailable"))
         }
     }
 
@@ -121,8 +130,36 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 }
                 Result.failure(Exception(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable: ${e.message}"))
+            Result.failure(Exception("Service unavailable"))
+        }
+    }
+
+    open suspend fun completeRecovery(request: Recovery): Boolean {
+        if (!request.valid()) return false
+        return try {
+            val verified = client.post("${config.url}/auth/v1/verify") {
+                header("apikey", config.publishableKey)
+                contentType(ContentType.Application.Json)
+                setBody(mapOf("type" to "recovery", "email" to request.email.trim(), "token" to request.code))
+            }
+            if (!verified.status.isSuccess()) return false
+            val grant = verified.body<SupabaseTokenResponse>()
+            if (grant.access_token.isBlank()) return false
+            val changed = client.put("${config.url}/auth/v1/user") {
+                header("apikey", config.publishableKey)
+                header(HttpHeaders.Authorization, "Bearer ${grant.access_token}")
+                contentType(ContentType.Application.Json)
+                setBody(mapOf("password" to request.password))
+            }
+            val ended = logout(grant.access_token)
+            changed.status.isSuccess() && ended.isSuccess
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -152,8 +189,10 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 }
                 Result.failure(Exception(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable: ${e.message}"))
+            Result.failure(Exception("Service unavailable"))
         }
     }
 }

@@ -116,6 +116,7 @@ class TournamentRoutesTest {
 
             stmt.execute("""
                 CREATE TABLE IF NOT EXISTS tournament_answers (
+                    tournament_id UUID NOT NULL,
                     id UUID PRIMARY KEY,
                     participant_id UUID NOT NULL,
                     question_id UUID NOT NULL,
@@ -270,13 +271,20 @@ class TournamentRoutesTest {
         }
         install(Authentication) {
             provider("auth-jwt") {
-                authenticate { }
+                authenticate { context ->
+                    context.call.request.headers["Test-Subject"]?.let { id ->
+                        val jwt = com.auth0.jwt.JWT.create().withSubject(id)
+                            .sign(com.auth0.jwt.algorithms.Algorithm.none())
+                        context.principal(io.ktor.server.auth.jwt.JWTPrincipal(com.auth0.jwt.JWT.decode(jwt)))
+                    }
+                }
             }
         }
 
         routing {
             tournamentRoutes(
                 tournamentRepository = repository,
+                catalogOnly = false,
                 authProvider = "auth-jwt",
                 transactionRunner = { block -> block(connection) }
             )
@@ -323,7 +331,7 @@ class TournamentRoutesTest {
 
         // 1. Register
         val regResponse = client.post("/api/v1/tournaments/$seedTournamentId/register") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
         }
         assertEquals(HttpStatusCode.OK, regResponse.status)
         val regBody = regResponse.bodyAsText()
@@ -341,7 +349,7 @@ class TournamentRoutesTest {
         """.trimIndent()
 
         val submitResponse = client.post("/api/v1/tournaments/$seedTournamentId/submit") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
             contentType(ContentType.Application.Json)
             setBody(submitPayload)
         }
@@ -352,7 +360,7 @@ class TournamentRoutesTest {
 
         // 3. Prevent duplicate submission / anti-cheat replay
         val replayResponse = client.post("/api/v1/tournaments/$seedTournamentId/submit") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
             contentType(ContentType.Application.Json)
             setBody(submitPayload)
         }
@@ -362,7 +370,7 @@ class TournamentRoutesTest {
 
         // 4. Fetch Leaderboard
         val lbResponse = client.get("/api/v1/tournaments/$seedTournamentId/leaderboard") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
         }
         assertEquals(HttpStatusCode.OK, lbResponse.status)
         val lbBody = lbResponse.bodyAsText()
@@ -370,7 +378,7 @@ class TournamentRoutesTest {
 
         // 5. Fetch Certificate
         val certResponse = client.get("/api/v1/tournaments/$seedTournamentId/certificate") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
         }
         assertEquals(HttpStatusCode.OK, certResponse.status)
         val certBody = certResponse.bodyAsText()
@@ -391,17 +399,17 @@ class TournamentRoutesTest {
 
         // Register and submit
         client.post("/api/v1/tournaments/$seedTournamentId/register") {
-            header("X-User-Id", childUserId.toString())
+            header("Test-Subject", childUserId.toString())
         }
         client.post("/api/v1/tournaments/$seedTournamentId/submit") {
-            header("X-User-Id", childUserId.toString())
+            header("Test-Subject", childUserId.toString())
             contentType(ContentType.Application.Json)
             setBody("""{"answers": {"$seedQuestion1Id": 1}, "timeTakenSeconds": 120}""")
         }
 
         // Leaderboard check
         val lbResponse = client.get("/api/v1/tournaments/$seedTournamentId/leaderboard") {
-            header("X-User-Id", childUserId.toString())
+            header("Test-Subject", childUserId.toString())
         }
         val lbBody = lbResponse.bodyAsText()
         // Must NOT leak "Private Child Name" or email
@@ -442,7 +450,7 @@ class TournamentRoutesTest {
         """.trimIndent()
 
         val response = client.post("/api/v1/tournaments/$seedTournamentId/teams/register") {
-            header("X-User-Id", captainUserId.toString())
+            header("Test-Subject", captainUserId.toString())
             contentType(ContentType.Application.Json)
             setBody(payload)
         }
@@ -469,7 +477,7 @@ class TournamentRoutesTest {
 
         // Register and submit
         client.post("/api/v1/tournaments/$seedTournamentId/register") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
         }
         val submitPayload = """
             {
@@ -481,14 +489,14 @@ class TournamentRoutesTest {
             }
         """.trimIndent()
         client.post("/api/v1/tournaments/$seedTournamentId/submit") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
             contentType(ContentType.Application.Json)
             setBody(submitPayload)
         }
 
         // Fetch certificate
         val certResponse = client.get("/api/v1/tournaments/$seedTournamentId/certificate") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
         }
         assertEquals(HttpStatusCode.OK, certResponse.status)
         val certBody = certResponse.bodyAsText()
@@ -521,7 +529,7 @@ class TournamentRoutesTest {
         """.trimIndent()
 
         val response = client.post("/api/v1/tournaments/$seedTournamentId/appeals") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
             contentType(ContentType.Application.Json)
             setBody(appealPayload)
         }
@@ -537,11 +545,11 @@ class TournamentRoutesTest {
         application { testTournamentModule() }
 
         client.post("/api/v1/tournaments/$seedTournamentId/register") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
         }
 
         val withdrawResponse = client.post("/api/v1/tournaments/$seedTournamentId/withdraw") {
-            header("X-User-Id", testUserId.toString())
+            header("Test-Subject", testUserId.toString())
         }
         assertEquals(HttpStatusCode.OK, withdrawResponse.status)
         val body = withdrawResponse.bodyAsText()

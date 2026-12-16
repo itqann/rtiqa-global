@@ -94,51 +94,14 @@ class AuthTest {
             verifier = createCustomVerifier(mockJwkProvider, "https://example.supabase.co/auth/v1", "authenticated")
         }
 
-        private fun createCustomVerifier(jwkProvider: JwkProvider, jwtIssuer: String, jwtAudience: String): JWTVerifier {
-            val allowedAlgorithms = setOf("RS256", "ES256")
-            return object : JWTVerifier {
-                override fun verify(token: String?): DecodedJWT {
-                    val decoded = JWT.decode(token!!)
-                    return verify(decoded)
-                }
+    }
 
-                override fun verify(jwt: DecodedJWT?): DecodedJWT {
-                    val decoded = jwt!!
-                    val jwtAlg = decoded.algorithm
-                    val kid = decoded.keyId ?: throw Exception("Missing kid in JWT")
-                    
-                    if (jwtAlg !in allowedAlgorithms) {
-                        throw Exception("Unsupported JWT algorithm: $jwtAlg")
-                    }
-                    
-                    val jwk = jwkProvider.get(kid)
-                    val jwkAlg = jwk.algorithm
-                    
-                    if (jwkAlg != null && jwkAlg != jwtAlg) {
-                        throw Exception("JWT algorithm ($jwtAlg) does not match JWK algorithm ($jwkAlg)")
-                    }
-                    
-                    val algorithm = when (jwtAlg) {
-                        "RS256" -> {
-                            val publicKey = jwk.publicKey as? RSAPublicKey ?: throw Exception("Invalid key type: RS256 requires RSA public key")
-                            Algorithm.RSA256(publicKey, null)
-                        }
-                        "ES256" -> {
-                            val publicKey = jwk.publicKey as? ECPublicKey ?: throw Exception("Invalid key type: ES256 requires EC public key")
-                            Algorithm.ECDSA256(publicKey, null)
-                        }
-                        else -> throw Exception("Unsupported algorithm")
-                    }
-                    
-                    return JWT.require(algorithm)
-                        .withIssuer(jwtIssuer)
-                        .withAudience(jwtAudience)
-                        .acceptLeeway(3)
-                        .build()
-                        .verify(decoded)
-                }
-            }
-        }
+    @Test
+    fun missingExpiryRejected() {
+        val token = JWT.create().withKeyId("rsa-key")
+            .withIssuer("https://example.supabase.co/auth/v1").withAudience("authenticated")
+            .sign(rsaAlgorithm)
+        assertThrows(Exception::class.java) { verifier.verify(token) }
     }
 
     @Test

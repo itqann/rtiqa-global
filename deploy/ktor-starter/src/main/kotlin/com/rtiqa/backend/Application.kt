@@ -16,7 +16,6 @@ import io.ktor.server.netty.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.plugins.contentnegotiation.*
-import io.ktor.server.plugins.cors.routing.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.http.*
 import kotlinx.serialization.Serializable
@@ -53,24 +52,22 @@ fun Application.module() {
     
     install(ContentNegotiation) {
         json(Json {
-            prettyPrint = true
-            isLenient = true
+            prettyPrint = false
+            isLenient = false
             ignoreUnknownKeys = true
             encodeDefaults = true
         })
     }
     
-    install(CORS) {
-        anyHost()
-    }
-    
+
     configureSecurity(supabaseConfig)
     
     val environmentName = System.getenv("KTOR_ENV") ?: "development"
     val authProvider = System.getenv("AUTH_PROVIDER_NAME") ?: "Supabase Auth"
-    val dbProvider = System.getenv("DB_PROVIDER_NAME") ?: "Supabase PostgreSQL 15 + pgvector"
+    val dbProvider = System.getenv("DB_PROVIDER_NAME") ?: "PostgreSQL"
 
     routing {
+        get("/live") { call.respondText("OK") }
         get("/health") {
             val dbHealthy = DatabaseFactory.checkHealth()
             val statusStr = if (dbHealthy) "UP" else "DEGRADED"
@@ -96,10 +93,10 @@ fun Application.module() {
             ))
         }
         
-        authRoutes(authClient)
-        courseRoutes()
+        authRoutes(authClient, DatabaseFactory::startSession)
+        courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
         userSyncRoutes()
-        tournamentRoutes()
+        tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
     }
 }

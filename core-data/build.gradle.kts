@@ -36,7 +36,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
     testImplementation(libs.converter.moshi)
-    testImplementation(libs.moshi.kotlin)
+    implementation(libs.moshi.kotlin)
     testImplementation("com.squareup.okhttp3:mockwebserver:4.10.0")
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)

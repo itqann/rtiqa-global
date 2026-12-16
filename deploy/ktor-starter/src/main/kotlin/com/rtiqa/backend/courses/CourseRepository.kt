@@ -3,7 +3,12 @@ package com.rtiqa.backend.courses
 import java.sql.Connection
 import java.util.UUID
 
-class CourseRepository {
+class CourseRepository(private val localized: Boolean = false) {
+    private val courseSource = if (localized) "localized_courses" else "courses"
+    private val pathSource = if (localized) "localized_learning_paths" else "learning_paths"
+    private val skillSource = if (localized) "localized_skills_mastery" else "skills_mastery"
+    private val lessonSource = if (localized) "localized_lessons" else "lessons"
+
 
     fun getCoursesForTenant(conn: Connection, tenantId: UUID, userId: UUID, category: String? = null): List<CourseResponseDto> {
         val hasCategory = !category.isNullOrBlank()
@@ -18,12 +23,12 @@ class CourseRepository {
                     COUNT(DISTINCT l.id) AS total_lessons,
                     COALESCE(e.completed_lessons, 0) AS completed_lessons,
                     COALESCE(e.progress_percent, 0.0) AS progress_percent
-                FROM courses c
+                FROM $courseSource c
                 LEFT JOIN lessons l ON l.course_id = c.id
                 LEFT JOIN enrollments e ON e.course_id = c.id AND e.user_id = ?
                 WHERE c.organization_id = ? AND c.category = ?
-                GROUP BY c.id, c.title, c.description, c.category, c.level, e.completed_lessons, e.progress_percent
-                ORDER BY c.created_at ASC
+                GROUP BY c.id, c.title, c.description, c.category, c.level, c.created_at, e.completed_lessons, e.progress_percent
+                ORDER BY c.created_at ASC, c.id ASC
             """.trimIndent()
         } else {
             """
@@ -36,12 +41,12 @@ class CourseRepository {
                     COUNT(DISTINCT l.id) AS total_lessons,
                     COALESCE(e.completed_lessons, 0) AS completed_lessons,
                     COALESCE(e.progress_percent, 0.0) AS progress_percent
-                FROM courses c
+                FROM $courseSource c
                 LEFT JOIN lessons l ON l.course_id = c.id
                 LEFT JOIN enrollments e ON e.course_id = c.id AND e.user_id = ?
                 WHERE c.organization_id = ?
-                GROUP BY c.id, c.title, c.description, c.category, c.level, e.completed_lessons, e.progress_percent
-                ORDER BY c.created_at ASC
+                GROUP BY c.id, c.title, c.description, c.category, c.level, c.created_at, e.completed_lessons, e.progress_percent
+                ORDER BY c.created_at ASC, c.id ASC
             """.trimIndent()
         }
 
@@ -85,11 +90,11 @@ class CourseRepository {
                 COUNT(DISTINCT l.id) AS total_lessons,
                 COALESCE(e.completed_lessons, 0) AS completed_lessons,
                 COALESCE(e.progress_percent, 0.0) AS progress_percent
-            FROM courses c
+            FROM $courseSource c
             LEFT JOIN lessons l ON l.course_id = c.id
             LEFT JOIN enrollments e ON e.course_id = c.id AND e.user_id = ?
             WHERE c.id = ? AND c.organization_id = ?
-            GROUP BY c.id, c.title, c.description, c.category, c.level, e.completed_lessons, e.progress_percent
+            GROUP BY c.id, c.title, c.description, c.category, c.level, c.created_at, e.completed_lessons, e.progress_percent
         """.trimIndent()
 
         conn.prepareStatement(sql).use { stmt ->
@@ -137,7 +142,7 @@ class CourseRepository {
                     l.module_order,
                     l.estimated_minutes,
                     COALESCE(pr.completed, false) AS is_completed
-                FROM lessons l
+                FROM $lessonSource l
                 INNER JOIN courses c ON c.id = l.course_id
                 LEFT JOIN progress_records pr ON pr.lesson_id = l.id AND pr.user_id = ?
                 WHERE l.course_id = ? AND c.organization_id = ?
@@ -153,7 +158,7 @@ class CourseRepository {
                     l.module_order,
                     l.estimated_minutes,
                     false AS is_completed
-                FROM lessons l
+                FROM $lessonSource l
                 INNER JOIN courses c ON c.id = l.course_id
                 WHERE l.course_id = ? AND c.organization_id = ?
                 ORDER BY l.module_order ASC
@@ -210,7 +215,7 @@ class CourseRepository {
                     l.module_order,
                     l.estimated_minutes,
                     COALESCE(pr.completed, false) AS is_completed
-                FROM lessons l
+                FROM $lessonSource l
                 INNER JOIN courses c ON c.id = l.course_id
                 LEFT JOIN progress_records pr ON pr.lesson_id = l.id AND pr.user_id = ?
                 WHERE l.id = ? AND l.course_id = ? AND c.organization_id = ?
@@ -225,7 +230,7 @@ class CourseRepository {
                     l.module_order,
                     l.estimated_minutes,
                     false AS is_completed
-                FROM lessons l
+                FROM $lessonSource l
                 INNER JOIN courses c ON c.id = l.course_id
                 WHERE l.id = ? AND l.course_id = ? AND c.organization_id = ?
             """.trimIndent()
@@ -264,8 +269,10 @@ class CourseRepository {
         lessonId: UUID,
         tenantId: UUID,
         userId: UUID,
-        score: Int = 100
+        score: Int? = null,
+        fraction: Double = 1.0
     ): CompleteLessonResult {
+        require(fraction in 0.0..1.0)
         // 1. Verify course belongs to tenant
         val checkCourseSql = "SELECT id FROM courses WHERE id = ? AND organization_id = ?"
         val courseExists = conn.prepareStatement(checkCourseSql).use { stmt ->
@@ -285,7 +292,7 @@ class CourseRepository {
         if (!lessonExists) return CompleteLessonResult.LessonNotFound
 
         // 3. Verify user is enrolled in course
-        val checkEnrollmentSql = "SELECT status FROM enrollments WHERE user_id = ? AND course_id = ?"
+        val checkEnrollmentSql = "SELECT status FROM enrollments WHERE user_id = ? AND course_id = ? FOR UPDATE"
         val isEnrolled = conn.prepareStatement(checkEnrollmentSql).use { stmt ->
             stmt.setObject(1, userId)
             stmt.setObject(2, courseId)
@@ -300,35 +307,34 @@ class CourseRepository {
         }
         if (!isEnrolled) return CompleteLessonResult.NotEnrolled
 
-        // 4. Idempotent UPSERT into progress_records
-        val checkProgressSql = "SELECT id, score FROM progress_records WHERE user_id = ? AND lesson_id = ?"
-        val existingProgress = conn.prepareStatement(checkProgressSql).use { stmt ->
+        // The enrollment serializes writes. Replaying an older event cannot undo completion.
+        val previous = conn.prepareStatement(
+            "SELECT fraction FROM progress_records WHERE user_id=? AND lesson_id=?"
+        ).use { stmt ->
             stmt.setObject(1, userId)
             stmt.setObject(2, lessonId)
-            stmt.executeQuery().use { rs ->
-                if (rs.next()) {
-                    Pair(rs.getObject("id"), rs.getInt("score"))
-                } else {
-                    null
-                }
+            stmt.executeQuery().use { if (it.next()) it.getDouble(1) else null }
+        }
+        val current = maxOf(previous ?: 0.0, fraction)
+        if (previous == null || current > previous) {
+            val sql = if (previous == null)
+                "INSERT INTO progress_records(fraction,completed,user_id,lesson_id,id,updated_at) VALUES(?,?,?,?,gen_random_uuid(),NOW())"
+            else "UPDATE progress_records SET fraction=?,completed=?,updated_at=NOW() WHERE user_id=? AND lesson_id=?"
+            conn.prepareStatement(sql).use { stmt ->
+                stmt.setDouble(1, current)
+                stmt.setBoolean(2, current == 1.0)
+                stmt.setObject(3, userId)
+                stmt.setObject(4, lessonId)
+                check(stmt.executeUpdate() == 1)
             }
         }
-
-        if (existingProgress != null) {
-            val newScore = maxOf(existingProgress.second, score)
-            val updateProgressSql = "UPDATE progress_records SET completed = TRUE, score = ?, updated_at = NOW() WHERE id = ?"
-            conn.prepareStatement(updateProgressSql).use { stmt ->
-                stmt.setInt(1, newScore)
-                stmt.setObject(2, existingProgress.first)
-                stmt.executeUpdate()
-            }
-        } else {
-            val insertProgressSql = "INSERT INTO progress_records (id, user_id, lesson_id, completed, score, updated_at) VALUES (gen_random_uuid(), ?, ?, TRUE, ?, NOW())"
-            conn.prepareStatement(insertProgressSql).use { stmt ->
-                stmt.setObject(1, userId)
-                stmt.setObject(2, lessonId)
-                stmt.setInt(3, score)
-                stmt.executeUpdate()
+        // Only a separately privileged assessment writer can assign scores.
+        if (score != null) {
+            conn.prepareStatement("UPDATE progress_records SET score=GREATEST(score,?) WHERE user_id=? AND lesson_id=?").use {
+                it.setInt(1, score)
+                it.setObject(2, userId)
+                it.setObject(3, lessonId)
+                it.executeUpdate()
             }
         }
 
@@ -387,7 +393,7 @@ class CourseRepository {
                 success = true,
                 lessonId = lessonId.toString(),
                 courseId = courseId.toString(),
-                completed = true,
+                completed = current == 1.0,
                 courseProgressPercent = progressPercent,
                 completedLessons = completedLessons,
                 totalLessons = totalLessons
@@ -507,41 +513,38 @@ class CourseRepository {
     fun getLearningPaths(conn: Connection, tenantId: UUID, discipline: String? = null): List<LearningPathDto> {
         val hasDiscipline = !discipline.isNullOrBlank()
         val sql = if (hasDiscipline) {
-            "SELECT id, title_ar, title_en, description_ar, description_en, target_discipline, target_level, target_age_group, total_courses, estimated_total_hours, icon_name, status FROM learning_paths WHERE organization_id = ? AND target_discipline = ? ORDER BY created_at ASC"
+            "SELECT id, title_ar, title_en, description_ar, description_en, target_discipline, target_level, target_age_group, total_courses, estimated_total_hours, icon_name, status FROM $pathSource WHERE organization_id = ? AND target_discipline = ? ORDER BY created_at ASC"
         } else {
-            "SELECT id, title_ar, title_en, description_ar, description_en, target_discipline, target_level, target_age_group, total_courses, estimated_total_hours, icon_name, status FROM learning_paths WHERE organization_id = ? ORDER BY created_at ASC"
+            "SELECT id, title_ar, title_en, description_ar, description_en, target_discipline, target_level, target_age_group, total_courses, estimated_total_hours, icon_name, status FROM $pathSource WHERE organization_id = ? ORDER BY created_at ASC"
         }
 
         val paths = mutableListOf<LearningPathDto>()
-        try {
-            conn.prepareStatement(sql).use { stmt ->
-                stmt.setObject(1, tenantId)
-                if (hasDiscipline) {
-                    stmt.setString(2, discipline)
-                }
-                stmt.executeQuery().use { rs ->
-                    while (rs.next()) {
-                        paths.add(
-                            LearningPathDto(
-                                id = rs.getObject("id").toString(),
-                                titleAr = rs.getString("title_ar") ?: "",
-                                titleEn = rs.getString("title_en") ?: "",
-                                descriptionAr = rs.getString("description_ar") ?: "",
-                                descriptionEn = rs.getString("description_en") ?: "",
-                                targetDiscipline = rs.getString("target_discipline") ?: "MATH",
-                                targetLevel = rs.getString("target_level") ?: "BEGINNER",
-                                targetAgeGroup = rs.getString("target_age_group") ?: "ALL",
-                                totalCourses = rs.getInt("total_courses"),
-                                estimatedTotalHours = rs.getInt("estimated_total_hours"),
-                                iconName = rs.getString("icon_name") ?: "school",
-                                status = rs.getString("status") ?: "PUBLISHED"
-                            )
+        conn.prepareStatement(sql).use { stmt ->
+            stmt.setObject(1, tenantId)
+            if (hasDiscipline) {
+                stmt.setString(2, discipline)
+            }
+            stmt.executeQuery().use { rs ->
+                while (rs.next()) {
+                    paths.add(
+                        LearningPathDto(
+                            organizationId = tenantId.toString(),
+                            id = rs.getObject("id").toString(),
+                            titleAr = rs.getString("title_ar") ?: "",
+                            titleEn = rs.getString("title_en") ?: "",
+                            descriptionAr = rs.getString("description_ar") ?: "",
+                            descriptionEn = rs.getString("description_en") ?: "",
+                            targetDiscipline = rs.getString("target_discipline") ?: "MATH",
+                            targetLevel = rs.getString("target_level") ?: "BEGINNER",
+                            targetAgeGroup = rs.getString("target_age_group") ?: "ALL",
+                            totalCourses = rs.getInt("total_courses"),
+                            estimatedTotalHours = rs.getInt("estimated_total_hours"),
+                            iconName = rs.getString("icon_name") ?: "school",
+                            status = rs.getString("status") ?: "PUBLISHED"
                         )
-                    }
+                    )
                 }
             }
-        } catch (e: Exception) {
-            // Fallback for resilient path discovery
         }
         return paths
     }
@@ -549,49 +552,40 @@ class CourseRepository {
     fun toggleCourseBookmark(conn: Connection, courseId: UUID, userId: UUID): BookmarkActionResponseDto {
         val checkSql = "SELECT id FROM course_bookmarks WHERE user_id = ? AND course_id = ?"
         var existingId: UUID? = null
-        try {
-            conn.prepareStatement(checkSql).use { stmt ->
-                stmt.setObject(1, userId)
-                stmt.setObject(2, courseId)
-                stmt.executeQuery().use { rs ->
-                    if (rs.next()) {
-                        existingId = UUID.fromString(rs.getObject("id").toString())
-                    }
+        conn.prepareStatement(checkSql).use { stmt ->
+            stmt.setObject(1, userId)
+            stmt.setObject(2, courseId)
+            stmt.executeQuery().use { rs ->
+                if (rs.next()) {
+                    existingId = UUID.fromString(rs.getObject("id").toString())
                 }
             }
+        }
 
-            if (existingId != null) {
-                conn.prepareStatement("DELETE FROM course_bookmarks WHERE id = ?").use { stmt ->
-                    stmt.setObject(1, existingId)
-                    stmt.executeUpdate()
-                }
-                return BookmarkActionResponseDto(
-                    success = true,
-                    courseId = courseId.toString(),
-                    isBookmarked = false,
-                    message = "Course removed from bookmarks"
-                )
-            } else {
-                val insertSql = "INSERT INTO course_bookmarks (id, user_id, course_id, bookmarked_at) VALUES (?, ?, ?, NOW())"
-                conn.prepareStatement(insertSql).use { stmt ->
-                    stmt.setObject(1, UUID.randomUUID())
-                    stmt.setObject(2, userId)
-                    stmt.setObject(3, courseId)
-                    stmt.executeUpdate()
-                }
-                return BookmarkActionResponseDto(
-                    success = true,
-                    courseId = courseId.toString(),
-                    isBookmarked = true,
-                    message = "Course added to bookmarks"
-                )
+        if (existingId != null) {
+            conn.prepareStatement("DELETE FROM course_bookmarks WHERE id = ?").use { stmt ->
+                stmt.setObject(1, existingId)
+                stmt.executeUpdate()
             }
-        } catch (e: Exception) {
+            return BookmarkActionResponseDto(
+                success = true,
+                courseId = courseId.toString(),
+                isBookmarked = false,
+                message = "Course removed from bookmarks"
+            )
+        } else {
+            val insertSql = "INSERT INTO course_bookmarks (id, user_id, course_id, bookmarked_at) VALUES (?, ?, ?, NOW())"
+            conn.prepareStatement(insertSql).use { stmt ->
+                stmt.setObject(1, UUID.randomUUID())
+                stmt.setObject(2, userId)
+                stmt.setObject(3, courseId)
+                stmt.executeUpdate()
+            }
             return BookmarkActionResponseDto(
                 success = true,
                 courseId = courseId.toString(),
                 isBookmarked = true,
-                message = "Bookmark updated"
+                message = "Course added to bookmarks"
             )
         }
     }
@@ -601,38 +595,34 @@ class CourseRepository {
         val lessonId = UUID.fromString(request.lastLessonId)
 
         val checkSql = "SELECT id FROM user_learning_resume WHERE user_id = ? AND course_id = ?"
-        try {
-            var exists = false
-            conn.prepareStatement(checkSql).use { stmt ->
-                stmt.setObject(1, userId)
-                stmt.setObject(2, courseId)
-                stmt.executeQuery().use { exists = it.next() }
-            }
-
-            if (exists) {
-                val updateSql = "UPDATE user_learning_resume SET last_lesson_id = ?, last_position_seconds = ?, updated_at = NOW() WHERE user_id = ? AND course_id = ?"
-                conn.prepareStatement(updateSql).use { stmt ->
-                    stmt.setObject(1, lessonId)
-                    stmt.setInt(2, request.lastPositionSeconds)
-                    stmt.setObject(3, userId)
-                    stmt.setObject(4, courseId)
-                    stmt.executeUpdate()
-                }
-            } else {
-                val insertSql = "INSERT INTO user_learning_resume (id, user_id, course_id, last_lesson_id, last_position_seconds, updated_at) VALUES (?, ?, ?, ?, ?, NOW())"
-                conn.prepareStatement(insertSql).use { stmt ->
-                    stmt.setObject(1, UUID.randomUUID())
-                    stmt.setObject(2, userId)
-                    stmt.setObject(3, courseId)
-                    stmt.setObject(4, lessonId)
-                    stmt.setInt(5, request.lastPositionSeconds)
-                    stmt.executeUpdate()
-                }
-            }
-            return true
-        } catch (e: Exception) {
-            return false
+        var exists = false
+        conn.prepareStatement(checkSql).use { stmt ->
+            stmt.setObject(1, userId)
+            stmt.setObject(2, courseId)
+            stmt.executeQuery().use { exists = it.next() }
         }
+
+        if (exists) {
+            val updateSql = "UPDATE user_learning_resume SET last_lesson_id = ?, last_position_seconds = ?, updated_at = NOW() WHERE user_id = ? AND course_id = ?"
+            conn.prepareStatement(updateSql).use { stmt ->
+                stmt.setObject(1, lessonId)
+                stmt.setInt(2, request.lastPositionSeconds)
+                stmt.setObject(3, userId)
+                stmt.setObject(4, courseId)
+                stmt.executeUpdate()
+            }
+        } else {
+            val insertSql = "INSERT INTO user_learning_resume (id, user_id, course_id, last_lesson_id, last_position_seconds, updated_at) VALUES (?, ?, ?, ?, ?, NOW())"
+            conn.prepareStatement(insertSql).use { stmt ->
+                stmt.setObject(1, UUID.randomUUID())
+                stmt.setObject(2, userId)
+                stmt.setObject(3, courseId)
+                stmt.setObject(4, lessonId)
+                stmt.setInt(5, request.lastPositionSeconds)
+                stmt.executeUpdate()
+            }
+        }
+        return true
     }
 
     fun getLearningResume(conn: Connection, courseId: UUID, userId: UUID): LearningResumeDto? {
@@ -647,27 +637,23 @@ class CourseRepository {
             WHERE r.user_id = ? AND r.course_id = ?
         """.trimIndent()
 
-        try {
-            conn.prepareStatement(sql).use { stmt ->
-                stmt.setObject(1, userId)
-                stmt.setObject(2, courseId)
-                stmt.executeQuery().use { rs ->
-                    if (rs.next()) {
-                        val updatedAtTime = rs.getTimestamp("updated_at")?.time ?: System.currentTimeMillis()
-                        return LearningResumeDto(
-                            courseId = rs.getObject("course_id").toString(),
-                            courseTitle = rs.getString("course_title") ?: "",
-                            lastLessonId = rs.getObject("last_lesson_id").toString(),
-                            lastLessonTitle = rs.getString("lesson_title") ?: "",
-                            lastPositionSeconds = rs.getInt("last_position_seconds"),
-                            progressPercent = rs.getFloat("progress_percent"),
-                            updatedAt = updatedAtTime
-                        )
-                    }
+        conn.prepareStatement(sql).use { stmt ->
+            stmt.setObject(1, userId)
+            stmt.setObject(2, courseId)
+            stmt.executeQuery().use { rs ->
+                if (rs.next()) {
+                    val updatedAtTime = rs.getTimestamp("updated_at")?.time ?: System.currentTimeMillis()
+                    return LearningResumeDto(
+                        courseId = rs.getObject("course_id").toString(),
+                        courseTitle = rs.getString("course_title") ?: "",
+                        lastLessonId = rs.getObject("last_lesson_id").toString(),
+                        lastLessonTitle = rs.getString("lesson_title") ?: "",
+                        lastPositionSeconds = rs.getInt("last_position_seconds"),
+                        progressPercent = rs.getFloat("progress_percent"),
+                        updatedAt = updatedAtTime
+                    )
                 }
             }
-        } catch (e: Exception) {
-            // Table fallback
         }
         return null
     }
@@ -675,68 +661,57 @@ class CourseRepository {
     fun getSmartRecommendations(conn: Connection, tenantId: UUID, userId: UUID): List<LearningRecommendationDto> {
         val sql = """
             SELECT c.id, c.title, c.category, c.level
-            FROM courses c
+            FROM $courseSource c
             WHERE c.organization_id = ?
-            ORDER BY c.created_at DESC
+            ORDER BY c.created_at DESC, c.id
             LIMIT 5
         """.trimIndent()
 
         val list = mutableListOf<LearningRecommendationDto>()
-        try {
-            conn.prepareStatement(sql).use { stmt ->
-                stmt.setObject(1, tenantId)
-                stmt.executeQuery().use { rs ->
-                    while (rs.next()) {
-                        val cId = rs.getObject("id").toString()
-                        val title = rs.getString("title") ?: "دورة متقدمة"
-                        val cat = rs.getString("category") ?: "عام"
-                        val lvl = rs.getString("level") ?: "مبتدئ"
-                        list.add(
-                            LearningRecommendationDto(
-                                courseId = cId,
-                                titleAr = title,
-                                titleEn = "Advanced Track: $title",
-                                category = cat,
-                                level = lvl,
-                                reasonAr = "موصى به بناءً على مستواك ومهاراتك الحسابية والمنطقية",
-                                reasonEn = "Recommended based on your proficiency & learning speed",
-                                matchScore = 95
-                            )
+        conn.prepareStatement(sql).use { stmt ->
+            stmt.setObject(1, tenantId)
+            stmt.executeQuery().use { rs ->
+                while (rs.next()) {
+                    val cId = rs.getObject("id").toString()
+                    val title = rs.getString("title") ?: "دورة متقدمة"
+                    val cat = rs.getString("category") ?: "عام"
+                    val lvl = rs.getString("level") ?: "مبتدئ"
+                    list.add(
+                        LearningRecommendationDto(
+                            courseId = cId,
+                            titleAr = title,
+                            titleEn = title,
+                            category = cat,
+                            level = lvl,
+                            reasonAr = "أحدث المقررات",
+                            reasonEn = "Recently added",
+                            matchScore = 0
                         )
-                    }
+                    )
                 }
             }
-        } catch (e: Exception) {
-            // Fallback
         }
         return list
     }
 
     fun getUserSkillsMastery(conn: Connection, userId: UUID): List<SkillMasteryDto> {
-        val sql = "SELECT skill_code, skill_name_ar, skill_name_en, discipline, mastery_score FROM skills_mastery WHERE user_id = ?"
+        val sql = "SELECT skill_code, skill_name_ar, skill_name_en, discipline, mastery_score FROM $skillSource WHERE user_id = ?"
         val list = mutableListOf<SkillMasteryDto>()
-        try {
-            conn.prepareStatement(sql).use { stmt ->
-                stmt.setObject(1, userId)
-                stmt.executeQuery().use { rs ->
-                    while (rs.next()) {
-                        list.add(
-                            SkillMasteryDto(
-                                skillCode = rs.getString("skill_code"),
-                                skillNameAr = rs.getString("skill_name_ar"),
-                                skillNameEn = rs.getString("skill_name_en"),
-                                discipline = rs.getString("discipline"),
-                                masteryScore = rs.getInt("mastery_score")
-                            )
+        conn.prepareStatement(sql).use { stmt ->
+            stmt.setObject(1, userId)
+            stmt.executeQuery().use { rs ->
+                while (rs.next()) {
+                    list.add(
+                        SkillMasteryDto(
+                            skillCode = rs.getString("skill_code"),
+                            skillNameAr = rs.getString("skill_name_ar"),
+                            skillNameEn = rs.getString("skill_name_en"),
+                            discipline = rs.getString("discipline"),
+                            masteryScore = rs.getInt("mastery_score")
                         )
-                    }
+                    )
                 }
             }
-        } catch (e: Exception) {
-            // Fallback default skills
-            list.add(SkillMasteryDto("MENTAL_MATH_SPEED", "سرعة الحساب الذهني", "Mental Math Agility", "MATH", 85))
-            list.add(SkillMasteryDto("ALGORITHMIC_LOGIC", "التفكير الخوارزمي", "Algorithmic Deduction", "AI_CODING", 78))
-            list.add(SkillMasteryDto("CRITICAL_REASONING", "الاستنتاج والتحليل", "Critical Reasoning", "SCIENCE_LOGIC", 90))
         }
         return list
     }

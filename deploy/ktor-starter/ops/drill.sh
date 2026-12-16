@@ -6,7 +6,7 @@ container=${1:?disposable test container}
 db=${2:-foundation}
 user=${3:-rtiqa_test}
 [[ "$db:$user" == foundation:rtiqa_test || "$db:$user" == authverify:postgres ]]
-pg() { docker exec -i "$container" "$@"; }
+source ./ci-pg-command.sh
 sql() { pg psql -XAtq -v ON_ERROR_STOP=1 -U "$user" -d "$1"; }
 [[ $(echo 'select current_database()' | sql "$db") == "$db" ]]
 export GNUPGHOME

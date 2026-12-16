@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Requires a disposable postgres:17 Docker service, never a remote database.
+# Requires a disposable PostgreSQL 17 cluster, never a remote database.
 set -euo pipefail
 cd "$(dirname "$0")"
 container=${1:?supply the disposable CI PostgreSQL container}
-pg() { docker exec -i "$container" "$@"; }
+source ./ci-pg-command.sh
 sql() { pg psql -Xq -v ON_ERROR_STOP=1 -U rtiqa_test -d "$1"; }
 [[ $(pg psql -XAtU rtiqa_test -d rtiqa_integration -c 'select current_database()') == rtiqa_integration ]]
 pg createdb -U rtiqa_test foundation

@@ -13,16 +13,106 @@ class OperatorTests(unittest.TestCase):
             proc.assert_not_called()
 
     def test_all_mutations_require_specific_approval(self):
-        for phase in ("secrets","backup","alerts","migrate"):
+        for phase in ("bootstrap","secrets","backup","alerts","migrate"):
             with self.subTest(phase=phase), patch("sys.argv", ["cloud.py",phase,"--approve","other"]), \
                     patch("subprocess.run") as proc, self.assertRaises(SystemExit):
                 cloud.main()
             proc.assert_not_called()
 
     def test_principal_email_only(self):
-        with patch.object(cloud,"google",return_value={"access":"GRANTED"}) as api:
+        with patch.object(cloud,"google",return_value=self.verdict()) as api:
             self.assertTrue(cloud.permission(cloud.RUNTIME,"//target","test"))
+            self.assertEqual(api.call_args.args[1], "v3/iam:troubleshoot")
             self.assertEqual(api.call_args.args[2]["accessTuple"]["principal"],cloud.RUNTIME)
+
+    @staticmethod
+    def verdict():
+        return {"overallAccessState":"CAN_ACCESS",
+                "allowPolicyExplanation":{"allowAccessState":"ALLOW_ACCESS_STATE_GRANTED"},
+                "denyPolicyExplanation":{"denyAccessState":"DENY_ACCESS_STATE_NOT_DENIED"}}
+
+    def test_v3_requires_complete_consistent_negative(self):
+        result = self.verdict()
+        result["overallAccessState"] = "CANNOT_ACCESS"
+        with patch.object(cloud,"google",return_value=result):
+            with self.assertRaises(SystemExit):
+                cloud.permission(cloud.RUNTIME,"//target","test")
+            result["allowPolicyExplanation"]["allowAccessState"] = "ALLOW_ACCESS_STATE_NOT_GRANTED"
+            self.assertFalse(cloud.permission(cloud.RUNTIME,"//target","test"))
+
+    def test_incomplete_v3_explanations_block_bootstrap(self):
+        error = {"code":13,"message":"ERROR_IAM_DENY"}
+        for bad in ({"access":"GRANTED","errors":[error]}, {"errors":[error]},
+                    {"allowPolicyExplanation":None}, {"denyPolicyExplanation":{}},
+                    {"denyPolicyExplanation":{"denyAccessState":"DENY_ACCESS_STATE_DENIED"}},
+                    {"denyPolicyExplanation":{"denyAccessState":"DENY_ACCESS_STATE_UNKNOWN_INFO"}},
+                    {"allowPolicyExplanation":{"allowAccessState":"ALLOW_ACCESS_STATE_GRANTED",
+                     "explainedPolicies":[{"conditionExplanation":{"errors":[error]}}]}},
+                    {"overallAccessState":"UNKNOWN_INFO"}, {"overallAccessState":"UNKNOWN_CONDITIONAL"}):
+            def metadata(service, path, *args):
+                if service == "policytroubleshooter":
+                    return dict(self.verdict(), **bad)
+                return self.metadata(service,path)
+            with patch.object(cloud,"google",side_effect=metadata), patch("subprocess.run"), \
+                    patch("sys.argv",["cloud.py","bootstrap","--approve","bootstrap-"+cloud.REF]), \
+                    patch.object(cloud,"provision") as write, self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED"):
+                cloud.main()
+            write.assert_not_called()
+
+    def test_reviewer_checks_caller_at_each_level(self):
+        chain = [{"resourceId":{"type":kind,"id":ident}} for kind,ident in
+                 [("project",cloud.PROJECT),("folder","222"),("organization","333")]]
+        with patch.object(cloud,"google",side_effect=[{"ancestor":chain},{},{},{}]) as api:
+            cloud.reviewer()
+        for call in api.call_args_list[1:]:
+            self.assertTrue(call.args[1].endswith(":testIamPermissions"))
+            self.assertIn("iam.denypolicies.list",call.args[2]["permissions"])
+            self.assertIn("iam.denypolicies.get",call.args[2]["permissions"])
+
+    def test_initial_password_is_interactive_and_project_bound(self):
+        with patch("subprocess.run") as proc:
+            with self.assertRaises(SystemExit):
+                cloud.initial_password("other.example.com")
+            proc.assert_not_called()
+            cloud.initial_password("aws-0-ap-south-1.pooler.supabase.com")
+            argv = proc.call_args.args[0]
+            self.assertIn("postgres."+cloud.REF, argv)
+            self.assertIn("5432", argv)
+            self.assertEqual(argv[-1],r"\password rtiqa_runtime")
+            self.assertEqual(proc.call_args.kwargs["env"]["PGSSLMODE"],"verify-full")
+            self.assertNotIn("PGPASSWORD",proc.call_args.kwargs["env"])
+
+    def test_initial_password_refused_on_existing_version(self):
+        with patch("sys.stdin.isatty",return_value=True), patch.object(cloud,"initial_password") as reset, \
+                self.assertRaisesRegex(SystemExit,"existing versions"):
+            cloud.provision({"DATABASE_PASSWORD":("path",False,False,True)},"builder","1",True)
+        reset.assert_not_called()
+
+    def test_five_secrets_only_after_pooler_and_verified_grants(self):
+        fields = {k:(k,False,True,True) for k in cloud.FIELDS}
+        granted = {k:(k,False,True,False) for k in cloud.FIELDS}
+        def google(service,path,body=None):
+            if ":getIamPolicy" in path:
+                return {"etag":"etag"}
+            if ":setIamPolicy" in path:
+                self.assertEqual(body["policy"]["bindings"],[{"role":"roles/secretmanager.secretAccessor",
+                                   "members":["serviceAccount:"+cloud.RUNTIME]}])
+            if ":addVersion" in path:
+                return {"name":path+"/versions/1"}
+            return {}
+        for blocked in (True,False):
+            sequence = [fields, SystemExit("IAM_UNVERIFIED") if blocked else granted, {}]
+            with patch("sys.stdin.isatty",return_value=True), patch.object(cloud,"google",side_effect=google) as api, \
+                    patch.object(cloud,"inventory",side_effect=sequence), patch.object(cloud,"pooler_inputs",
+                    return_value={k:"test" for k in fields if k.startswith("DATABASE")}), \
+                    patch("getpass.getpass",return_value="sb_publishable_abcdefghijkl"), \
+                    patch.object(cloud,"request",return_value={"mailer_autoconfirm":False,"external":{"email":True}}):
+                if blocked:
+                    with self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED"):
+                        cloud.provision(fields,"builder","1")
+                else:
+                    cloud.provision(fields,"builder","1")
+                self.assertEqual(sum(":addVersion" in c.args[1] for c in api.call_args_list),0 if blocked else 5)
 
     def test_ambiguous_access_is_not_denial(self):
         for value in ("UNKNOWN_INFO_DENIED","UNKNOWN_CONDITIONAL",None):

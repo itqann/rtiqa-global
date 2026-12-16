@@ -57,13 +57,55 @@ def google(service, path, body=None, missing=False):
     return request(service + ".googleapis.com", path, body, missing, headers)
 
 
+def explanation_error(node):
+    if isinstance(node, list):
+        return any(explanation_error(item) for item in node)
+    if isinstance(node, dict):
+        return any((key in ("error", "errors") and value != []) or explanation_error(value)
+                   for key, value in node.items())
+    return False
+
+
 def permission(email, resource, action):
-    result = google("policytroubleshooter", "v1/iam:troubleshoot", {
+    result = google("policytroubleshooter", "v3/iam:troubleshoot", {
         "accessTuple": {"principal": email, "fullResourceName": resource, "permission": action}})
-    state = result.get("access")
-    require(not result.get("errors") and state in ("GRANTED", "NOT_GRANTED"),
-            f"STOP IAM_UNVERIFIED for {action}. Review conditional or incomplete policies with IAM administrator.")
-    return state == "GRANTED"
+    overall = result.get("overallAccessState")
+    allow = (result.get("allowPolicyExplanation") or {}).get("allowAccessState")
+    deny = (result.get("denyPolicyExplanation") or {}).get("denyAccessState")
+    failed = explanation_error(result)
+    # A deny overriding an allow is effective denial, but still an excessive
+    # allow binding for our isolation checks. Do not certify that as least privilege.
+    if not failed and deny == "DENY_ACCESS_STATE_NOT_DENIED":
+        if overall == "CAN_ACCESS" and allow == "ALLOW_ACCESS_STATE_GRANTED":
+            return True
+        if overall == "CANNOT_ACCESS" and allow == "ALLOW_ACCESS_STATE_NOT_GRANTED":
+            return False
+    def label(value):
+        return value if isinstance(value, str) and re.fullmatch("[A-Z_]{1,64}", value) else "MISSING_OR_INVALID"
+    subject = "runtime" if email == RUNTIME else "builder"
+    raise SystemExit(f"STOP IAM_UNVERIFIED {subject} {action} overall={label(overall)} "
+                     f"allow={label(allow)} deny={label(deny)} explanation_error={failed}")
+
+
+def reviewer():
+    """Inspect caller permissions only. Never substitute them for workload decisions."""
+    crm = "cloudresourcemanager"
+    chain = google(crm, f"v1/projects/{PROJECT}:getAncestry", {}).get("ancestor", [])
+    require(chain and chain[0]["resourceId"]["type"] == "project", "STOP hierarchy unavailable")
+    for depth, item in enumerate(chain):
+        kind = item["resourceId"]["type"]
+        ident = item["resourceId"]["id"]
+        require(kind in ("project", "folder", "organization") and
+                (ident == PROJECT or ident.isdigit()), "STOP invalid hierarchy")
+        collection = kind + "s"
+        checks = ["iam.denypolicies.get", "iam.denypolicies.list",
+                  f"resourcemanager.{collection}.getIamPolicy"]
+        if kind == "project":
+            checks.append("serviceusage.services.use")
+        result = google(crm, f"v3/{collection}/{ident}:testIamPermissions", {"permissions": checks})
+        missing = sorted(set(checks) - set(result.get("permissions", [])))
+        print("CALLER", depth, kind, ident, "missing:", ", ".join(missing) or "none tested")
+    print("Caller diagnostics only. No permissions granted.")
 
 
 def audit(region):
@@ -147,6 +189,7 @@ def inventory(builder, number):
                     require(not permission(account, resource, action), "STOP workload can mutate Android secrets")
             readable = permission(RUNTIME, resource, ACCESS)
             require(not readable or policy.get("bindings"), "STOP inherited secret access")
+            require(not policy.get("bindings") or readable, "STOP runtime access not effective. Check propagation.")
             if items and readable:
                 print(name, "pinned v1, runtime access verified")
                 continue
@@ -206,7 +249,30 @@ def pooler_inputs():
     return check_pooler(host, password)
 
 
-def provision(pending, builder, number):
+def initial_password(host):
+    """Use the Session Pooler only for the interactive SCRAM change."""
+    require(re.fullmatch(r"aws-[0-9]+-ap-south-1\.pooler\.supabase\.com", host), "Invalid session host")
+    cert = os.environ.get("POOLER_SSLROOTCERT", "system")
+    require(cert == "system" or (Path(cert).is_absolute() and Path(cert).is_file()), "Invalid trust store")
+    env = {k:v for k,v in os.environ.items() if not k.startswith("PG")}
+    env.update(PGSSLMODE="verify-full", PGSSLROOTCERT=cert, PGCONNECT_TIMEOUT="8",
+               PGGSSENCMODE="disable", PSQL_HISTORY="/dev/null")
+    guard = """SET password_encryption='scram-sha-256';
+        DO $$ BEGIN
+          IF current_database()<>'postgres' OR current_user<>'postgres'
+             OR (SELECT array_agg(version ORDER BY version) FROM mobile.schema_history)
+                IS DISTINCT FROM ARRAY(SELECT generate_series(1,14))
+             OR NOT EXISTS (SELECT FROM pg_roles WHERE rolname='rtiqa_runtime' AND rolcanlogin
+                 AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication))
+          THEN RAISE EXCEPTION 'Unexpected Android database state'; END IF;
+        END $$;"""
+    print("Enter the Android database admin password, then a NEW random runtime password twice.")
+    subprocess.run(["psql","-X","-W","-v","ON_ERROR_STOP=1","-h",host,"-p","5432",
+                    "-U","postgres."+REF,"-d","postgres","-c",guard,
+                    "-c",r"\password rtiqa_runtime"], env=env, check=True)
+
+
+def provision(pending, builder, number, initialize=False):
     if not pending:
         print("No changes. Run pooler separately to verify supplied credentials.")
         return
@@ -220,6 +286,11 @@ def provision(pending, builder, number):
         require(settings.get("mailer_autoconfirm") is False and settings.get("external", {}).get("email")
                 and not settings.get("external", {}).get("anonymous_users_enabled"), "STOP review Auth settings")
         values.update(SUPABASE_URL=f"https://{REF}.supabase.co", SUPABASE_PUBLISHABLE_KEY=key)
+    if initialize:
+        require(set(pending) == set(FIELDS) and all(row[2] for row in pending.values()),
+                "STOP existing versions. Never reset a live credential.")
+        require(input("Type INITIALIZE for first password only: ") == "INITIALIZE", "STOP cancelled")
+        initial_password(input("Android Session pooler hostname from Connect: ").strip())
     # Check even when a previous attempt has created all versions but grants are still pending.
     values.update(pooler_inputs())
     for field, (path, create, populate, grant) in pending.items():
@@ -227,7 +298,9 @@ def provision(pending, builder, number):
             google("secretmanager", f"v1/projects/{PROJECT}/secrets?secretId={PREFIX}{field}",
                    {"labels":LABEL,"replication":{"automatic":{}}})
     # Recheck effective permissions on all newly created empty containers before storing any value.
+    expected = {field for field, row in pending.items() if row[2]}
     pending = inventory(builder, number)
+    require(expected == {field for field, row in pending.items() if row[2]}, "STOP concurrent version change")
     for field, (path, create, populate, grant) in pending.items():
         require(not create, "STOP metadata unavailable")
         if grant:
@@ -235,12 +308,18 @@ def provision(pending, builder, number):
             require(not policy.get("bindings") and policy.get("etag"), "STOP concurrent policy change")
             policy["bindings"] = [{"role":"roles/secretmanager.secretAccessor","members":["serviceAccount:"+RUNTIME]}]
             google("secretmanager", path + ":setIamPolicy", {"policy":policy})
+    if any(row[3] for row in pending.values()):
+        pending = inventory(builder, number)
+    require(expected == {field for field, row in pending.items() if row[2]} and
+            not any(row[1] or row[3] for row in pending.values()), "STOP verify secret policies and versions")
+    for field, (path, create, populate, grant) in pending.items():
         if populate:
             require(not google("secretmanager", path + "/versions").get("versions"), "STOP concurrent version")
             encoded = base64.b64encode(values[field].encode()).decode()
             result = google("secretmanager", path + ":addVersion", {"payload":{"data":encoded}})
             require(result["name"].endswith("/versions/1"), "STOP version conflict")
     require(not inventory(builder, number), "STOP verify propagation using audit")
+    print("ANDROID_SECRETS_VERIFIED=5")
 
 
 def alerts(channel):
@@ -267,7 +346,7 @@ def alerts(channel):
 def main():
     global TOKEN
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", nargs="?", choices=["plan","audit","pooler","migrate","secrets","alerts","backup"], default="plan")
+    parser.add_argument("mode", nargs="?", choices=["plan","reviewer","audit","bootstrap","pooler","migrate","secrets","alerts","backup"], default="plan")
     parser.add_argument("--region", default="global", help="Existing trigger region")
     parser.add_argument("--channel", default="")
     parser.add_argument("--approve", default="")
@@ -279,18 +358,23 @@ def main():
     if args.mode == "pooler":
         pooler_inputs()
         return
-    if args.mode != "audit":
+    if args.mode not in ("audit", "reviewer"):
         require(args.approve == args.mode + "-" + REF, "STOP explicit phase approval required")
     if args.mode == "backup":
         subprocess.run(["bash",HERE/"project-db.sh","backup"],check=True)
         return
     TOKEN = subprocess.run(["gcloud","auth","print-access-token","--quiet"],capture_output=True,
                            text=True,check=True).stdout.strip()
+    if args.mode == "reviewer":
+        reviewer()
+        return
     builder, number = audit(args.region)
     pending = inventory(builder, number)
     if args.mode == "migrate":
         subprocess.run(["bash",HERE/"project-db.sh","apply"],check=True,
                        env=dict(os.environ, APPROVED_PROJECT_REF=REF))
+    elif args.mode == "bootstrap":
+        provision(pending,builder,number,initialize=True)
     elif args.mode == "secrets":
         provision(pending,builder,number)
     elif args.mode == "alerts":
@@ -303,5 +387,12 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except SystemExit as exc:
+        if "IAM_UNVERIFIED" in str(exc):
+            try:
+                reviewer()
+            except (Exception, SystemExit):
+                print("CALLER hierarchy diagnostics incomplete. Ask an authorized reviewer.")
+        raise
     except Exception as exc:
         sys.exit("STOP " + type(exc).__name__ + " (details suppressed)")

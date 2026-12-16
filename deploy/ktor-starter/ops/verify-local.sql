@@ -5,7 +5,7 @@ SET LOCAL search_path=mobile,pg_catalog,pg_temp;
 DO $$
 BEGIN
  IF current_database() <> 'foundation' OR EXISTS (SELECT FROM tournaments)
-    OR EXISTS (SELECT FROM profiles) OR (SELECT count(*) FROM schema_history)<>13
+    OR EXISTS (SELECT FROM profiles) OR (SELECT count(*) FROM schema_history)<>14
  THEN RAISE EXCEPTION 'Expected clean local fixture'; END IF;
 END $$;
 INSERT INTO auth.users(id) VALUES
@@ -21,6 +21,7 @@ INSERT INTO organization_members(organization_id,user_id,role) VALUES
  ('10000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000002','STUDENT'),
  ('10000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000003','TEACHER');
 INSERT INTO courses(id,organization_id,title) SELECT id,id,slug FROM organizations;
+INSERT INTO enrollments(organization_id,user_id,course_id) SELECT organization_id,user_id,organization_id FROM organization_members WHERE role='STUDENT';
 INSERT INTO lessons(id,course_id,title,module_order) SELECT id,id,title,1 FROM courses;
 INSERT INTO course_translations(course_id,locale,title) SELECT id,'fr','Cours' FROM courses;
 INSERT INTO skills_mastery(user_id,skill_code,skill_name_ar,skill_name_en) SELECT id,'add','جمع','Add' FROM profiles;
@@ -75,6 +76,14 @@ BEGIN
  OR (SELECT skill_name_en FROM localized_skills_mastery) IS DISTINCT FROM 'Addition'
  OR EXISTS(SELECT FROM localized_tournament_questions) OR EXISTS(SELECT FROM localized_tournaments) OR EXISTS(SELECT FROM localized_learning_paths)
  THEN RAISE EXCEPTION 'Student visibility or localization incorrect'; END IF;
+ INSERT INTO progress_records(user_id,lesson_id,completed,fraction) VALUES(actor(),tenant(),false,0.4);
+ UPDATE progress_records SET completed=true,fraction=1 WHERE user_id=actor();
+ IF NOT EXISTS(SELECT FROM progress_records WHERE completed AND fraction=1 AND score=0)
+ THEN RAISE EXCEPTION 'Progress unavailable'; END IF;
+ BEGIN
+  UPDATE progress_records SET score=99;
+  RAISE EXCEPTION 'Self-grading accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN
   UPDATE organization_members SET role='ORG_ADMIN';
   RAISE EXCEPTION 'Role elevation accepted';

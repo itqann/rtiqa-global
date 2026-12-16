@@ -269,8 +269,10 @@ class CourseRepository(private val localized: Boolean = false) {
         lessonId: UUID,
         tenantId: UUID,
         userId: UUID,
-        score: Int = 0
+        score: Int? = null,
+        fraction: Double = 1.0
     ): CompleteLessonResult {
+        require(fraction in 0.0..1.0)
         // 1. Verify course belongs to tenant
         val checkCourseSql = "SELECT id FROM courses WHERE id = ? AND organization_id = ?"
         val courseExists = conn.prepareStatement(checkCourseSql).use { stmt ->
@@ -290,7 +292,7 @@ class CourseRepository(private val localized: Boolean = false) {
         if (!lessonExists) return CompleteLessonResult.LessonNotFound
 
         // 3. Verify user is enrolled in course
-        val checkEnrollmentSql = "SELECT status FROM enrollments WHERE user_id = ? AND course_id = ?"
+        val checkEnrollmentSql = "SELECT status FROM enrollments WHERE user_id = ? AND course_id = ? FOR UPDATE"
         val isEnrolled = conn.prepareStatement(checkEnrollmentSql).use { stmt ->
             stmt.setObject(1, userId)
             stmt.setObject(2, courseId)
@@ -305,35 +307,34 @@ class CourseRepository(private val localized: Boolean = false) {
         }
         if (!isEnrolled) return CompleteLessonResult.NotEnrolled
 
-        // 4. Idempotent UPSERT into progress_records
-        val checkProgressSql = "SELECT id, score FROM progress_records WHERE user_id = ? AND lesson_id = ?"
-        val existingProgress = conn.prepareStatement(checkProgressSql).use { stmt ->
+        // The enrollment serializes writes. Replaying an older event cannot undo completion.
+        val previous = conn.prepareStatement(
+            "SELECT fraction FROM progress_records WHERE user_id=? AND lesson_id=?"
+        ).use { stmt ->
             stmt.setObject(1, userId)
             stmt.setObject(2, lessonId)
-            stmt.executeQuery().use { rs ->
-                if (rs.next()) {
-                    Pair(rs.getObject("id"), rs.getInt("score"))
-                } else {
-                    null
-                }
+            stmt.executeQuery().use { if (it.next()) it.getDouble(1) else null }
+        }
+        val current = maxOf(previous ?: 0.0, fraction)
+        if (previous == null || current > previous) {
+            val sql = if (previous == null)
+                "INSERT INTO progress_records(fraction,completed,user_id,lesson_id,id,updated_at) VALUES(?,?,?,?,gen_random_uuid(),NOW())"
+            else "UPDATE progress_records SET fraction=?,completed=?,updated_at=NOW() WHERE user_id=? AND lesson_id=?"
+            conn.prepareStatement(sql).use { stmt ->
+                stmt.setDouble(1, current)
+                stmt.setBoolean(2, current == 1.0)
+                stmt.setObject(3, userId)
+                stmt.setObject(4, lessonId)
+                check(stmt.executeUpdate() == 1)
             }
         }
-
-        if (existingProgress != null) {
-            val newScore = maxOf(existingProgress.second, score)
-            val updateProgressSql = "UPDATE progress_records SET completed = TRUE, score = ?, updated_at = NOW() WHERE id = ?"
-            conn.prepareStatement(updateProgressSql).use { stmt ->
-                stmt.setInt(1, newScore)
-                stmt.setObject(2, existingProgress.first)
-                stmt.executeUpdate()
-            }
-        } else {
-            val insertProgressSql = "INSERT INTO progress_records (id, user_id, lesson_id, completed, score, updated_at) VALUES (gen_random_uuid(), ?, ?, TRUE, ?, NOW())"
-            conn.prepareStatement(insertProgressSql).use { stmt ->
-                stmt.setObject(1, userId)
-                stmt.setObject(2, lessonId)
-                stmt.setInt(3, score)
-                stmt.executeUpdate()
+        // Only a separately privileged assessment writer can assign scores.
+        if (score != null) {
+            conn.prepareStatement("UPDATE progress_records SET score=GREATEST(score,?) WHERE user_id=? AND lesson_id=?").use {
+                it.setInt(1, score)
+                it.setObject(2, userId)
+                it.setObject(3, lessonId)
+                it.executeUpdate()
             }
         }
 
@@ -392,7 +393,7 @@ class CourseRepository(private val localized: Boolean = false) {
                 success = true,
                 lessonId = lessonId.toString(),
                 courseId = courseId.toString(),
-                completed = true,
+                completed = current == 1.0,
                 courseProgressPercent = progressPercent,
                 completedLessons = completedLessons,
                 totalLessons = totalLessons

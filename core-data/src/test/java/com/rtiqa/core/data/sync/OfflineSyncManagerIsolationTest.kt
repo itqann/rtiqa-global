@@ -5,6 +5,8 @@ import com.rtiqa.core.database.dao.SyncDao
 import com.rtiqa.core.database.entity.CourseEntity
 import com.rtiqa.core.database.entity.SyncQueueEntity
 import com.rtiqa.core.network.api.RtiqaApiService
+import com.rtiqa.core.network.api.NetworkSyncPayloadDto
+import com.rtiqa.core.network.api.NetworkSyncResponseDto
 import com.rtiqa.core.network.session.RestSessionStore
 import com.rtiqa.core.security.SecurityManager
 import kotlinx.coroutines.flow.Flow
@@ -112,6 +114,51 @@ class OfflineSyncManagerIsolationTest {
             sessionStore = sessionStoreB,
             securityManager = securityManagerB
         )
+    }
+
+    @Test
+    fun onlyAcknowledgedLessonsLeaveTheCurrentQueue() = runTest {
+        val sizes = mutableListOf<Int>()
+        val api = object : RtiqaApiService by FakeRtiqaApiService() {
+            override suspend fun syncOfflineData(payload: NetworkSyncPayloadDto): retrofit2.Response<NetworkSyncResponseDto> {
+                assertEquals("owner", payload.userId)
+                sizes.add(payload.progressUpdates.size)
+                for (item in payload.progressUpdates) {
+                    assertEquals("LESSON_PROGRESS_UPDATE", item["type"])
+                    assertEquals("org", QueuedLesson.adapter.fromJson(item.getValue("payload"))?.orgId)
+                }
+                return retrofit2.Response.success(NetworkSyncResponseDto(sizes.size != 2, 1L, "ack"))
+            }
+        }
+        val session = object : RestSessionStore {
+            override fun saveSession(token: String, organizationId: String?) {}
+            override fun getSessionToken() = "token"
+            override fun getActiveOrganizationId() = "org"
+            override fun updateActiveOrganizationId(organizationId: String?) {}
+            override fun generateAndSaveSessionId() = "session"
+            override fun getSessionId() = "session"
+            override fun clearSession() {}
+        }
+        val security = object : SecurityManager {
+            override fun putEncryptedString(key: String, value: String) {}
+            override fun getEncryptedString(key: String, defaultValue: String?) = "owner"
+            override fun removeKey(key: String) {}
+            override fun clearAll() {}
+        }
+        val manager = OfflineSyncManager(api, com.rtiqa.core.data.repository.FakeCourseDao(),
+            syncDao, Mutex(), session, security)
+        repeat(26) {
+            val payload = QueuedLesson.adapter.toJson(QueuedLesson("lesson$it", "course", 0.5))
+            assertTrue(manager.enqueueOfflineAction("LESSON_PROGRESS_UPDATE", payload) is RtiqaResult.Success)
+        }
+        val first = syncDao.items.first()
+        syncDao.insertSyncItem(first.copy(id = "quiz", actionType = "SUBMIT_QUIZ_RESULT"))
+        syncDao.insertSyncItem(first.copy(id = "other", payloadJson = QueuedLesson.adapter.toJson(QueuedLesson("lesson", "course", 0.5, "other"))))
+        assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Error)
+        assertEquals(3, syncDao.items.size)
+        assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Success)
+        assertEquals(listOf(25, 1, 1), sizes)
+        assertEquals(setOf("quiz", "other"), syncDao.items.map { it.id }.toSet())
     }
 
     @Test

@@ -179,7 +179,7 @@ def check_pooler(host, password):
           SET LOCAL statement_timeout='5s';
           SELECT current_database(),current_user,session_user,
                  (SELECT array_agg(version ORDER BY version) FROM mobile.schema_history)
-                     = ARRAY(SELECT generate_series(1,13)),
+                     = ARRAY(SELECT generate_series(1,14)),
                  NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
                      AND NOT has_schema_privilege(current_user,'mobile','CREATE')
                      AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace

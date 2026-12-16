@@ -5,7 +5,6 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
-  alias(libs.plugins.secrets)
   
 }
 
@@ -17,7 +16,7 @@ android {
     applicationId = "com.aistudio.rtiqa.edu"
     minSdk = 24
     targetSdk = 36
-    versionCode = System.getenv("RTIQA_VERSION_CODE")?.toInt()?.also { require(it > 0) } ?: 1
+    versionCode = System.getenv("RTIQA_VERSION_CODE")?.toInt()?.also { require(it in 1..2100000000) } ?: 1
     versionName = System.getenv("RTIQA_VERSION_NAME")?.removePrefix("v") ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -35,7 +34,7 @@ android {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
   }
@@ -64,46 +63,6 @@ android {
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
-
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.addAll(
-    listOf(
-      "AUTH_PROVIDER_NAME",
-      "DB_PROVIDER_NAME",
-      "DIRECTUS_ADMIN_EMAIL",
-      "DIRECTUS_ADMIN_PASSWORD",
-      "DIRECTUS_KEY",
-      "DIRECTUS_PORT",
-      "DIRECTUS_SECRET",
-      "KEYCLOAK_ADMIN",
-      "KEYCLOAK_ADMIN_PASSWORD",
-      "KEYCLOAK_PORT",
-      "KTOR_ENV",
-      "KTOR_PORT",
-      "LIVEKIT_API_KEY",
-      "LIVEKIT_API_SECRET",
-      "LIVEKIT_HTTP_PORT",
-      "MEDIA_PROVIDER_NAME",
-      "POSTGRES_DB",
-      "POSTGRES_PASSWORD",
-      "POSTGRES_PORT",
-      "POSTGRES_USER",
-      "QDRANT_API_KEY",
-      "QDRANT_GRPC_PORT",
-      "QDRANT_REST_PORT",
-      "SEARCH_PROVIDER_NAME",
-      "TYPESENSE_API_KEY",
-      "TYPESENSE_PORT",
-      "VECTOR_PROVIDER_NAME",
-    )
-  )
-}
-
-
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

@@ -123,7 +123,7 @@ object DatabaseFactory {
                 statement.executeQuery(
                     """SELECT current_user='rtiqa_runtime' AND NOT rolsuper AND NOT rolbypassrls
                        AND NOT has_schema_privilege(current_user,'mobile','CREATE')
-                       AND (SELECT count(*) FROM mobile.schema_history WHERE version BETWEEN 1 AND 13)=13
+                       AND (SELECT count(*) FROM mobile.schema_history WHERE version BETWEEN 1 AND 14)=14
                        AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace
                           AND relkind IN ('r','p') AND NOT relrowsecurity)
                        FROM pg_roles WHERE rolname=current_user"""

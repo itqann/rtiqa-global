@@ -141,7 +141,8 @@ typealias LessonProgressResponseDto = LessonCompletionResponseDto
 
 data class LessonProgressRequestDto(
     val completed: Boolean? = true,
-    val score: Int? = null
+    val score: Int? = null,
+    val fraction: Double? = null
 )
 
 data class NetworkSyncPayloadDto(

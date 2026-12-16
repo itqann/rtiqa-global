@@ -35,7 +35,7 @@ fun Route.userSyncRoutes(repository: UserSyncRepository = UserSyncRepository()) 
             call.respond(HttpStatusCode.Accepted)
         }
         // No production grants for client-authored rewards, consent, AI spend or account administration.
-        post("/api/v1/sync") { call.respond(HttpStatusCode.Forbidden) }
+        post("/api/v1/sync") { call.syncLessons() }
         post("/api/v1/ai/generate") { call.respond(HttpStatusCode.Forbidden) }
         put("/api/v1/user/child-safety") { call.respond(HttpStatusCode.Forbidden) }
         get("/api/v1/user/export") { call.respond(HttpStatusCode.Forbidden) }

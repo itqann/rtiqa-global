@@ -12,6 +12,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receiveNullable
+import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -589,10 +590,17 @@ private suspend fun handleLessonCompletion(
     val courseId = UUID.fromString(courseIdParam)
     val lessonId = UUID.fromString(lessonIdParam)
 
-    val reqDto = try {
-        call.receiveNullable<CompleteLessonRequestDto>()
-    } catch (e: Exception) {
-        null
+    val completionEndpoint = call.request.local.uri.substringBefore('?').endsWith("/complete")
+    val reqDto = if (completionEndpoint &&
+        (call.request.headers[io.ktor.http.HttpHeaders.ContentLength] == "0" ||
+            call.request.headers[io.ktor.http.HttpHeaders.ContentType] == null)) null
+    else try {
+        call.receive<CompleteLessonRequestDto>()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        call.respond(HttpStatusCode.BadRequest)
+        return
     }
 
     if (reqDto?.score != null && reqDto.score < 0) {
@@ -604,7 +612,13 @@ private suspend fun handleLessonCompletion(
     }
 
     // Completion is self-reported. Only a trusted assessment may award points.
-    val score = 0
+    val completed = reqDto?.completed ?: completionEndpoint
+    val fraction = reqDto?.fraction ?: if (completed) 1.0 else 0.0
+    if ((!completionEndpoint && reqDto?.completed == null) ||
+        fraction !in 0.0..1.0 || completed != (fraction == 1.0)) {
+        call.respond(HttpStatusCode.BadRequest)
+        return
+    }
 
     try {
         val result = runTransaction(tenantContext) { conn ->
@@ -614,7 +628,7 @@ private suspend fun handleLessonCompletion(
                 lessonId = lessonId,
                 tenantId = tenantContext.orgId,
                 userId = tenantContext.userId,
-                score = score
+                fraction = fraction
             )
         } as? CompleteLessonResult
 

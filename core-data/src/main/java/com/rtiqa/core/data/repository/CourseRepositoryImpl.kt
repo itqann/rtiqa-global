@@ -18,6 +18,7 @@ import com.rtiqa.core.data.mapper.toEntity
 import com.rtiqa.core.database.entity.CourseEntity
 import com.rtiqa.core.database.entity.LessonEntity
 import com.rtiqa.core.network.api.LessonProgressRequestDto
+import com.rtiqa.core.data.sync.QueuedLesson
 import com.rtiqa.core.network.api.NetworkCourseDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -335,6 +336,9 @@ class CourseRepositoryImpl(
         progressPercent: Float
     ): RtiqaResult<Unit> {
         return try {
+            if (progressPercent !in 0f..100f) return RtiqaResult.Error(
+                com.rtiqa.core.domain.error.RtiqaError.ValidationError(listOf("Invalid lesson progress"))
+            )
             val normalizedProgress = if (progressPercent > 1f) {
                 (progressPercent / 100f).coerceIn(0f, 1f)
             } else {
@@ -349,13 +353,19 @@ class CourseRepositoryImpl(
                 try {
                     val requestDto = LessonProgressRequestDto(
                         completed = shouldBeCompleted,
-                        score = score
+                        score = score,
+                        fraction = if (shouldBeCompleted) 1.0 else normalizedProgress.toDouble()
                     )
                     val response = apiService.updateLessonProgress(
                         courseId = courseId,
                         lessonId = lessonId,
                         request = requestDto
                     )
+                    if (response.code() in 400..499 && response.code() !in listOf(408,429)) {
+                        return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError(
+                            "Progress rejected", statusCode = response.code()
+                        ))
+                    }
                     if (response.isSuccessful) {
                         val completion = response.body()
                         if (completion != null) {
@@ -389,7 +399,9 @@ class CourseRepositoryImpl(
                             remoteSuccess = true
                         }
                     }
-                } catch (e: Exception) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
                     // Network failure: fallback to local Room update and offline action queue
                 }
             }
@@ -422,13 +434,18 @@ class CourseRepositoryImpl(
                 val finalProgress = maxOf(existingCourse?.progressPercent ?: 0f, calculatedProgress)
                 courseDao.updateCourseProgress(courseId, finalProgress)
 
-                offlineSyncManager?.enqueueOfflineAction(
+                val queued = offlineSyncManager?.enqueueOfflineAction(
                     actionType = "LESSON_PROGRESS_UPDATE",
-                    payloadJson = "{\"lessonId\":\"$lessonId\",\"courseId\":\"$courseId\",\"progress\":$progressPercent}"
+                    payloadJson = QueuedLesson.adapter.toJson(
+                        QueuedLesson(lessonId, courseId, if (shouldBeCompleted) 1.0 else normalizedProgress.toDouble())
+                    )
                 )
+                if (queued is RtiqaResult.Error) return queued
             }
 
             RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.DatabaseError("Failed to update lesson progress", e))
         }

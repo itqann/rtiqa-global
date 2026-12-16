@@ -12,27 +12,30 @@ data class AiResult(
 )
 
 class AiRepository(
-    private val apiService: RtiqaApiService? = com.rtiqa.core.network.RetrofitNetworkClient.activeApiService
+    private val apiService: RtiqaApiService? = null
 ) {
 
     suspend fun askAiTutor(prompt: String, isArabic: Boolean = true): AiResult = withContext(Dispatchers.IO) {
         // 1. Prioritize secure backend AI proxy to keep API keys strictly server-side
-        if (apiService != null) {
+        val service = apiService ?: com.rtiqa.core.network.RetrofitNetworkClient.activeApiService
+        if (service != null) {
             try {
-                val response = apiService.generateAiGuidance(
+                val response = service.generateAiGuidance(
                     NetworkAiGenerateRequest(
                         prompt = prompt,
                         isArabic = isArabic
                     )
                 )
-                if (response.isSuccessful && response.body() != null) {
+                if (response.isSuccessful && response.body()?.isServerProcessed == true && !response.body()?.text.isNullOrBlank()) {
                     val serverAiResponse = response.body()!!
                     return@withContext AiResult(
                         text = serverAiResponse.text,
                         isOfflineFallback = false
                     )
                 }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: java.io.IOException) {
                 // Network unavailable or offline - seamlessly proceed to local intelligent fallback
             }
         }

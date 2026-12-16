@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.rtiqa.mobile.BuildConfig
 import com.rtiqa.mobile.domain.model.UserProfile
 
 import androidx.compose.ui.res.stringResource
@@ -48,13 +47,6 @@ fun SettingsScreen(
     isArabic: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val apiKeyPresent = try {
-        val k = BuildConfig.GEMINI_API_KEY
-        k.isNotEmpty() && k != "MY_GEMINI_API_KEY" && k != "null"
-    } catch (e: Exception) {
-        false
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -177,7 +169,7 @@ fun SettingsScreen(
             }
         }
 
-        // Gemini AI Secrets Status Card
+        // AI guidance availability
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -191,12 +183,12 @@ fun SettingsScreen(
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Key, contentDescription = "مفتاح البرمجية", tint = MaterialTheme.colorScheme.tertiary)
+                Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(stringResource(R.string.gemini_status_title), fontWeight = FontWeight.Bold)
                     Text(
-                        text = if (apiKeyPresent) stringResource(R.string.gemini_live) else stringResource(R.string.gemini_offline),
+                        text = stringResource(R.string.gemini_offline),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -56,8 +56,9 @@ data class LessonResponseDto(
 
 @Serializable
 data class CompleteLessonRequestDto(
-    val completed: Boolean? = true,
-    val score: Int? = null
+    val completed: Boolean? = null,
+    val score: Int? = null,
+    val fraction: Double? = null
 )
 
 @Serializable

@@ -759,6 +759,18 @@ class CourseNetworkIntegrationTest {
     }
 
     @Test
+    fun updateLessonProgress_rejectedPartialDoesNotCompleteOrQueue() = runTest {
+        mockWebServer.enqueue(MockResponse().setResponseCode(403))
+        val repository = CourseRepositoryImpl(courseDao = fakeCourseDao, lessonDao = fakeLessonDao, apiService = apiService)
+        val result = repository.updateLessonProgress("denied", "course", 25f)
+        val body = mockWebServer.takeRequest().body.readUtf8()
+        assertTrue(body.contains(""""fraction":0.25"""))
+        assertTrue(body.contains(""""completed":false"""))
+        assertTrue(result is com.rtiqa.core.domain.result.RtiqaResult.Error)
+        assertTrue(fakeLessonDao.getLessonById("denied") == null)
+    }
+
+    @Test
     fun updateLessonProgress_callsEndpoint_withCompletedAndScore_andUpdatesRoom() = runTest {
         fakeCourseDao.insertCourse(
             CourseEntity(

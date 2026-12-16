@@ -122,6 +122,9 @@ fun RtiqaApp(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: "home"
     val isArabic = userProfile.language == "ar"
+    androidx.compose.runtime.LaunchedEffect(activeSession?.id, appDiContainer.restSessionStore.getSessionId()) {
+        aiTutorViewModel.resetConversation(isArabic)
+    }
     val layoutDirection = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {

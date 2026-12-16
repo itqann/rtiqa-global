@@ -14,6 +14,9 @@ import com.rtiqa.core.network.api.NetworkUserDto
 import com.rtiqa.core.network.api.RegisterRequestDto
 import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.core.security.SecurityManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -43,7 +46,11 @@ class AuthRepositoryImpl(
         token: String,
         netUser: NetworkUserDto,
         organizationId: String?
-    ): RtiqaResult.Success<UserProfile> {
+    ): RtiqaResult.Success<UserProfile> = syncMutex.withLock {
+        val previous = securityManager.getEncryptedString(KEY_USER_ID)
+        if (previous != netUser.id || sessionStore.getActiveOrganizationId() != organizationId) {
+            clearLocalSession()
+        }
         sessionStore.saveSession(token, organizationId)
         securityManager.putEncryptedString(KEY_USER_ID, netUser.id)
         preferencesDataStore.setActiveUserId(netUser.id)
@@ -57,7 +64,7 @@ class AuthRepositoryImpl(
         )
         userProfileDao.insertOrUpdateProfile(entity)
         sessionStore.generateAndSaveSessionId()
-        return RtiqaResult.Success(entity.toDomain())
+        RtiqaResult.Success(entity.toDomain())
     }
 
     override suspend fun login(email: String, pass: String) = authenticate {
@@ -90,18 +97,26 @@ class AuthRepositoryImpl(
 
     override suspend fun resetPassword(email: String) = authRemoteDataSource.resetPassword(email)
 
+    private suspend fun clearLocalSession() = withContext(Dispatchers.IO + NonCancellable) {
+        sessionStore.clearSession()
+        securityManager.removeKey(KEY_AUTH_TOKEN)
+        securityManager.removeKey(KEY_USER_ID)
+        preferencesDataStore.setActiveUserId(null)
+        userProfileDao.clearUserProfile()
+        database.clearSensitiveData()
+    }
+
     override suspend fun logout(): RtiqaResult<Unit> {
         return try {
-            val remoteResult = authRemoteDataSource.logout()
             syncMutex.withLock {
-                sessionStore.clearSession()
-                securityManager.removeKey(KEY_AUTH_TOKEN)
-                securityManager.removeKey(KEY_USER_ID)
-                preferencesDataStore.setActiveUserId(null)
-                userProfileDao.clearUserProfile()
-                database.clearSensitiveData()
+                try {
+                    authRemoteDataSource.logout()
+                } finally {
+                    clearLocalSession()
+                }
             }
-            remoteResult
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(RtiqaError.UnknownError("Failed to logout cleanly.", e))
         }

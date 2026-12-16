@@ -118,7 +118,8 @@ data class LearningPathDto(
     val estimatedTotalHours: Int,
     val iconName: String = "school",
     val status: String = "PUBLISHED",
-    val courses: List<CourseResponseDto> = emptyList()
+    val courses: List<CourseResponseDto> = emptyList(),
+    val organizationId: String = ""
 )
 
 @Serializable

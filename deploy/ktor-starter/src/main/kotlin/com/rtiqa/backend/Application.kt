@@ -16,8 +16,6 @@ import io.ktor.server.netty.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.plugins.contentnegotiation.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.http.*
 import kotlinx.serialization.Serializable
@@ -54,8 +52,8 @@ fun Application.module() {
     
     install(ContentNegotiation) {
         json(Json {
-            prettyPrint = true
-            isLenient = true
+            prettyPrint = false
+            isLenient = false
             ignoreUnknownKeys = true
             encodeDefaults = true
         })
@@ -69,8 +67,9 @@ fun Application.module() {
     val dbProvider = System.getenv("DB_PROVIDER_NAME") ?: "PostgreSQL"
 
     routing {
+        get("/live") { call.respondText("OK") }
         get("/health") {
-            val dbHealthy = withContext(Dispatchers.IO) { DatabaseFactory.checkHealth() }
+            val dbHealthy = DatabaseFactory.checkHealth()
             val statusStr = if (dbHealthy) "UP" else "DEGRADED"
             val dbStr = if (dbHealthy) "UP" else "DOWN"
             val statusCode = if (dbHealthy) HttpStatusCode.OK else HttpStatusCode.ServiceUnavailable
@@ -94,8 +93,8 @@ fun Application.module() {
             ))
         }
         
-        authRoutes(authClient, DatabaseFactory::activeOrganization)
-        courseRoutes()
+        authRoutes(authClient, DatabaseFactory::startSession)
+        courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
         userSyncRoutes()
         tournamentRoutes()

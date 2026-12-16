@@ -20,12 +20,8 @@ data class DatabaseConfig(
                 !Regex("[?&](user|password)=", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
                 "DATABASE_URL must use PostgreSQL with credentials supplied separately"
             }
-            if (System.getenv("KTOR_ENV") == "production") {
-                require(!Regex("[?&]sslmode=(disable|allow|prefer)(&|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
-                    "Production database connections require TLS"
-                }
-            }
             val user = System.getenv("DATABASE_USER") ?: ""
+            if (GlobalProject.production) GlobalProject.validateDatabase(url, user)
             val pass = System.getenv("DATABASE_PASSWORD") ?: ""
             val maxPool = System.getenv("DB_MAX_POOL_SIZE")?.toIntOrNull() ?: 10
             val minIdle = System.getenv("DB_MIN_IDLE")?.toIntOrNull() ?: 2

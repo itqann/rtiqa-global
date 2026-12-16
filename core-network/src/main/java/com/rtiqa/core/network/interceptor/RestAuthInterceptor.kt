@@ -11,6 +11,7 @@ class RestAuthInterceptor(private val sessionStore: RestSessionStore) : Intercep
             return chain.proceed(newRequest)
         }
         val requestBuilder = originalRequest.newBuilder().header("Accept", "application/json").header("Content-Type", "application/json")
+            .header("Accept-Language", java.util.Locale.getDefault().toLanguageTag())
         val token = sessionStore.getSessionToken()
         if (!token.isNullOrBlank()) requestBuilder.header("Authorization", "Bearer $token")
         return chain.proceed(requestBuilder.build())

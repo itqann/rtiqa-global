@@ -21,18 +21,53 @@ fun Application.configureSecurity(config: SupabaseConfig) {
     val baseUrl = config.url.trimEnd('/')
     val jwtIssuer = "$baseUrl/auth/v1"
     val jwksUrl = "$jwtIssuer/.well-known/jwks.json"
-    
+
     // In-memory cache for JWKS to avoid fetching on every request.
     // Handles key rotation natively by fetching new key if kid is missing.
     val jwkProvider = JwkProviderBuilder(URL(jwksUrl))
-        .cached(10, 24, TimeUnit.HOURS)
+        .cached(10, 10, TimeUnit.MINUTES)
+        .timeouts(3000, 4000)
         .rateLimited(10, 1, TimeUnit.MINUTES)
         .build()
 
+    val customVerifier = createCustomVerifier(jwkProvider, jwtIssuer, jwtAudience)
+
+    install(Authentication) {
+        jwt("auth-jwt") {
+            verifier(customVerifier)
+
+            validate { credential ->
+                // Ensure the issuer and audience are correct (double check post-verification)
+                if (credential.payload.audience.contains(jwtAudience) && credential.payload.issuer == jwtIssuer &&
+                    isUUID(credential.payload.subject) && credential.payload.expiresAt != null &&
+                    credential.payload.getClaim("role").asString() == "authenticated" &&
+                    credential.payload.getClaim("is_anonymous").asBoolean() != true) {
+                    JWTPrincipal(credential.payload)
+                } else {
+                    null
+                }
+            }
+
+            challenge { defaultScheme, realm ->
+                call.respondText(
+                    """{"status":401,"message":"Token is not valid, expired, or has invalid signature"}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Unauthorized
+                )
+            }
+        }
+    }
+}
+
+internal fun createCustomVerifier(
+    jwkProvider: com.auth0.jwk.JwkProvider,
+    jwtIssuer: String,
+    jwtAudience: String
+): JWTVerifier {
     // Explicit allowlist of supported asymmetric algorithms
     val allowedAlgorithms = setOf("RS256", "ES256")
 
-    val customVerifier = object : JWTVerifier {
+    return object : JWTVerifier {
         override fun verify(token: String?): DecodedJWT {
             if (token == null) throw Exception("Token is null")
             val decoded = JWT.decode(token)
@@ -41,24 +76,24 @@ fun Application.configureSecurity(config: SupabaseConfig) {
 
         override fun verify(jwt: DecodedJWT?): DecodedJWT {
             if (jwt == null) throw Exception("JWT is null")
-            
+
             val jwtAlg = jwt.algorithm
             val kid = jwt.keyId ?: throw Exception("Missing kid in JWT")
-            
+
             // 1. Explicit allowlist check
             if (jwtAlg !in allowedAlgorithms) {
                 throw Exception("Unsupported JWT algorithm: $jwtAlg")
             }
-            
+
             // 2. Fetch JWK (handles unknown kid by refreshing cache)
             val jwk = jwkProvider.get(kid)
             val jwkAlg = jwk.algorithm
-            
+
             // 3. Consistency check: JWT alg must match JWK alg (if JWK specifies one)
             if (jwkAlg != null && jwkAlg != jwtAlg) {
                 throw Exception("JWT algorithm ($jwtAlg) does not match JWK algorithm ($jwkAlg)")
             }
-            
+
             // 4. Construct verification algorithm, strictly checking public key types
             val algorithm = when (jwtAlg) {
                 "RS256" -> {
@@ -73,38 +108,16 @@ fun Application.configureSecurity(config: SupabaseConfig) {
                 }
                 else -> throw Exception("Algorithm $jwtAlg not explicitly supported")
             }
-            
+
             // 5. Cryptographic verification, issuer, audience, and expiration
             val verifier = JWT.require(algorithm)
                 .withIssuer(jwtIssuer)
                 .withAudience(jwtAudience)
                 .acceptLeeway(3)
                 .build()
-                
-            return verifier.verify(jwt)
-        }
-    }
 
-    install(Authentication) {
-        jwt("auth-jwt") {
-            verifier(customVerifier)
-            
-            validate { credential ->
-                // Ensure the issuer and audience are correct (double check post-verification)
-                if (credential.payload.audience.contains(jwtAudience) && credential.payload.issuer == jwtIssuer) {
-                    JWTPrincipal(credential.payload)
-                } else {
-                    null
-                }
-            }
-            
-            challenge { defaultScheme, realm ->
-                call.respondText(
-                    """{"status":401,"message":"Token is not valid, expired, or has invalid signature"}""",
-                    ContentType.Application.Json,
-                    HttpStatusCode.Unauthorized
-                )
-            }
+            requireNotNull(jwt.expiresAt) { "Missing expiration" }
+            return verifier.verify(jwt)
         }
     }
 }

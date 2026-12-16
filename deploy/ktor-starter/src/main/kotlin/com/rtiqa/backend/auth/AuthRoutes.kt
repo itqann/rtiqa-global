@@ -8,11 +8,11 @@ import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
+import com.rtiqa.backend.database.SessionProfile
 
 fun Route.authRoutes(
     authClient: SupabaseAuthClient,
-    activeOrganization: suspend (String) -> String? = { null }
+    startSession: suspend (String, String, String) -> SessionProfile = { _, _, name -> SessionProfile(null, name, 0, 0) }
 ) {
     route("/api/v1/auth") {
         post("/login") {
@@ -34,28 +34,29 @@ fun Route.authRoutes(
             if (result.isSuccess) {
                 val tokenResponse = result.getOrNull()!!
                 val userEmail = tokenResponse.user.email ?: request.email.trim()
-                val derivedName = tokenResponse.user.user_metadata?.get("name")?.jsonPrimitive?.contentOrNull
-                    ?: tokenResponse.user.user_metadata?.get("full_name")?.jsonPrimitive?.contentOrNull
+                val derivedName = tokenResponse.user.user_metadata?.get("name")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.contentOrNull
+                    ?: tokenResponse.user.user_metadata?.get("full_name")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.contentOrNull
                     ?: userEmail.substringBefore("@")
                 
+                val profile = startSession(tokenResponse.user.id, userEmail, derivedName)
                 val loginResponse = LoginResponse(
                     token = tokenResponse.access_token,
                     user = UserDto(
                         id = tokenResponse.user.id,
                         email = userEmail,
                         role = "", // Mock role removed. Actual roles are tenant-specific and derived per request via X-Tenant-ID.
-                        full_name = derivedName,
-                        name = derivedName,
-                        streakCount = 1,
-                        totalXp = 0
+                        full_name = profile.name,
+                        name = profile.name,
+                        streakCount = profile.streak,
+                        totalXp = profile.xp
                     ),
-                    organization_id = activeOrganization(tokenResponse.user.id)
+                    organization_id = profile.organizationId
                 )
                 call.respond(HttpStatusCode.OK, loginResponse)
             } else {
                 call.respond(
                     HttpStatusCode.Unauthorized, 
-                    AuthErrorResponse(401, result.exceptionOrNull()?.message ?: "Invalid credentials")
+                    AuthErrorResponse(401, "Invalid login credentials")
                 )
             }
         }
@@ -83,24 +84,26 @@ fun Route.authRoutes(
                 val displayName = (request.name ?: request.full_name)?.trim()?.ifBlank { null }
                 val token = authResponse.access_token ?: ""
 
+                val profile = if (token.isBlank()) SessionProfile(null, displayName.orEmpty(), 0, 0)
+                    else startSession(userId, userEmail, displayName ?: userEmail.substringBefore("@"))
                 val registerResponse = RegisterResponse(
                     token = token,
                     user = UserDto(
                         id = userId,
                         email = userEmail,
                         role = "",
-                        full_name = displayName,
-                        name = displayName,
-                        streakCount = 1,
-                        totalXp = 0
+                        full_name = profile.name,
+                        name = profile.name,
+                        streakCount = profile.streak,
+                        totalXp = profile.xp
                     ),
-                    organization_id = null
+                    organization_id = profile.organizationId
                 )
                 call.respond(HttpStatusCode.Created, registerResponse)
             } else {
                 call.respond(
                     HttpStatusCode.BadRequest,
-                    AuthErrorResponse(400, result.exceptionOrNull()?.message ?: "Registration failed")
+                    AuthErrorResponse(400, "Registration failed")
                 )
             }
         }
@@ -144,7 +147,7 @@ fun Route.authRoutes(
                 } else {
                     call.respond(
                         HttpStatusCode.BadRequest,
-                        AuthErrorResponse(400, result.exceptionOrNull()?.message ?: "Logout failed")
+                        AuthErrorResponse(400, "Logout failed")
                     )
                 }
             }
@@ -185,7 +188,7 @@ private suspend fun handlePasswordReset(call: ApplicationCall, authClient: Supab
         } else if (lowerError.contains("rate limit") || lowerError.contains("too many requests") || lowerError.contains("over_email_send_rate_limit")) {
             call.respond(HttpStatusCode.TooManyRequests, AuthErrorResponse(429, "Too many requests. Please try again later."))
         } else {
-            call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, errorMsg))
+            call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, "Password reset failed"))
         }
     }
 }

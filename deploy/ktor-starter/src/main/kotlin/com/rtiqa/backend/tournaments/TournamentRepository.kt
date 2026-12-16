@@ -351,8 +351,8 @@ class TournamentRepository {
             if (userSelected != null && participantId != null) {
                 val newAnsId = UUID.randomUUID()
                 val insertAnswerSql = """
-                    INSERT INTO tournament_answers (id, participant_id, question_id, selected_option_index, is_correct, points_awarded, answered_at)
-                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    INSERT INTO tournament_answers (id, participant_id, question_id, selected_option_index, is_correct, points_awarded, answered_at, tournament_id)
+                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
                 """.trimIndent()
                 conn.prepareStatement(insertAnswerSql).use { stmt ->
                     stmt.setObject(1, newAnsId)
@@ -361,6 +361,7 @@ class TournamentRepository {
                     stmt.setInt(4, userSelected)
                     stmt.setBoolean(5, isCorrect)
                     stmt.setInt(6, awardedPoints)
+                    stmt.setObject(7, tournamentId)
                     stmt.executeUpdate()
                 }
             }

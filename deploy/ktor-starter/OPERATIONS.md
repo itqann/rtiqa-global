@@ -1,32 +1,57 @@
-# Rtiqa Global deployment
+# Rtiqa Global Android | مراجعة التأسيس والتشغيل
 
-Run from the repository root. Use the existing Cloud Run service and its runtime identity in the project named in cloudbuild.yaml. Keep the Android database and Supabase Auth tenant independent of the platform.
+**القرار المقترح** اعتماد تصميم قاعدة جديدة مستقلة للمراجعة، وحجب النشر العام إلى حين إغلاق موانع الإطلاق أدناه. كل إعداد تشغيلي هنا مقترح داخل الفرع. لا تفويض لتعديل السحابة أو دمج #13. لا تغيير لمشغّل Google Cloud Build أو ارتباط GitHub.
 
-## Verify the existing connection
+## نطاق التدقيق
 
-1. Inspect the current trigger in its actual region, including global. Verify its deployment identity, branch, approvals, exclusions, and cloudbuild.yaml path. Check the GitHub App grant for itqann/rtiqa-global. For a second-generation connection use the existing linked repository resource.
-2. Run `python3 scripts/retarget-cloud-build.py REGION TRIGGER_ID` with `--repository RESOURCE_NAME` for a second-generation trigger. Check the preview before repeating with `--apply`. The script updates the existing trigger and reads it back. It preserves the disabled state. Verify the old repository no longer starts builds.
-3. Before a production build, verify that the pinned Secret Manager versions are enabled and accessible to the runtime identity. Keep credentials out of build arguments. DATABASE_URL accepts a JDBC or PostgreSQL URL without embedded credentials. Use a TLS endpoint reachable from Cloud Run, preferably with sslmode=verify-full and the matching trust root. For a transaction pooler disable server prepared statements with prepareThreshold=0.
-4. Check the database and Auth project match. Require an isolated schema on the search path, excluded from public PostgREST access. Check privileges before applying any missing migrations. V1–V7 reference auth.users and V5 contains tournament seed data. Never run this chain against the platform public schema. Compare any applied V7 checksum before changing it. No automatic migration runs on startup.
-5. Require Supabase asymmetric signing (ES256 or RS256). Verify a real account, its profile and active organization membership. Sign-in returns the earliest active membership as the initial tenant. Protected routes recheck membership. Verify the Cloud Run ingress permits the mobile client and that protected endpoints reject invalid tokens. Keep IAM unchanged until reviewed.
+قراءة بيانات مشروع إتقان `rtiqa-global-android` ذي المرجع `utihaatmnfqtlugrhpkj` في `ap-south-1` أظهرت PostgreSQL 17.12 ووجود auth.users وعدم وجود جداول public أو ترحيلات سابقة أو مخطط mobile. نتيجة فحص الأمان الفارغة تصف المشروع قبل التأسيس فقط. لا تتوفر هنا مخرجات تدقيق Google. لا يمكن الجزم بسبب فشل مراجعة Cloud Run السابقة أو هوية البناء الفعلية أو صحة الأسرار من ملفات الفرع.
 
-## Local verification
+## معمارية البيانات وحدود الثقة
 
-Use a disposable localhost PostgreSQL service with the credentials in the CI workflow for the integration suite only.
+الهاتف يتصل بأصل Ktor المعتمد عبر HTTPS فقط. Ktor هو وسيط Supabase Auth وعميل PostgreSQL. لا مفاتيح خادم ولا بيانات اعتماد قاعدة في APK. نحتفظ بخادم واحد ووحدات Kotlin منفصلة ومعاملات محلية، دون خدمة لكل وحدة أو تكرار للبيانات بين المنصتين.
 
-```sh
-bash gradlew -p deploy/ktor-starter test postgresIntegrationTest installDist
-docker build -f deploy/ktor-starter/Dockerfile -t global-ktor:verify deploy/ktor-starter/build/install/ktor-starter
-```
+| المجال | القرار ودليل الاعتماد |
+|---|---|
+| الهوية | auth.users.id هو أصل UUID للملف الشخصي. ينشأ الملف بعد جلسة حقيقية، مع إعدادات حماية متحفظة. البريد نسخة شخصية تحدّث عند الدخول. لا مؤسسة أو رتبة تلقائية. أول عضوية نشطة بترتيب الإنشاء هي الافتراضية. |
+| المؤسسات | لا تمنح ترويسة المؤسسة أي صلاحية. يتحقق Ktor من العضوية، وتعيد سياسات الصفوف فحص حالتها وحالة المؤسسة. لا يستورد أي دور إداري من المنصة الأساسية. |
+| التعليم | المؤسسة تملك المقرر والمسار والصف. تقيد مفاتيح مركبة التسجيل بالعضوية والمقرر، والمسار بمقررات المؤسسة، والاستئناف بدرس المقرر. إكمال الدرس تصريح من المتعلم لا يمنح درجة. |
+| سجل الدرجات | التقييم والطالب ينتميان للصف نفسه. فحص الحد الأعلى يعمل عند تغيير الدرجة أو الحد. قراءة الصفوف للمعلم المكلّف أو الإدارة المخولة. واجهة roster_names تسقط البريد وسائر الحقول وتعيد فحص المؤسسة والتكليف صراحة لأنها تعمل بحقوق المالك. لا كتابة درجات بحساب التشغيل. |
+| المسابقات | نقل سجلات V5 وV6 التجريبية إلى الاختبارات. حصر العرض في الفهرس العالمي المرئي دون حقل الإجابة الصحيحة. سجلات المشاركة والنتائج والاعتراضات غير متاحة للكتابة. لا تعد تفعيل المسارات القديمة قبل اختبار التفويض والموافقة وحجب البيانات الشخصية. |
+| الخصوصية | هوية الملف من JWT فقط. رفض مزامنة المكافآت من الجهاز وتعديل موافقة ولي الأمر وتوليد الذكاء الاصطناعي والتصدير والحذف غير المكتمل. يجب إخفاء الإجراءات المحجوبة في العميل وإقرار مسار حقيقي لحقوق المستخدم قبل الإطلاق. |
 
-Start the image with runtime variables from cloudbuild.yaml, mapping PORT to localhost port 19090. Use a second isolated database with the application schema. Check /health returns 200 and fails with 503 for an incomplete schema. Run the Android contract test against the mapped service.
+مخطط mobile خاص خارج المخططات المنشورة في Data API. لا تمنح anon أو authenticated أو service_role حق استخدامه. مالك الترحيلات منفصل عن rtiqa_runtime، وهو حساب دخول محدود بلا إنشاء أو تجاوز RLS. تفعيل RLS على 35 جدولًا بما فيها سجل الترحيلات، مع حجب افتراضي للجداول غير المخوّلة. المالك يتجاوز RLS. سياق app.current_user_id وapp.current_tenant_id وapp.locale محلي للمعاملة، يضبطه الخادم وحده. من يسرق كلمة مرور الدور يستطيع تزييف هذا السياق، لذا لا تعط الدور لعميل أو مستخدم بشري ولا تسمح بتنفيذ SQL حر.
 
-```sh
-RTIQA_TEST_KTOR=1 bash gradlew :core-network:testDebugUnitTest --rerun-tasks
-```
+## التدويل والتوسع
 
-## Mobile release
+يعتمد الكتالوج أول وسم لغة يرسله Android في Accept-Language بصيغة BCP 47. ترتيب الاختيار هو الوسم المطابق ثم اللغة الأساسية ثم لغة المؤسسة (العربية افتراضيًا) ثم النص الأصلي. يحفظ الملف تفضيل اللغة والمنطقة الزمنية. استخدم TIMESTAMPTZ للحظات الزمنية واعرضها بمنطقة IANA. لم يكتمل تعميم الترجمة على المسابقات والمهارات ورسائل الخطأ. يلزم فحص RTL وLTR والجمع والأرقام وتغير التوقيت واختيار نصوص مختلطة اللغة على جهاز، ومراجعة ملاءمة إقامة البيانات في الهند للأسواق المستهدفة قبل إطلاقها.
 
-After the revision passes the startup probe, verify the deployed HTTPS origin, login, authenticated read, account isolation, persistence and logout. Set RTIQA_API_ORIGIN to the verified origin in the GitHub repository variables. The release workflow uses existing signing secrets. Debug builds without a configured origin use a reserved invalid hostname and cannot reach production. Do not distribute those builds.
+كل وحدة جديدة تحدد مالك السجل وعلاقة المؤسسة والتفويض وأثر حذف الحساب وترجمات المحتوى قبل إضافة جدول. أضف ترحيلًا متسلسلًا وقيود FK وفهارس لمسارات القراءة وسياسات واختبارات رفض عابرة للمؤسسات. افحص EXPLAIN ANALYZE في نسخة معزولة عند نمو البيانات، وحدد حجم صفحات القوائم. لا تضف نسخ قراءة أو تقسيم جداول قبل قياس زمن الاستعلام وحجم الفهرس. لا تستخدم حذف العضوية المتسلسل لإيقاف الوصول. استخدم التعليق حتى اعتماد سياسة الاحتفاظ بالدرجات والحذف القانوني.
 
-Roll back by routing traffic to the last verified revision and restoring the previous trigger filters if needed. Keep previous secret versions enabled until rollback is no longer needed.
+## تسلسل التنفيذ بعد اعتماد صريح
+
+1. راجع التقرير المنقح من Cloud Shell. تحقق من حساب البناء الحالي وحق دفع الصورة إلى المستودع rtiqa وكتابة السجل وتحديث خدمة rtiqa-ktor-api وحق iam.serviceAccounts.actAs على هوية التشغيل المحددة فقط. لا يحتاج البناء إلى قراءة قيم الأسرار. تحقق من عدم وجود منح موروثة لهوية التشغيل على أسرار المنصة. عند تعذر العزل أوقف النشر واطلب اعتماد هوية مستقلة. راجع المتغيرات والمجلدات والأسرار القديمة على الخدمة لأن update-secrets يحافظ على بقية الارتباطات. لا تمس موردًا مشتركًا.
+2. نفّذ من جذر المستودع `bash deploy/ktor-starter/ops/project-db.sh plan` لمراجعة SQL محليًا. هذا المسار لا يتصل بأي قاعدة. احفظ بصمة الخطة مع معرّف الالتزام. قبل التطبيق تحقق ثانية من المرجع والفراغ ونسخة الاستعادة. استخدم جهاز مشغّل معتمدًا يصل مباشرة إلى db.utihaatmnfqtlugrhpkj.supabase.co وحدد PGSSLROOTCERT وPGPASSFILE بمسارين مطلقين وملف اعتماد خارجي 0600. لا تمرر كلمة المرور عبر سطر الأوامر. بعد اعتماد الترحيل وحده يُضبط APPROVED_PROJECT_REF على المرجع أعلاه ويُستخدم الأمر نفسه مع apply. لا تشغيل في بدء Ktor أو أثناء بناء الصورة.
+3. تتبع mobile.schema_history ملفات V1–V10 ببصمات SHA-256 تحت قفل ومعاملة واحدة. لا تخلط هذا السجل مع supabase db push. التأسيس صالح فقط للمشروع الفارغ، ولا يعالج قواعد مثبتة قديمة. بعد التطبيق لا تعدل النسخ المطبقة. استخدم V11 فما يلي، ووسّع المخطط قبل ترقية التطبيق ثم أزل القديم في إصدار مستقل. بصمة الملفات لا تكشف تعديلات DDL اليدوية، لذا قارن تفريغ المخطط المعتمد بعد كل تغيير. راجع فحوص RLS والمنح والمستشار الأمني بعد التطبيق. لا تنفذ verify-local.sql في السحابة.
+4. الدور الجديد بلا كلمة مرور. عيّن له قيمة عشوائية مستقلة عبر قناة المشغّل الآمنة مثل أمر psql التفاعلي `\password rtiqa_runtime` باستخدام SCRAM. لا تخزن اعتماد postgres في Cloud Run. تحقق من شهادة TLS ومن عنوان Connect للمشروع وميزانية الاتصالات. يرفض Ktor عنوان مشروع آخر أو معاملات JDBC إضافية في الإنتاج.
+5. راجع القيم التالية داخل Secret Manager فقط. البادئة RTIQA_ANDROID_ تسبق كل اسم في الجدول. الإصدار 1 مقترح ويجب استبداله برقم النسخة المفعلة المعتمدة إن اختلف. امنح rtiqa-cloud-run-runtime@gen-lang-client-0307115404.iam.gserviceaccount.com حق secretmanager.versions.access على الأسرار الخمسة فقط. تدوير الاعتماد يتطلب تنسيق تغيير دور القاعدة وإصدار السر والمراجعة وإعادة اختبار الاتصالات القديمة والجديدة.
+
+| الاسم | المصدر |
+|---|---|
+| SUPABASE_URL | https://utihaatmnfqtlugrhpkj.supabase.co |
+| SUPABASE_PUBLISHABLE_KEY | المفتاح القابل للنشر للمشروع نفسه، بلا service_role |
+| DATABASE_URL | postgresql://db.utihaatmnfqtlugrhpkj.supabase.co:5432/postgres أو عنوان pooler الإقليمي المطابق من Connect على 6543 أو 5432، دون مستخدم أو كلمة مرور أو خيارات |
+| DATABASE_USER | rtiqa_runtime للمباشر أو rtiqa_runtime.utihaatmnfqtlugrhpkj للمجمّع |
+| DATABASE_PASSWORD | اعتماد الدور المحدود فقط |
+
+6. اشترط توقيع ES256 أو RS256 وJWKS وإصدار الرموز من المشروع وحده وجمهور authenticated وانتهاء صلاحية محدد. تحقق من تأكيد البريد وSMTP ووجهات العودة الدقيقة واستعادة الحساب وتعطيل الدخول المجهول وتقييد المحاولات حسب المصدر والحساب. افحص تعاقب المفاتيح ومدة التخزين المؤقت (10 دقائق). خروج المستخدم لا يبطل تلقائيًا JWT موقعًا قبل انتهائه. قبل الإطلاق اختبر انتهاء الجلسة والتجديد أو إعادة المصادقة، ومحو الملفات المحملة خارج Room وتبديل الحساب في أثناء المزامنة، وفرض موافقة ولي الأمر حيث تلزم. راجع صلاحيات المسؤولين وMFA وتسجيل أحداث الإدارة دون بيانات الطلاب.
+7. بعد موافقة مستقلة على الدمج والبناء استخدم المشغّل الحالي على main. cloudbuild.yaml يقترح مراجعة candidate دون نقل الحركة المعتادة. رابط الوسم قد يكون عامًا وفق IAM، لذا افحص ingress وحق الاستدعاء قبل البناء. تحقق أن المراجعة السابقة المعتمدة لا تصل إلى المنصة الأساسية قبل استخدامها للتراجع. أوقف الإطلاق إن لم توجد مراجعة آمنة. افحص PORT وبدء التشغيل وTLS ونسخ الأسرار و/health ثم تسجيل حقيقي وقراءة ورفض مؤسسة أخرى وخروج. الرفع التدريجي المقترح 5% ثم 25% ثم 100% بعد مراقبة كل مرحلة وموافقة الإطلاق. عند فشل تحقق العزل أوقف الوصول فورًا. عند فشل الأداء أعد التوجيه للمراجعة الآمنة المتوافقة وأزل وسم المرشح. لا تتراجع بإسقاط جداول.
+8. سجّل مؤسسة وعضوية ومحتوى حقيقيًا بتفويض موثق قبل تجربة الهاتف. المستخدم بلا عضوية لا يرى محتوى مؤسسة. اضبط RTIQA_API_ORIGIN على أصل HTTPS المعتمد فقط، واختبر APK موقعًا على جهاز حقيقي. نجاح بناء Debug لا يحقق شرط الإطلاق.
+
+## المراقبة والكلفة والتعافي
+
+- /live لفحص العملية و/health لجاهزية القاعدة والدور ونسخ التأسيس وRLS. لا يثبت أي منهما سلامة البريد أو JWKS. قوالب ops/alert-*.json معطلة. أضف قناة إشعار معتمدة واختبر وصول التنبيه قبل التفعيل. راقب أيضًا فشل بدء المراجعات، وزيادة 401 و403، وانتظار الاتصالات ونسبة المستخدم منها فوق 75%، والتخزين فوق 80%، وعمر النسخة فوق 24 ساعة. لا تسجل الرموز أو محتويات الطلب أو البريد. اربط التنبيه بالمراجعة والتوقيت وسجل الخطأ المنقح.
+- الحد المقترح 0–3 مثيلات لكل مراجعة مع 16 طلبًا متزامنًا و4 اتصالات لكل مثيل وصفر اتصالات خاملة مطلوبة. 12 اتصال عميل لكل مراجعة، وقد تصل مراجعتان إلى 24 مقابل حد 16 للدور المباشر. راجع سعة Supavisor فعليًا وقيّد التداخل واختبر الضغط قبل تحويل الحركة. اضبط إشعارات الميزانية عند 50% و80% و100% من سقف معتمد. التنبيه لا يوقف الإنفاق. راقب كلفة نقل البيانات بين السحابتين والبريد والسجلات، وتجنب الفحوص المتكررة التي تمنع التوقف عند الخمول.
+- هدف مبدئي يحتاج اعتمادًا وتجربة توقيت هو فقد أقصى 24 ساعة واستعادة خلال 4 ساعات. تحقق من خطة Supabase الفعلية والاحتفاظ والاستعادة المتاحة. اشترط نسخة شاملة يومية متسقة تشمل Auth وبيانات التطبيق، ونسخ ملفات Storage منفصلة إن استُخدمت. عند الحاجة لهدف أقصر قيّم تكلفة PITR قبل تفعيله. اقترح سبع نسخ يومية وأربع أسبوعية مشفرة وفق سياسة الحذف والإقامة.
+- أمر backup في project-db.sh يحتاج BACKUP_RECIPIENT كبصمة GPG موثوقة وBACKUP_DIR خارجيًا محميًا. هذه نسخة إضافية لمخطط mobile فقط. خزّنها خارج نطاق فشل المصدر مع صلاحيات محدودة وسجل بصمات موثوق منفصل. جدولة النسخ والمراقبة غير مفعلة. لا تنسخ أسرار التشغيل إلى الأرشيف.
+- عند حادث أوقف الكتابات وحدد نقطة سليمة. استعد النسخة الشاملة في بيئة معزولة. لاختبار الأرشيف التكميلي فقط جهز قاعدة محلية فارغة rtiqa_recovery مع auth.users المطابق والدور المقيد دون mobile، واضبط RECOVERY_PORT وملف اعتماد محلي ثم شغّل `bash deploy/ktor-starter/ops/restore-local.sh BACKUP_DIRECTORY`. تحقق من المصدر والبصمة خارج الأرشيف قبل فك التشفير. قارن النسخ والأعداد والعلاقات والمنح واختبر رفض الوصول العابر ثم الدخول والقراءة. سجل الزمن والفقد، واختبر كل ربع سنة وقبل التغييرات الكبرى. التحويل يحتاج اعتمادًا منفصلًا.
+- اختبرت بيئة PostgreSQL 17 محلية إعادة التطبيق ورفض تعديل التاريخ والعزل والاستعادة إلى قاعدة جديدة ببيانات اختبار قابلة للتراجع. استخدمت تجربة Ktor خدمة Auth محلية وجدول معرّفات متوافقًا مع auth.users. تبقى تجربة الأرشيف المشفر واستعادة Supabase المُدارة واختبار السعة والاتصال السحابي الفعلي شروطًا مفتوحة.

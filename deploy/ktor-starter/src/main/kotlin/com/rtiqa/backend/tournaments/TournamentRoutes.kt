@@ -23,10 +23,11 @@ private val logger = LoggerFactory.getLogger("TournamentRoutes")
 fun Route.tournamentRoutes(
     tournamentRepository: TournamentRepository = TournamentRepository(),
     authProvider: String = "auth-jwt",
+    catalogOnly: Boolean = true,
     transactionRunner: (suspend (suspend (Connection) -> Any?) -> Any?)? = null
 ) {
-    val runTransaction: suspend (suspend (Connection) -> Any?) -> Any? =
-        transactionRunner ?: { block -> DatabaseFactory.transaction(block) }
+    suspend fun runTransaction(call: ApplicationCall, block: suspend (Connection) -> Any?): Any? =
+        if (transactionRunner != null) transactionRunner(block) else DatabaseFactory.scoped(extractTournamentUserId(call), block = block)
 
     authenticate(authProvider, optional = true) {
         route("/api/v1/tournaments") {
@@ -40,13 +41,13 @@ fun Route.tournamentRoutes(
 
                 try {
                     @Suppress("UNCHECKED_CAST")
-                    val list = runTransaction { conn ->
+                    val list = runTransaction(call) { conn ->
                         tournamentRepository.getTournaments(conn, userId, scope, category, status)
                     } as? List<TournamentDto> ?: emptyList()
 
                     call.respond(HttpStatusCode.OK, list)
                 } catch (e: Exception) {
-                    logger.error("Failed to list tournaments", e)
+                    logger.error("Failed to list tournaments: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Failed to fetch tournaments"))
                 }
             }
@@ -62,7 +63,7 @@ fun Route.tournamentRoutes(
                 val userId = extractTournamentUserId(call)
 
                 try {
-                    val tournament = runTransaction { conn ->
+                    val tournament = runTransaction(call) { conn ->
                         tournamentRepository.getTournamentById(conn, tournamentId, userId)
                     } as? TournamentDto
 
@@ -72,7 +73,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.NotFound, mapOf("error" to "Tournament not found"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed to fetch tournament $tIdParam", e)
+                    logger.error("Failed to fetch tournament: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -88,16 +89,41 @@ fun Route.tournamentRoutes(
 
                 try {
                     @Suppress("UNCHECKED_CAST")
-                    val questions = runTransaction { conn ->
+                    val questions = runTransaction(call) { conn ->
                         tournamentRepository.getTournamentQuestions(conn, tournamentId)
                     } as? List<TournamentQuestionDto> ?: emptyList()
 
                     call.respond(HttpStatusCode.OK, questions)
                 } catch (e: Exception) {
-                    logger.error("Failed to fetch questions for tournament $tIdParam", e)
+                    logger.error("Failed to fetch questions: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
+
+            // GET /api/v1/tournaments/{tournamentId}/stages - Multi-stage progression
+            get("/{tournamentId}/stages") {
+                val tIdParam = call.parameters["tournamentId"]
+                if (!isUUID(tIdParam)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid tournamentId format"))
+                    return@get
+                }
+                val tournamentId = UUID.fromString(tIdParam)
+
+                try {
+                    @Suppress("UNCHECKED_CAST")
+                    val stages = runTransaction(call) { conn ->
+                        tournamentRepository.getTournamentStages(conn, tournamentId)
+                    } as? List<TournamentStageDto> ?: emptyList()
+
+                    call.respond(HttpStatusCode.OK, stages)
+                } catch (e: Exception) {
+                    logger.error("Failed to fetch stages: ${e.javaClass.simpleName}")
+                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
+                }
+            }
+
+            // Never mount competition mutations or public identity records in the mobile service.
+            if (catalogOnly) return@route
 
             // POST /api/v1/tournaments/{tournamentId}/register - Register participant
             post("/{tournamentId}/register") {
@@ -115,7 +141,7 @@ fun Route.tournamentRoutes(
                 }
 
                 try {
-                    val result = runTransaction { conn ->
+                    val result = runTransaction(call) { conn ->
                         tournamentRepository.registerUser(conn, tournamentId, userId)
                     } as? TournamentRegisterResponseDto
 
@@ -125,7 +151,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Registration failed"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed registration for tournament $tIdParam", e)
+                    logger.error("Failed registration: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -152,7 +178,7 @@ fun Route.tournamentRoutes(
                 } ?: TournamentSubmitRequestDto()
 
                 try {
-                    val response = runTransaction { conn ->
+                    val response = runTransaction(call) { conn ->
                         tournamentRepository.submitTournamentAnswers(conn, tournamentId, userId, request)
                     } as? TournamentSubmitResponseDto
 
@@ -162,7 +188,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Submission processing failed"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed submission for tournament $tIdParam", e)
+                    logger.error("Failed submission: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -178,7 +204,7 @@ fun Route.tournamentRoutes(
                 val userId = extractTournamentUserId(call)
 
                 try {
-                    val leaderboard = runTransaction { conn ->
+                    val leaderboard = runTransaction(call) { conn ->
                         tournamentRepository.getLeaderboard(conn, tournamentId, userId)
                     } as? TournamentLeaderboardDto
 
@@ -188,7 +214,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.NotFound, mapOf("error" to "Leaderboard not found"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed to fetch leaderboard for $tIdParam", e)
+                    logger.error("Failed to fetch leaderboard: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -209,7 +235,7 @@ fun Route.tournamentRoutes(
                 }
 
                 try {
-                    val certificate = runTransaction { conn ->
+                    val certificate = runTransaction(call) { conn ->
                         tournamentRepository.getCertificate(conn, tournamentId, userId)
                     } as? TournamentCertificateDto
 
@@ -222,29 +248,7 @@ fun Route.tournamentRoutes(
                         )
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed to fetch certificate for $tIdParam", e)
-                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
-                }
-            }
-
-            // GET /api/v1/tournaments/{tournamentId}/stages - Multi-stage progression
-            get("/{tournamentId}/stages") {
-                val tIdParam = call.parameters["tournamentId"]
-                if (!isUUID(tIdParam)) {
-                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid tournamentId format"))
-                    return@get
-                }
-                val tournamentId = UUID.fromString(tIdParam)
-
-                try {
-                    @Suppress("UNCHECKED_CAST")
-                    val stages = runTransaction { conn ->
-                        tournamentRepository.getTournamentStages(conn, tournamentId)
-                    } as? List<TournamentStageDto> ?: emptyList()
-
-                    call.respond(HttpStatusCode.OK, stages)
-                } catch (e: Exception) {
-                    logger.error("Failed to fetch stages for tournament $tIdParam", e)
+                    logger.error("Failed to fetch certificate: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -271,7 +275,7 @@ fun Route.tournamentRoutes(
                 } ?: TeamRegistrationRequestDto(teamName = "فريق المبدعين")
 
                 try {
-                    val result = runTransaction { conn ->
+                    val result = runTransaction(call) { conn ->
                         tournamentRepository.registerTeam(conn, tournamentId, userId, request)
                     } as? TeamRegistrationResponseDto
 
@@ -281,7 +285,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Team registration failed"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed team registration for tournament $tIdParam", e)
+                    logger.error("Failed team registration: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -295,7 +299,7 @@ fun Route.tournamentRoutes(
                 }
 
                 try {
-                    val cert = runTransaction { conn ->
+                    val cert = runTransaction(call) { conn ->
                         tournamentRepository.verifyCertificate(conn, certId)
                     } as? CertificateVerificationResponseDto
 
@@ -305,7 +309,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.NotFound, mapOf("error" to "Invalid or unverified certificate ID"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Verification failed for cert $certId", e)
+                    logger.error("Verification failed: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -332,7 +336,7 @@ fun Route.tournamentRoutes(
                 } ?: TournamentAppealRequestDto(reason = "General score review request")
 
                 try {
-                    val result = runTransaction { conn ->
+                    val result = runTransaction(call) { conn ->
                         tournamentRepository.submitAppeal(conn, tournamentId, userId, req)
                     } as? TournamentAppealResponseDto
 
@@ -342,7 +346,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Appeal submission failed"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed appeal for $tIdParam", e)
+                    logger.error("Failed appeal: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -363,7 +367,7 @@ fun Route.tournamentRoutes(
                 }
 
                 try {
-                    val result = runTransaction { conn ->
+                    val result = runTransaction(call) { conn ->
                         tournamentRepository.withdrawParticipant(conn, tournamentId, userId)
                     } as? TournamentActionResponseDto
 
@@ -373,7 +377,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Withdrawal failed"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed withdrawal for $tIdParam", e)
+                    logger.error("Failed withdrawal: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -389,7 +393,7 @@ fun Route.tournamentRoutes(
                 val currentStageIndex = call.request.queryParameters["stageIndex"]?.toIntOrNull() ?: 1
 
                 try {
-                    val result = runTransaction { conn ->
+                    val result = runTransaction(call) { conn ->
                         tournamentRepository.advanceTournamentStage(conn, tournamentId, currentStageIndex)
                     } as? TournamentStageAdvanceResponseDto
 
@@ -399,7 +403,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Stage advance failed"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed stage advance for $tIdParam", e)
+                    logger.error("Failed stage advance: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -421,7 +425,7 @@ fun Route.tournamentRoutes(
                 val reason = call.request.queryParameters["reason"] ?: "Anti-cheat or policy violation"
 
                 try {
-                    val result = runTransaction { conn ->
+                    val result = runTransaction(call) { conn ->
                         tournamentRepository.disqualifyParticipant(conn, tournamentId, targetUserId, reason)
                     } as? TournamentActionResponseDto
 
@@ -431,7 +435,7 @@ fun Route.tournamentRoutes(
                         call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Disqualification failed"))
                     }
                 } catch (e: Exception) {
-                    logger.error("Failed disqualify for $tIdParam", e)
+                    logger.error("Failed disqualify: ${e.javaClass.simpleName}")
                     call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error"))
                 }
             }
@@ -444,14 +448,6 @@ private fun extractTournamentUserId(call: ApplicationCall): UUID? {
     val jwtSub = call.principal<JWTPrincipal>()?.payload?.subject
     if (jwtSub != null && isUUID(jwtSub)) {
         return UUID.fromString(jwtSub)
-    }
-    val headerUser = call.request.headers["X-User-Id"]
-    if (headerUser != null && isUUID(headerUser)) {
-        return UUID.fromString(headerUser)
-    }
-    val queryUser = call.request.queryParameters["userId"]
-    if (queryUser != null && isUUID(queryUser)) {
-        return UUID.fromString(queryUser)
     }
     return null
 }

@@ -81,7 +81,8 @@ data class NetworkLearningPathDto(
     val estimatedTotalHours: Int,
     val iconName: String = "school",
     val status: String = "PUBLISHED",
-    val courses: List<NetworkCourseDto> = emptyList()
+    val courses: List<NetworkCourseDto> = emptyList(),
+    val organizationId: String = ""
 )
 
 data class NetworkLearningResumeDto(

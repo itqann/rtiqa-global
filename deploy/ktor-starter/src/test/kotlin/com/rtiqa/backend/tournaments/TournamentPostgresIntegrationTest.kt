@@ -35,13 +35,18 @@ class TournamentPostgresIntegrationTest {
                         "V4__global_user_sync_and_child_protection.sql",
                         "V5__global_tournaments_and_competitions.sql",
                         "V6__tournament_lifecycle_stages_teams_and_appeals.sql",
-                        "V7__comprehensive_curriculum_and_interactive_learning.sql"
+                        "V7__comprehensive_curriculum_and_interactive_learning.sql",
+                        "V8__integrity_and_locales.sql"
                     )
                     for (migration in migrations) {
                         val resource = checkNotNull(javaClass.getResourceAsStream("/db/migration/$migration")) {
                             "Missing migration: $migration"
                         }
                         statement.execute(resource.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                    }
+                    for (version in listOf(5, 6)) {
+                        val fixture = checkNotNull(javaClass.getResourceAsStream("/fixtures/V$version.sql"))
+                        statement.execute(fixture.bufferedReader().use { it.readText() })
                     }
                 }
 

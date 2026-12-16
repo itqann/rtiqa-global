@@ -79,17 +79,12 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
-            } catch (e: Exception) {
-                // Network unavailable or offline fallback
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Network errors and rejected operations share the same non-success state.
             }
-
-            // Seeded fallback tournaments for offline learning resilience
-            _uiState.update {
-                it.copy(
-                    tournaments = getFallbackTournaments(),
-                    isLoading = false
-                )
-            }
+            _uiState.update { it.copy(tournaments = emptyList(), isLoading = false, errorMessage = "REQUEST_FAILED") }
         }
     }
 
@@ -139,13 +134,12 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
-            } catch (e: Exception) {
-                // Offline questions fallback
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Network errors and rejected operations share the same non-success state.
             }
-
-            _uiState.update {
-                it.copy(questions = getFallbackQuestions(tournamentId))
-            }
+            _uiState.update { it.copy(questions = emptyList(), errorMessage = "REQUEST_FAILED") }
         }
     }
 
@@ -155,22 +149,18 @@ class TournamentsViewModel(
                 val service = apiService
                 if (service != null) {
                     val response = service.registerForTournament(tournamentId)
-                    if (response.isSuccessful) {
+                    if (response.isSuccessful && response.body()?.success == true) {
                         onRegistered()
                         loadTournaments()
                         return@launch
                     }
                 }
-            } catch (e: Exception) {
-                // Local registration simulation
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Network errors and rejected operations share the same non-success state.
             }
-            onRegistered()
-            _uiState.update { state ->
-                val updated = state.tournaments.map {
-                    if (it.id == tournamentId) it.copy(isRegistered = true, userStatus = "REGISTERED") else it
-                }
-                state.copy(tournaments = updated)
-            }
+            _uiState.update { it.copy(isSubmitting = false, errorMessage = "REQUEST_FAILED") }
         }
     }
 
@@ -212,6 +202,10 @@ class TournamentsViewModel(
                     val response = service.submitTournamentAnswers(tournId, req)
                     if (response.isSuccessful && response.body() != null) {
                         val body = response.body()!!
+                        if (!body.success) {
+                            _uiState.update { it.copy(isSubmitting = false, errorMessage = "REQUEST_FAILED") }
+                            return@launch
+                        }
                         _uiState.update {
                             it.copy(isSubmitting = false, submissionResult = body)
                         }
@@ -220,32 +214,12 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
-            } catch (e: Exception) {
-                // Offline fallback evaluation
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Network errors and rejected operations share the same non-success state.
             }
-
-            // Local fallback calculation if offline
-            val count = _uiState.value.selectedAnswers.size
-            val fallbackScore = count * 20
-            val fallbackResult = NetworkTournamentSubmitResponseDto(
-                success = true,
-                tournamentId = tournId,
-                score = fallbackScore,
-                maxScore = 100,
-                correctCount = count,
-                totalQuestions = _uiState.value.questions.size.coerceAtLeast(5),
-                timeTakenSeconds = timeTakenSeconds,
-                rank = 1,
-                xpEarned = 500,
-                coinsEarned = 50,
-                badgeEarned = "badge_tournament_champion",
-                certificateId = "RTIQA-LOCAL-CERT-$tournId",
-                message = "Completed in offline mode. Official cloud ranking queued."
-            )
-            _uiState.update {
-                it.copy(isSubmitting = false, submissionResult = fallbackResult)
-            }
-            onSubmitted(500, 50, fallbackResult.certificateId)
+            _uiState.update { it.copy(isSubmitting = false, submissionResult = null, errorMessage = "REQUEST_FAILED") }
         }
     }
 
@@ -271,19 +245,12 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
-            } catch (e: Exception) {
-                // Offline fallback
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Network errors and rejected operations share the same non-success state.
             }
-
-            _uiState.update {
-                it.copy(
-                    leaderboard = listOf(
-                        LeaderboardItem(1, "البطل الصغير #1", true, 100, 140, "badge_gold_cup", false),
-                        LeaderboardItem(2, "نورة السالم", false, 95, 175, "badge_silver_cup", false),
-                        LeaderboardItem(3, "عمر الفاروق", false, 90, 190, "badge_bronze_cup", false)
-                    )
-                )
-            }
+            _uiState.update { it.copy(leaderboard = emptyList(), errorMessage = "REQUEST_FAILED") }
         }
     }
 
@@ -331,19 +298,12 @@ class TournamentsViewModel(
                         return@launch
                     }
                 }
-            } catch (e: Exception) {
-                // Fallback stages
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Network errors and rejected operations share the same non-success state.
             }
-            val now = System.currentTimeMillis()
-            _uiState.update { state ->
-                state.copy(
-                    stages = listOf(
-                        TournamentStageItem("s1", tournamentId, "QUALIFIER", 1, now, now + 86400000L, 50, 32, true),
-                        TournamentStageItem("s2", tournamentId, "SEMI_FINALS", 2, now + 86400000L, now + 172800000L, 75, 8, false),
-                        TournamentStageItem("s3", tournamentId, "FINALS", 3, now + 172800000L, now + 259200000L, 90, 2, false)
-                    )
-                )
-            }
+            _uiState.update { it.copy(stages = emptyList(), errorMessage = "REQUEST_FAILED") }
         }
     }
 
@@ -354,84 +314,18 @@ class TournamentsViewModel(
                 if (service != null) {
                     val req = com.rtiqa.core.network.api.NetworkTeamRegistrationRequestDto(teamName = teamName)
                     val res = service.registerTeam(tournamentId, req)
-                    if (res.isSuccessful) {
+                    if (res.isSuccessful && res.body()?.success == true) {
                         onRegistered()
                         loadTournaments()
                         return@launch
                     }
                 }
-            } catch (e: Exception) {
-                // Offline fallback
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Network errors and rejected operations share the same non-success state.
             }
-            onRegistered()
+            _uiState.update { it.copy(isSubmitting = false, errorMessage = "REQUEST_FAILED") }
         }
     }
-
-    private fun getFallbackTournaments(): List<TournamentItem> = listOf(
-        TournamentItem(
-            id = "00000000-0000-0000-0001-000000000001",
-            slug = "global-math-olympiad-2026",
-            titleAr = "أولمبياد رتقاء العالمي للرياضيات الذهنية 2026",
-            titleEn = "Rtiqa Global Mental Math Olympiad 2026",
-            descriptionAr = "منافسة دولية كبرى في الحساب الذهني وسرعة البديهة والأنماط الرقمية للمتعلمين حول العالم.",
-            descriptionEn = "Premier international championship in mental math speed, numerical agility, and logic patterns.",
-            scope = TournamentScope.GLOBAL,
-            category = TournamentCategory.MATH,
-            status = TournamentStatus.ACTIVE,
-            durationMinutes = 15,
-            totalQuestions = 5,
-            rewardXp = 750,
-            rewardCoins = 75,
-            badgeId = "badge_olympiad_math_2026"
-        ),
-        TournamentItem(
-            id = "00000000-0000-0000-0001-000000000002",
-            slug = "national-ai-logic-cup-2026",
-            titleAr = "كأس المنطق والذكاء الاصطناعي الوطني",
-            titleEn = "National AI & Logic Thinking Cup",
-            descriptionAr = "بطولة وطنية في التفكير الخوارزمي، حل المشكلات المعقدة، وأساسيات الذكاء الاصطناعي.",
-            descriptionEn = "Championship in algorithmic deduction, complex problem-solving, and AI fundamentals.",
-            scope = TournamentScope.NATIONAL,
-            category = TournamentCategory.AI_CODING,
-            status = TournamentStatus.ACTIVE,
-            durationMinutes = 20,
-            totalQuestions = 3,
-            rewardXp = 600,
-            rewardCoins = 60,
-            badgeId = "badge_ai_logic_cup_2026"
-        )
-    )
-
-    private fun getFallbackQuestions(tournamentId: String): List<TournamentQuestion> = listOf(
-        TournamentQuestion(
-            id = "00000000-0000-0000-0002-000000000001",
-            tournamentId = tournamentId,
-            questionIndex = 1,
-            promptAr = "ما ناتج العملية: 147 + 258؟",
-            promptEn = "What is the result of: 147 + 258?",
-            optionsAr = listOf("395", "405", "415", "407"),
-            optionsEn = listOf("395", "405", "415", "407"),
-            points = 20
-        ),
-        TournamentQuestion(
-            id = "00000000-0000-0000-0002-000000000002",
-            tournamentId = tournamentId,
-            questionIndex = 2,
-            promptAr = "ما هو العدد التالي في المتتالية: 3، 6، 12، 24، ...؟",
-            promptEn = "What is the next number in the sequence: 3, 6, 12, 24, ...?",
-            optionsAr = listOf("36", "48", "30", "42"),
-            optionsEn = listOf("36", "48", "30", "42"),
-            points = 20
-        ),
-        TournamentQuestion(
-            id = "00000000-0000-0000-0002-000000000003",
-            tournamentId = tournamentId,
-            questionIndex = 3,
-            promptAr = "إذا كان سعر 4 كتب يساوي 80 ريالاً، فما سعر 7 كتب من نفس النوع؟",
-            promptEn = "If 4 books cost 80 coins, how much do 7 books of the same type cost?",
-            optionsAr = listOf("120", "140", "150", "160"),
-            optionsEn = listOf("120", "140", "150", "160"),
-            points = 20
-        )
-    )
 }

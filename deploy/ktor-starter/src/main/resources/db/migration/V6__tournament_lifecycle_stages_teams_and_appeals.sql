@@ -1,7 +1,6 @@
 -- RTIQA Global: Extended Tournament Lifecycle, Multi-Stage Progression, Team Competitions & Appeals
--- Real SQL migration for PostgreSQL and H2 test compatibility
 
-CREATE TABLE IF NOT EXISTS tournament_stages (
+CREATE TABLE tournament_stages (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tournament_id UUID NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
     stage_name VARCHAR(50) NOT NULL, -- QUALIFIER, QUARTER_FINALS, SEMI_FINALS, FINALS
@@ -15,10 +14,10 @@ CREATE TABLE IF NOT EXISTS tournament_stages (
     CONSTRAINT unique_tournament_stage UNIQUE (tournament_id, stage_index)
 );
 
-CREATE TABLE IF NOT EXISTS tournament_stage_participants (
+CREATE TABLE tournament_stage_participants (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     stage_id UUID NOT NULL REFERENCES tournament_stages(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL,
+    user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     score INT NOT NULL DEFAULT 0 CHECK (score >= 0),
     time_taken_seconds INT NOT NULL DEFAULT 0 CHECK (time_taken_seconds >= 0),
     is_qualified_next BOOLEAN NOT NULL DEFAULT FALSE,
@@ -26,29 +25,29 @@ CREATE TABLE IF NOT EXISTS tournament_stage_participants (
     CONSTRAINT unique_stage_participant UNIQUE (stage_id, user_id)
 );
 
-CREATE TABLE IF NOT EXISTS tournament_teams (
+CREATE TABLE tournament_teams (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tournament_id UUID NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
     team_name VARCHAR(150) NOT NULL,
-    captain_user_id UUID NOT NULL,
+    captain_user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     status VARCHAR(50) NOT NULL DEFAULT 'REGISTERED' CHECK (status IN ('REGISTERED', 'QUALIFIED', 'ELIMINATED', 'WITHDRAWN', 'DISQUALIFIED')),
     team_score INT NOT NULL DEFAULT 0 CHECK (team_score >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS tournament_team_members (
+CREATE TABLE tournament_team_members (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     team_id UUID NOT NULL REFERENCES tournament_teams(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL,
-    status VARCHAR(50) NOT NULL DEFAULT 'ACCEPTED' CHECK (status IN ('INVITED', 'ACCEPTED', 'REJECTED', 'WITHDRAWN')),
+    user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    status VARCHAR(50) NOT NULL DEFAULT 'INVITED' CHECK (status IN ('INVITED', 'ACCEPTED', 'REJECTED', 'WITHDRAWN')),
     joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT unique_team_member UNIQUE (team_id, user_id)
 );
 
-CREATE TABLE IF NOT EXISTS tournament_appeals (
+CREATE TABLE tournament_appeals (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tournament_id UUID NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL,
+    user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     question_id UUID REFERENCES tournament_questions(id) ON DELETE SET NULL,
     reason TEXT NOT NULL,
     status VARCHAR(50) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
@@ -58,10 +57,10 @@ CREATE TABLE IF NOT EXISTS tournament_appeals (
     resolved_at TIMESTAMPTZ
 );
 
-CREATE TABLE IF NOT EXISTS tournament_notifications (
+CREATE TABLE tournament_notifications (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tournament_id UUID NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL,
+    user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     title_ar VARCHAR(255) NOT NULL,
     title_en VARCHAR(255) NOT NULL,
     body_ar TEXT NOT NULL,
@@ -70,50 +69,6 @@ CREATE TABLE IF NOT EXISTS tournament_notifications (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_stage_tourn_idx ON tournament_stages(tournament_id, stage_index);
-CREATE INDEX IF NOT EXISTS idx_stage_part_score ON tournament_stage_participants(stage_id, score DESC, time_taken_seconds ASC);
-CREATE INDEX IF NOT EXISTS idx_team_tournament ON tournament_teams(tournament_id);
-CREATE INDEX IF NOT EXISTS idx_appeals_status ON tournament_appeals(tournament_id, status);
-
--- Seed initial stages for existing tournaments
-INSERT INTO tournament_stages (
-    id, tournament_id, stage_name, stage_index, start_time, end_time, passing_score, max_qualifiers, status
-) VALUES (
-    '00000000-0000-0000-0004-000000000001',
-    '00000000-0000-0000-0001-000000000001',
-    'QUALIFIER',
-    1,
-    NOW() - INTERVAL '1 day',
-    NOW() + INTERVAL '2 days',
-    40,
-    64,
-    'ACTIVE'
-) ON CONFLICT (tournament_id, stage_index) DO NOTHING;
-
-INSERT INTO tournament_stages (
-    id, tournament_id, stage_name, stage_index, start_time, end_time, passing_score, max_qualifiers, status
-) VALUES (
-    '00000000-0000-0000-0004-000000000002',
-    '00000000-0000-0000-0001-000000000001',
-    'SEMI_FINALS',
-    2,
-    NOW() + INTERVAL '2 days',
-    NOW() + INTERVAL '4 days',
-    60,
-    16,
-    'UPCOMING'
-) ON CONFLICT (tournament_id, stage_index) DO NOTHING;
-
-INSERT INTO tournament_stages (
-    id, tournament_id, stage_name, stage_index, start_time, end_time, passing_score, max_qualifiers, status
-) VALUES (
-    '00000000-0000-0000-0004-000000000003',
-    '00000000-0000-0000-0001-000000000001',
-    'FINALS',
-    3,
-    NOW() + INTERVAL '4 days',
-    NOW() + INTERVAL '6 days',
-    80,
-    4,
-    'UPCOMING'
-) ON CONFLICT (tournament_id, stage_index) DO NOTHING;
+CREATE INDEX idx_stage_part_score ON tournament_stage_participants(stage_id, score DESC, time_taken_seconds ASC);
+CREATE INDEX idx_team_tournament ON tournament_teams(tournament_id);
+CREATE INDEX idx_appeals_status ON tournament_appeals(tournament_id, status);

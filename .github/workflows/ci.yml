@@ -52,7 +52,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_DB: rtiqa_integration
           POSTGRES_USER: rtiqa_test
@@ -78,3 +78,5 @@ jobs:
       - name: Build Ktor Microservice Gateway
         run: bash ./gradlew -p deploy/ktor-starter build postgresIntegrationTest --stacktrace
 
+      - name: Verify fresh schema, access boundaries and restore on PostgreSQL 17
+        run: bash deploy/ktor-starter/ops/verify.sh "${{ job.services.postgres.id }}"

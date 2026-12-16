@@ -1,24 +1,23 @@
 -- RTIQA Global: Comprehensive Curriculum, Structured Learning Paths, Multimedia Lessons & Skill Mastery
--- Real SQL migration for PostgreSQL and H2 test compatibility
 
 -- 1. Extend courses table with bilingual fields, age group and discipline
-ALTER TABLE courses ADD COLUMN IF NOT EXISTS title_en VARCHAR(255);
-ALTER TABLE courses ADD COLUMN IF NOT EXISTS description_en TEXT;
-ALTER TABLE courses ADD COLUMN IF NOT EXISTS target_age_group VARCHAR(50) DEFAULT 'ALL';
-ALTER TABLE courses ADD COLUMN IF NOT EXISTS discipline VARCHAR(100) DEFAULT 'MATH';
-ALTER TABLE courses ADD COLUMN IF NOT EXISTS content_status VARCHAR(50) DEFAULT 'PUBLISHED';
-ALTER TABLE courses ADD COLUMN IF NOT EXISTS is_offline_downloadable BOOLEAN DEFAULT TRUE;
+ALTER TABLE courses ADD COLUMN title_en VARCHAR(255);
+ALTER TABLE courses ADD COLUMN description_en TEXT;
+ALTER TABLE courses ADD COLUMN target_age_group VARCHAR(50) DEFAULT 'ALL';
+ALTER TABLE courses ADD COLUMN discipline VARCHAR(100) DEFAULT 'MATH';
+ALTER TABLE courses ADD COLUMN content_status VARCHAR(50) DEFAULT 'PUBLISHED';
+ALTER TABLE courses ADD COLUMN is_offline_downloadable BOOLEAN DEFAULT TRUE;
 
 -- 2. Extend lessons table with multimedia & interactive fields
-ALTER TABLE lessons ADD COLUMN IF NOT EXISTS title_en VARCHAR(255);
-ALTER TABLE lessons ADD COLUMN IF NOT EXISTS content_en TEXT;
-ALTER TABLE lessons ADD COLUMN IF NOT EXISTS lesson_type VARCHAR(50) DEFAULT 'INTERACTIVE';
-ALTER TABLE lessons ADD COLUMN IF NOT EXISTS video_url TEXT;
-ALTER TABLE lessons ADD COLUMN IF NOT EXISTS interactive_payload_json TEXT;
-ALTER TABLE lessons ADD COLUMN IF NOT EXISTS skills_gained VARCHAR(255);
+ALTER TABLE lessons ADD COLUMN title_en VARCHAR(255);
+ALTER TABLE lessons ADD COLUMN content_en TEXT;
+ALTER TABLE lessons ADD COLUMN lesson_type VARCHAR(50) DEFAULT 'INTERACTIVE';
+ALTER TABLE lessons ADD COLUMN video_url TEXT;
+ALTER TABLE lessons ADD COLUMN interactive_payload_json TEXT;
+ALTER TABLE lessons ADD COLUMN skills_gained VARCHAR(255);
 
 -- 3. Learning Paths (المسارات التعليمية المتدرجة)
-CREATE TABLE IF NOT EXISTS learning_paths (
+CREATE TABLE learning_paths (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     title_ar VARCHAR(255) NOT NULL,
@@ -36,7 +35,7 @@ CREATE TABLE IF NOT EXISTS learning_paths (
 );
 
 -- 4. Learning Path Courses association (Ordered milestones in a track)
-CREATE TABLE IF NOT EXISTS learning_path_courses (
+CREATE TABLE learning_path_courses (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     path_id UUID NOT NULL REFERENCES learning_paths(id) ON DELETE CASCADE,
     course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
@@ -46,7 +45,7 @@ CREATE TABLE IF NOT EXISTS learning_path_courses (
 );
 
 -- 5. Course Bookmarks & Favorites (المكتبة التعليمية والمفضلة)
-CREATE TABLE IF NOT EXISTS course_bookmarks (
+CREATE TABLE course_bookmarks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
@@ -55,7 +54,7 @@ CREATE TABLE IF NOT EXISTS course_bookmarks (
 );
 
 -- 6. Learning Resume State (استئناف التعلم من آخر نقطة)
-CREATE TABLE IF NOT EXISTS user_learning_resume (
+CREATE TABLE user_learning_resume (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
@@ -66,7 +65,7 @@ CREATE TABLE IF NOT EXISTS user_learning_resume (
 );
 
 -- 7. Skills Mastery Tracking (تتبع المهارات المكتسبة)
-CREATE TABLE IF NOT EXISTS skills_mastery (
+CREATE TABLE skills_mastery (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     skill_code VARCHAR(100) NOT NULL,
@@ -79,10 +78,7 @@ CREATE TABLE IF NOT EXISTS skills_mastery (
 );
 
 -- Indexes for high speed catalog discovery and personalized recommendations
-CREATE INDEX IF NOT EXISTS idx_courses_category ON courses(category);
-CREATE INDEX IF NOT EXISTS idx_courses_level ON courses(level);
-CREATE INDEX IF NOT EXISTS idx_courses_discipline ON courses(discipline);
-CREATE INDEX IF NOT EXISTS idx_paths_discipline ON learning_paths(target_discipline);
-CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON course_bookmarks(user_id);
-CREATE INDEX IF NOT EXISTS idx_resume_user ON user_learning_resume(user_id);
-CREATE INDEX IF NOT EXISTS idx_skills_user ON skills_mastery(user_id);
+CREATE INDEX idx_courses_category ON courses(category);
+CREATE INDEX idx_courses_level ON courses(level);
+CREATE INDEX idx_courses_discipline ON courses(discipline);
+CREATE INDEX idx_paths_discipline ON learning_paths(target_discipline);

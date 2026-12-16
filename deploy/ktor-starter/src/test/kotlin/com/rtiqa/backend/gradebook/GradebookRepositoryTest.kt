@@ -49,6 +49,9 @@ class GradebookRepositoryTest {
                 )
                 """.trimIndent(),
                 """
+                CREATE VIEW roster_names AS SELECT id,name FROM profiles
+                """.trimIndent(),
+                """
                 CREATE TABLE academic_classes (
                     id UUID PRIMARY KEY,
                     organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

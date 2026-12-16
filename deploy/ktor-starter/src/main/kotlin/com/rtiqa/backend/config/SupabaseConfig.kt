@@ -29,6 +29,7 @@ data class SupabaseConfig(
                 throw IllegalStateException("Configuration error: SUPABASE_PUBLISHABLE_KEY environment variable is required and cannot be blank.")
             }
 
+            if (GlobalProject.production) GlobalProject.validateAuth(trimmedUrl, publishableKey)
             return SupabaseConfig(trimmedUrl, publishableKey)
         }
     }

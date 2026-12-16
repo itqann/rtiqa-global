@@ -9,8 +9,6 @@ import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.util.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class EnterpriseRole {
@@ -20,7 +18,8 @@ enum class EnterpriseRole {
 data class TenantContext(
     val userId: UUID,
     val orgId: UUID,
-    val role: EnterpriseRole
+    val role: EnterpriseRole,
+    val locale: String = ""
 )
 
 val TenantContextKey = AttributeKey<TenantContext>("TenantContextKey")
@@ -28,8 +27,7 @@ val TenantContextKey = AttributeKey<TenantContext>("TenantContextKey")
 fun isUUID(str: String?): Boolean {
     if (str == null) return false
     return try {
-        UUID.fromString(str)
-        true
+        UUID.fromString(str).toString().equals(str, ignoreCase = true)
     } catch (e: Exception) {
         false
     }
@@ -37,27 +35,8 @@ fun isUUID(str: String?): Boolean {
 
 class TenantAuthConfig {
     var checkMembership: suspend (UUID, UUID) -> EnterpriseRole? = { userId, orgId ->
-        withContext(Dispatchers.IO) {
-            var roleStr: String? = null
-            DatabaseFactory.getConnection()?.use { conn ->
-                val sql = "SELECT role FROM organization_members WHERE user_id = ? AND organization_id = ? AND status = 'ACTIVE'"
-                conn.prepareStatement(sql).use { stmt ->
-                    stmt.setObject(1, userId)
-                    stmt.setObject(2, orgId)
-                    stmt.executeQuery().use { rs ->
-                        if (rs.next()) {
-                            roleStr = rs.getString("role")
-                        }
-                    }
-                }
-            }
-            roleStr?.let {
-                try {
-                    EnterpriseRole.valueOf(it)
-                } catch (e: IllegalArgumentException) {
-                    null
-                }
-            }
+        DatabaseFactory.role(userId, orgId)?.let { role ->
+            EnterpriseRole.entries.firstOrNull { it.name == role && it != EnterpriseRole.SUPER_ADMIN }
         }
     }
 }
@@ -115,7 +94,11 @@ fun Route.tenantAuthorization(checkMembership: suspend (UUID, UUID) -> Enterpris
             return@intercept
         }
 
-        val tenantContext = TenantContext(userId, orgId, role)
+        val language = call.request.header(HttpHeaders.AcceptLanguage).orEmpty()
+            .substringBefore(',').substringBefore(';').trim()
+        val locale = java.util.Locale.forLanguageTag(language).toLanguageTag()
+            .takeIf { it.length <= 63 && it != "und" }.orEmpty()
+        val tenantContext = TenantContext(userId, orgId, role, locale)
         call.attributes.put(TenantContextKey, tenantContext)
     }
 }

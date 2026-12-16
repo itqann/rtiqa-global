@@ -14,6 +14,10 @@ import kotlinx.serialization.json.Json
 open class SupabaseAuthClient(private val config: SupabaseConfig) {
     private val client = HttpClient(CIO) {
         followRedirects = false
+        install(io.ktor.client.plugins.HttpTimeout) {
+            connectTimeoutMillis = 4000
+            requestTimeoutMillis = 10000
+        }
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true
@@ -48,6 +52,8 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 }
                 Result.failure(Exception(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(Exception("Service unavailable"))
         }
@@ -92,6 +98,8 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 }
                 Result.failure(Exception(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(Exception("Service unavailable"))
         }
@@ -122,6 +130,8 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 }
                 Result.failure(Exception(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(Exception("Service unavailable"))
         }
@@ -153,6 +163,8 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
                 }
                 Result.failure(Exception(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(Exception("Service unavailable"))
         }

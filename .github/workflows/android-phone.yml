@@ -1,0 +1,58 @@
+name: Android connected APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - core-network/api-origin.txt
+      - deploy/ktor-starter/ops/check_api.py
+      - .github/workflows/android-phone.yml
+permissions:
+  contents: read
+
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check HTTPS live, health, database, production mode and anonymous 401
+        run: python3 -IB deploy/ktor-starter/ops/check_api.py
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Assemble isolated phone test package
+        run: |
+          export RTIQA_API_ORIGIN="$(cat core-network/api-origin.txt)"
+          bash gradlew :app:assembleStaging --stacktrace
+      - name: Verify signature, alignment, manifest and embedded endpoint
+        id: verify
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/staging/app-staging.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.aistudio.rtiqa.edu.staging'" "$RUNNER_TEMP/badging"
+          grep -F "uses-permission: name='android.permission.INTERNET'" "$RUNNER_TEMP/badging"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/badging"; then exit 1; fi
+          python3 - "$apk" <<'PY'
+          import pathlib, sys, zipfile
+          origin = pathlib.Path("core-network/api-origin.txt").read_bytes().strip() + b"/"
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              dex = [apk.read(n) for n in apk.namelist() if n.endswith(".dex")]
+          if not any(origin in d for d in dex) or any(b"unconfigured.invalid" in d for d in dex):
+              raise SystemExit("Invalid API origin in APK")
+          PY
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "sha=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rtiqa-phone-${{ steps.verify.outputs.sha }}
+          path: app/build/outputs/apk/staging/app-staging.apk
+          retention-days: 7
+          if-no-files-found: error

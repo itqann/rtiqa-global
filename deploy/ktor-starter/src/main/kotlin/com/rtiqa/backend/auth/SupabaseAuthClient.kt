@@ -11,6 +11,9 @@ import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.json.Json
 
+internal enum class AuthIssue { INVALID, PENDING, DUPLICATE, THROTTLED, UNAVAILABLE, PASSWORD }
+internal class AuthFailure(val issue: AuthIssue) : Exception(issue.name)
+
 open class SupabaseAuthClient(private val config: SupabaseConfig) {
     private val client = HttpClient(CIO) {
         followRedirects = false
@@ -21,178 +24,127 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true
-                isLenient = true
+                isLenient = false
             })
         }
     }
 
-    open suspend fun login(request: LoginRequest): Result<SupabaseTokenResponse> {
+    fun close() = client.close()
+
+    // Do not propagate upstream error strings, identifiers or provider response bodies.
+    private suspend fun <T> exchange(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (failure: AuthFailure) {
+        Result.failure(failure)
+    } catch (_: Exception) {
+        Result.failure(AuthFailure(AuthIssue.UNAVAILABLE))
+    }
+
+    private suspend fun send(path: String, token: String? = null, configure: HttpRequestBuilder.() -> Unit): HttpResponse {
+        val response = client.request("${config.url}/auth/v1/$path") {
+            method = HttpMethod.Post
+            contentType(ContentType.Application.Json)
+            header("apikey", config.publishableKey)
+            if (token != null) header(HttpHeaders.Authorization, "Bearer $token")
+            configure()
+        }
+        if (response.status.isSuccess()) return response
+        val code = try { response.body<SupabaseErrorResponse>().error_code }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+        throw AuthFailure(when {
+            response.status.value >= 500 || response.status.value in 300..399 -> AuthIssue.UNAVAILABLE
+            response.status.value == 429 || code in setOf("over_request_rate_limit", "over_email_send_rate_limit") -> AuthIssue.THROTTLED
+            code == "email_not_confirmed" -> AuthIssue.PENDING
+            code in setOf("user_already_exists", "email_exists", "user_not_found") -> AuthIssue.DUPLICATE
+            code in setOf("weak_password", "same_password") -> AuthIssue.PASSWORD
+            response.status.value == 401 && token == null && code == null -> AuthIssue.UNAVAILABLE
+            else -> AuthIssue.INVALID
+        })
+    }
+
+    open suspend fun login(request: LoginRequest): Result<SupabaseTokenResponse> = exchange {
         val password = request.password ?: request.passwordHash
-        if (password.isNullOrBlank()) {
-            return Result.failure(IllegalArgumentException("Password is required"))
-        }
-
-        return try {
-            val response = client.post("${config.url}/auth/v1/token?grant_type=password") {
-                contentType(ContentType.Application.Json)
-                header("apikey", config.publishableKey)
-                setBody(mapOf("email" to request.email.trim(), "password" to password))
-            }
-
-            if (response.status.isSuccess()) {
-                Result.success(response.body())
-            } else {
-                val errorBody = response.bodyAsText()
-                var errorMsg = "Authentication failed"
-                try {
-                    val parsedError = Json { ignoreUnknownKeys = true }.decodeFromString<SupabaseErrorResponse>(errorBody)
-                    errorMsg = parsedError.error_description ?: parsedError.msg ?: parsedError.error ?: errorMsg
-                } catch (e: Exception) {
-                    // Ignore JSON parsing errors for error body
-                }
-                Result.failure(Exception(errorMsg))
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable"))
-        }
+        if (password.isNullOrBlank()) throw AuthFailure(AuthIssue.INVALID)
+        send("token?grant_type=password") {
+            setBody(mapOf("email" to request.email.trim(), "password" to password))
+        }.body()
     }
 
-    open suspend fun register(request: RegisterRequest): Result<SupabaseAuthResponse> {
-        val password = request.password ?: request.passwordHash
-        if (password.isNullOrBlank()) {
-            return Result.failure(IllegalArgumentException("Password is required"))
-        }
-
-        return try {
-            val userMetadata = mutableMapOf<String, String>()
-            val name = (request.name ?: request.full_name)?.trim()
-            if (!name.isNullOrBlank()) {
-                userMetadata["name"] = name
-                userMetadata["full_name"] = name
-            }
-
-            val requestBody = SupabaseSignUpRequestBody(
-                email = request.email.trim(),
-                password = password,
-                data = if (userMetadata.isNotEmpty()) userMetadata else null
-            )
-
-            val response = client.post("${config.url}/auth/v1/signup") {
-                contentType(ContentType.Application.Json)
-                header("apikey", config.publishableKey)
-                setBody(requestBody)
-            }
-
-            if (response.status.isSuccess()) {
-                Result.success(response.body())
-            } else {
-                val errorBody = response.bodyAsText()
-                var errorMsg = "Registration failed"
-                try {
-                    val parsedError = Json { ignoreUnknownKeys = true }.decodeFromString<SupabaseErrorResponse>(errorBody)
-                    errorMsg = parsedError.error_description ?: parsedError.msg ?: parsedError.error ?: errorMsg
-                } catch (e: Exception) {
-                    // Ignore JSON parsing errors for error body
-                }
-                Result.failure(Exception(errorMsg))
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable"))
-        }
+    open suspend fun register(request: RegisterRequest): Result<SupabaseAuthResponse> = exchange {
+        val password = request.password ?: request.passwordHash ?: throw AuthFailure(AuthIssue.INVALID)
+        val name = (request.name ?: request.full_name).orEmpty().trim()
+        send("signup") {
+            setBody(SupabaseSignUpRequestBody(request.email.trim(), password, mapOf("name" to name, "full_name" to name)))
+        }.body()
     }
 
-    open suspend fun logout(token: String): Result<Unit> {
-        val trimmedToken = token.trim()
-        if (trimmedToken.isBlank()) {
-            return Result.failure(IllegalArgumentException("Token is required"))
-        }
-
-        return try {
-            val response = client.post("${config.url}/auth/v1/logout") {
-                header("apikey", config.publishableKey)
-                header(HttpHeaders.Authorization, "Bearer $trimmedToken")
-            }
-
-            if (response.status.isSuccess()) {
-                Result.success(Unit)
-            } else {
-                val errorBody = response.bodyAsText()
-                var errorMsg = "Logout failed"
-                try {
-                    val parsedError = Json { ignoreUnknownKeys = true }.decodeFromString<SupabaseErrorResponse>(errorBody)
-                    errorMsg = parsedError.error_description ?: parsedError.msg ?: parsedError.error ?: errorMsg
-                } catch (e: Exception) {
-                    // Ignore JSON parsing errors for error body
-                }
-                Result.failure(Exception(errorMsg))
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable"))
-        }
+    open suspend fun renew(token: String): Result<SupabaseTokenResponse> = exchange {
+        send("token?grant_type=refresh_token") { setBody(mapOf("refresh_token" to token)) }.body()
     }
 
-    open suspend fun completeRecovery(request: Recovery): Boolean {
-        if (!request.valid()) return false
-        return try {
-            val verified = client.post("${config.url}/auth/v1/verify") {
-                header("apikey", config.publishableKey)
-                contentType(ContentType.Application.Json)
-                setBody(mapOf("type" to "recovery", "email" to request.email.trim(), "token" to request.code))
-            }
-            if (!verified.status.isSuccess()) return false
-            val grant = verified.body<SupabaseTokenResponse>()
-            if (grant.access_token.isBlank()) return false
-            val changed = client.put("${config.url}/auth/v1/user") {
-                header("apikey", config.publishableKey)
-                header(HttpHeaders.Authorization, "Bearer ${grant.access_token}")
-                contentType(ContentType.Application.Json)
-                setBody(mapOf("password" to request.password))
-            }
-            val ended = logout(grant.access_token)
-            changed.status.isSuccess() && ended.isSuccess
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
+    open suspend fun logout(token: String): Result<Unit> = exchange {
+        send("logout?scope=local", token) {}
+        Unit
     }
 
-    open suspend fun resetPassword(email: String): Result<Unit> {
-        val trimmedEmail = email.trim()
-        if (trimmedEmail.isBlank()) {
-            return Result.failure(IllegalArgumentException("Email is required"))
+    open suspend fun revokeAll(token: String): Result<Unit> = exchange {
+        send("logout?scope=global", token) {}
+        Unit
+    }
+
+    open suspend fun resend(email: String): Result<Unit> = exchange {
+        send("resend") { setBody(mapOf("type" to "signup", "email" to email.trim())) }
+        Unit
+    }
+
+    open suspend fun resetPassword(email: String): Result<Unit> = exchange {
+        send("recover") { setBody(SupabaseRecoverRequestBody(email.trim())) }
+        Unit
+    }
+
+    open suspend fun updateName(token: String, subject: String, name: String): Result<Unit> = exchange {
+        // Only a display label. All authorization remains in Postgres.
+        val result = send("user", token) {
+            method = HttpMethod.Put
+            setBody(mapOf("data" to mapOf("display_name" to name)))
+        }.body<SupabaseUser>()
+        if (result.id != subject || result.displayLabel() != name) throw AuthFailure(AuthIssue.UNAVAILABLE)
+    }
+
+    private suspend fun verify(email: String, code: String, type: String): SupabaseTokenResponse {
+        val grant = send("verify") {
+            setBody(mapOf("type" to type, "email" to email.trim(), "token" to code))
+        }.body<SupabaseTokenResponse>()
+        if (!grant.confirmedFor(email.trim())) {
+            if (grant.access_token.isNotBlank()) logout(grant.access_token)
+            throw AuthFailure(AuthIssue.INVALID)
         }
+        return grant
+    }
 
-        return try {
-            val response = client.post("${config.url}/auth/v1/recover") {
-                contentType(ContentType.Application.Json)
-                header("apikey", config.publishableKey)
-                setBody(SupabaseRecoverRequestBody(email = trimmedEmail))
-            }
+    open suspend fun confirm(input: Confirmation): Result<Unit> = exchange {
+        val grant = verify(input.email, input.code, "signup")
+        // A signup OTP confirms the mailbox only. Never return the temporary grant.
+        logout(grant.access_token).getOrThrow()
+    }
 
-            if (response.status.isSuccess()) {
-                Result.success(Unit)
-            } else {
-                val errorBody = response.bodyAsText()
-                var errorMsg = "Password reset request failed"
-                try {
-                    val parsedError = Json { ignoreUnknownKeys = true }.decodeFromString<SupabaseErrorResponse>(errorBody)
-                    errorMsg = parsedError.error_description ?: parsedError.msg ?: parsedError.error ?: errorMsg
-                } catch (e: Exception) {
-                    // Ignore JSON parsing errors for error body
-                }
-                Result.failure(Exception(errorMsg))
+    open suspend fun recover(input: Recovery): Result<Unit> = exchange {
+        if (!input.valid()) throw AuthFailure(AuthIssue.INVALID)
+        val grant = verify(input.email, input.code, "recovery")
+        var changed = false
+        try {
+            send("user", grant.access_token) {
+                method = HttpMethod.Put
+                setBody(mapOf("password" to input.password))
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(Exception("Service unavailable"))
+            changed = true
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (changed) revokeAll(grant.access_token).getOrThrow() else logout(grant.access_token)
+            }
         }
     }
 }

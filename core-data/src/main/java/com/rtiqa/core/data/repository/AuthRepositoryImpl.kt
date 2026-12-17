@@ -2,108 +2,153 @@ package com.rtiqa.core.data.repository
 
 import com.rtiqa.core.data.datastore.RtiqaPreferencesDataStore
 import com.rtiqa.core.data.mapper.toDomain
+import com.rtiqa.core.database.RtiqaDatabase
 import com.rtiqa.core.database.dao.UserProfileDao
 import com.rtiqa.core.database.entity.UserProfileEntity
 import com.rtiqa.core.domain.error.RtiqaError
 import com.rtiqa.core.domain.model.UserProfile
-import com.rtiqa.core.domain.repository.AuthRemoteDataSource
 import com.rtiqa.core.domain.repository.AuthRepositoryContract
 import com.rtiqa.core.domain.result.RtiqaResult
-import com.rtiqa.core.network.api.LoginRequestDto
-import com.rtiqa.core.network.api.NetworkUserDto
-import com.rtiqa.core.network.api.RegisterRequestDto
-import com.rtiqa.core.network.api.RtiqaApiService
+import com.rtiqa.core.network.api.*
+import com.rtiqa.core.network.interceptor.RestAuthInterceptor
+import com.rtiqa.core.network.session.RestSessionStoreImpl
+import com.rtiqa.core.network.session.grantSessionId
 import com.rtiqa.core.security.SecurityManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
-
-import com.rtiqa.core.network.session.RestSessionStore
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class AuthRepositoryImpl(
-    private val database: com.rtiqa.core.database.RtiqaDatabase,
+    private val database: RtiqaDatabase,
     private val apiService: RtiqaApiService,
     private val userProfileDao: UserProfileDao,
     private val preferencesDataStore: RtiqaPreferencesDataStore,
     private val securityManager: SecurityManager,
-    private val authRemoteDataSource: AuthRemoteDataSource,
-    private val sessionStore: RestSessionStore,
-    private val syncMutex: Mutex
+    private val sessionStore: RestSessionStoreImpl,
+    private val syncMutex: Mutex,
+    private val identity: IdentityApi
 ) : AuthRepositoryContract {
+    private val changes = MutableStateFlow(0L)
+    private val operations = Mutex()
 
-
-    override fun observeUserSession(): Flow<UserProfile?> {
-        return userProfileDao.getUserProfile().map { profile ->
+    override fun observeUserSession(): Flow<UserProfile?> =
+        combine(userProfileDao.getUserProfile(), changes) { profile, _ ->
             profile?.takeIf { it.id == getCurrentUserId() }?.toDomain()
+        }.distinctUntilChanged()
+
+    private suspend fun <T> safe(block: suspend () -> RtiqaResult<T>): RtiqaResult<T> = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        RtiqaResult.Error(RtiqaError.NetworkError("unavailable"))
+    }
+
+    private fun failure(code: Int): RtiqaResult.Error {
+        val reason = when (code) {
+            401 -> "credentials"
+            403 -> "unconfirmed"
+            429 -> "throttled"
+            400, 422 -> "invalid"
+            else -> "unavailable"
+        }
+        return if (reason == "unavailable") RtiqaResult.Error(RtiqaError.NetworkError(reason))
+        else RtiqaResult.Error(RtiqaError.AuthError(reason, reason))
+    }
+
+    override suspend fun login(email: String, pass: String) = safe {
+        operations.withLock {
+            val response = apiService.login(LoginRequestDto(email.trim(), pass))
+            val grant = response.body()
+            if (!response.isSuccessful || grant == null) return@withLock failure(response.code())
+            if (grant.user?.email?.equals(email.trim(), ignoreCase = true) != true) return@withLock failure(502)
+            persist(grant, null)
         }
     }
 
-    private suspend fun persistAuthenticatedUser(
-        token: String,
-        netUser: NetworkUserDto,
-        organizationId: String?
-    ): RtiqaResult.Success<UserProfile> = syncMutex.withLock {
-        val previous = securityManager.getEncryptedString(KEY_USER_ID)
-        if (previous != netUser.id || sessionStore.getActiveOrganizationId() != organizationId) {
-            clearLocalSession()
-        }
-        sessionStore.saveSession(token, organizationId)
-        securityManager.putEncryptedString(KEY_USER_ID, netUser.id)
-        preferencesDataStore.setActiveUserId(netUser.id)
-
-        val entity = UserProfileEntity(
-            id = netUser.id,
-            name = netUser.name,
-            email = netUser.email,
-            levelXp = netUser.totalXp,
-            streakDays = netUser.streakCount
-        )
-        userProfileDao.insertOrUpdateProfile(entity)
-        sessionStore.generateAndSaveSessionId()
-        RtiqaResult.Success(entity.toDomain())
-    }
-
-    override suspend fun login(email: String, pass: String) = authenticate {
-        apiService.login(LoginRequestDto(email = email.trim(), passwordHash = pass))
-    }
-
-    override suspend fun register(name: String, email: String, pass: String) = authenticate {
-        apiService.register(RegisterRequestDto(name = name, email = email.trim(), passwordHash = pass))
-    }
-
-    private suspend fun authenticate(
-        request: suspend () -> retrofit2.Response<com.rtiqa.core.network.api.AuthResponseDto>
-    ): RtiqaResult<UserProfile> {
-        val response = try {
-            request()
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return RtiqaResult.Error(RtiqaError.NetworkError("Authentication unavailable", cause = e))
-        }
+    // A successful signup is a pending mailbox confirmation, never a local session.
+    override suspend fun register(name: String, email: String, pass: String): RtiqaResult<Unit> = safe {
+        val response = apiService.register(RegisterRequestDto(name.trim(), email.trim(), pass))
         val body = response.body()
-        if (!response.isSuccessful || body == null || body.user.id.isBlank()) {
-            return RtiqaResult.Error(RtiqaError.AuthError("Authentication failed (HTTP ${response.code()})"))
-        }
-        if (body.token.isBlank()) {
-            return RtiqaResult.Error(RtiqaError.AuthError("تحقق من بريدك الإلكتروني ثم سجّل الدخول"))
-        }
-        return persistAuthenticatedUser(body.token, body.user, body.organization_id)
+        if (response.code() != 202 || body == null || body.token.isNotEmpty() ||
+            !body.confirmationRequired || body.refresh_token != null || body.user != null) failure(response.code())
+        else RtiqaResult.Success(Unit)
     }
 
-    override suspend fun resetPassword(email: String) = authRemoteDataSource.resetPassword(email)
+    suspend fun resend(email: String) = safe {
+        val response = identity.resend(mapOf("email" to email.trim()))
+        if (response.isSuccessful) RtiqaResult.Success(Unit) else failure(response.code())
+    }
+
+    suspend fun confirm(email: String, code: String) = safe {
+        val response = identity.confirm(mapOf("email" to email.trim(), "code" to code))
+        if (response.code() == 204) RtiqaResult.Success(Unit) else failure(response.code())
+    }
+
+    override suspend fun resetPassword(email: String) = safe {
+        val response = identity.resetPassword(mapOf("email" to email.trim()))
+        if (response.isSuccessful) RtiqaResult.Success(Unit) else failure(response.code())
+    }
+
+    suspend fun completeRecovery(email: String, code: String, password: String) = safe {
+        val response = identity.completeRecovery(
+            mapOf("email" to email.trim(), "code" to code, "password" to password)
+        )
+        if (response.code() == 204) RtiqaResult.Success(Unit) else failure(response.code())
+    }
+
+    private suspend fun persist(grant: AuthResponseDto, previousSid: String?): RtiqaResult<UserProfile> {
+        val user = grant.user ?: return failure(502)
+        val sid = grantSessionId(grant.token, user.id) ?: return failure(502)
+        val refresh = grant.refresh_token
+        if (user.id.isBlank() || user.email.isBlank() || grant.confirmationRequired ||
+            refresh.isNullOrBlank()) return failure(502)
+        val entity = UserProfileEntity(id = user.id, name = user.name, email = user.email,
+            levelXp = user.totalXp, streakDays = user.streakCount)
+        return syncMutex.withLock {
+            if (previousSid != null && (previousSid != sessionStore.getSessionId() || sid != previousSid ||
+                    user.id != securityManager.getEncryptedString(KEY_USER_ID))) {
+                if (previousSid == sessionStore.getSessionId()) clearLocalSession()
+                return@withLock failure(401)
+            }
+            withContext(Dispatchers.IO + NonCancellable) {
+                try {
+                    if (previousSid == null || sessionStore.getActiveOrganizationId() != grant.organization_id) {
+                        clearLocalSession()
+                    }
+                    val previous = if (previousSid != null) userProfileDao.getUserProfile().first() else null
+                    val profile = previous?.takeIf { it.id == user.id }?.copy(
+                        name = user.name, email = user.email, levelXp = user.totalXp, streakDays = user.streakCount
+                    ) ?: entity
+                    userProfileDao.insertOrUpdateProfile(profile)
+                    preferencesDataStore.setActiveUserId(user.id)
+                    sessionStore.install(grant.token, refresh, user.id, grant.organization_id, sid)
+                    changes.value++
+                    RtiqaResult.Success(profile.toDomain())
+                } catch (error: Exception) {
+                    clearLocalSession()
+                    throw error
+                }
+            }
+        }
+    }
 
     private suspend fun clearLocalSession() = withContext(Dispatchers.IO + NonCancellable) {
-        sessionStore.clearSession()
-        securityManager.removeKey(KEY_AUTH_TOKEN)
-        securityManager.removeKey(KEY_USER_ID)
-        preferencesDataStore.setActiveUserId(null)
-        userProfileDao.clearUserProfile()
-        database.clearSensitiveData()
+        try {
+            sessionStore.clearSession()
+        } finally {
+            changes.value++
+            try {
+                preferencesDataStore.setActiveUserId(null)
+            } finally {
+                userProfileDao.clearUserProfile()
+                database.clearSensitiveData()
+            }
+        }
     }
 
     suspend fun expireSession(id: String): Boolean = syncMutex.withLock {
@@ -112,30 +157,95 @@ class AuthRepositoryImpl(
         true
     }
 
-    override suspend fun logout(): RtiqaResult<Unit> {
-        return try {
-            syncMutex.withLock {
-                try {
-                    authRemoteDataSource.logout()
-                } finally {
-                    clearLocalSession()
+    // Only one refresh can consume a rotating provider grant at a time.
+    private suspend fun renew(sid: String): Boolean {
+        if (sid != sessionStore.getSessionId() || !sessionStore.matchesOwner()) return false
+        val refresh = sessionStore.refreshToken() ?: return false
+        val response = identity.refresh(mapOf("refresh_token" to refresh))
+        if (response.code() in setOf(400, 401, 403)) {
+            expireSession(sid)
+            return false
+        }
+        if (!response.isSuccessful) return false
+        val grant = response.body()
+        if (grant != null && persist(grant, sid) is RtiqaResult.Success) return true
+        expireSession(sid)
+        return false
+    }
+
+    /** A rejected session is removed. A transport outage is recoverable without replaying a user action. */
+    suspend fun maintainSession(validate: Boolean = false): Boolean = operations.withLock {
+        val sid = sessionStore.getSessionId() ?: return@withLock false
+        try {
+            if (RestAuthInterceptor.expiredSession.value == sid) {
+                expireSession(sid)
+                return@withLock false
+            }
+            if (sessionStore.refreshToken() == null || !sessionStore.matchesOwner()) {
+                expireSession(sid)
+                return@withLock false
+            }
+            if (sessionStore.renewSoon()) {
+                if (renew(sid)) return@withLock true
+            }
+            if (sessionStore.getSessionToken() == null) {
+                if (sessionStore.refreshToken() == null) expireSession(sid)
+                else changes.value++
+                return@withLock false
+            }
+            if (sessionStore.currentUserId() == null) {
+                expireSession(sid)
+                return@withLock false
+            }
+            if (validate) {
+                val result = identity.me()
+                if (result.code() == 401 || result.code() == 403 ||
+                    (result.isSuccessful && result.body()?.get("user_id") != getCurrentUserId())) {
+                    expireSession(sid)
+                    return@withLock false
                 }
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
+            true
+        } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            RtiqaResult.Error(RtiqaError.UnknownError("Failed to logout cleanly.", e))
+        } catch (_: Exception) {
+            changes.value++
+            sessionStore.currentUserId() != null
         }
     }
 
-    override suspend fun getCurrentUserId(): String? {
-        val token = sessionStore.getSessionToken() ?: return null
-        if (token.startsWith("offline_token_") || token.startsWith("remote_token_")) return null
-        return securityManager.getEncryptedString(KEY_USER_ID)
+    suspend fun rename(sid: String, name: String) = safe {
+        operations.withLock {
+            if (sessionStore.getSessionId() != sid || sessionStore.getSessionToken() == null) return@withLock failure(401)
+            val result = identity.updateName(mapOf("name" to name.trim()))
+            if (!result.isSuccessful) return@withLock failure(result.code())
+            // The fresh signed JWT carries the updated display_name. Never trust a local draft.
+            if (!renew(sid)) return@withLock failure(503)
+            RtiqaResult.Success(Unit)
+        }
     }
 
+    override suspend fun logout(): RtiqaResult<Unit> = endSession(false)
+
+    suspend fun endSession(everywhere: Boolean): RtiqaResult<Unit> = safe {
+        operations.withLock {
+            try {
+                val sid = sessionStore.getSessionId()
+                if (sid != null && sessionStore.getSessionToken() == null && !renew(sid)) {
+                    return@withLock failure(503)
+                }
+                if (sid == null) return@withLock if (everywhere) failure(401) else RtiqaResult.Success(Unit)
+                val result = if (everywhere) identity.logoutEverywhere() else identity.logout()
+                if (result.isSuccessful) RtiqaResult.Success(Unit) else failure(result.code())
+            } finally {
+                withContext(NonCancellable) { syncMutex.withLock { clearLocalSession() } }
+            }
+        }
+    }
+
+    override suspend fun getCurrentUserId(): String? = sessionStore.currentUserId()
+
     companion object {
-        private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_USER_ID = "user_id"
     }
 }

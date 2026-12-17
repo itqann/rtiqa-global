@@ -1,5 +1,6 @@
 package com.rtiqa.backend.sync
 
+import com.rtiqa.backend.database.ReleaseSchema
 import java.sql.Connection
 import java.util.UUID
 
@@ -7,7 +8,7 @@ class UserSyncRepository {
 
     fun getUserProfile(conn: Connection, userId: UUID): UserProfileResponseDto? {
         val profileSql = """
-            SELECT id, email, name, avatar_url, level_xp, streak_days, coins
+            SELECT id, email, name, avatar_url, level_xp, streak_days, ${ReleaseSchema.profileCoins}
             FROM profiles 
             WHERE id = ?
         """.trimIndent()

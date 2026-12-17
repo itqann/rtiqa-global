@@ -61,7 +61,8 @@ fun Application.module() {
     }
     
 
-    configureSecurity(supabaseConfig)
+    val verifier = configureSecurity(supabaseConfig)
+    environment.monitor.subscribe(ApplicationStopped) { authClient.close() }
     
     val environmentName = System.getenv("KTOR_ENV") ?: "development"
     val authProvider = System.getenv("AUTH_PROVIDER_NAME") ?: "Supabase Auth"
@@ -94,7 +95,7 @@ fun Application.module() {
             ))
         }
         
-        authRoutes(authClient, DatabaseFactory::startSession)
+        authRoutes(authClient, DatabaseFactory::startSession) { com.rtiqa.backend.auth.validateSessionGrant(verifier, it) }
         courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
         userSyncRoutes()

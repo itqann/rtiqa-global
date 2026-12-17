@@ -28,7 +28,9 @@ class LoginRouteTest {
             }
             configureSecurity(config)
             routing {
-                authRoutes(authClient)
+                authRoutes(authClient, startSession = { _, _, name ->
+                    com.rtiqa.backend.database.SessionProfile(null, name, 0, 0)
+                }, validateGrant = { true })
             }
         }
     }
@@ -51,6 +53,7 @@ class LoginRouteTest {
                     expires_in = 3600,
                     refresh_token = "refresh-xyz",
                     user = SupabaseUser(
+                        email_confirmed_at = "2026-01-01T00:00:00Z",
                         id = "user-uuid-111",
                         email = req.email,
                         user_metadata = mapOf("name" to JsonPrimitive("Ahmad Al-Mansoor"))
@@ -69,6 +72,7 @@ class LoginRouteTest {
         val bodyText = response.bodyAsText()
         assertTrue(bodyText.contains("mock-jwt-login-token-12345"), "Response should contain access token")
         assertTrue(bodyText.contains("user-uuid-111"), "Response should contain user id")
+        assertTrue(bodyText.contains("refresh-xyz"))
         assertTrue(bodyText.contains("ahmad@rtiqa.com"), "Response should contain user email")
         assertTrue(bodyText.contains("Ahmad Al-Mansoor"), "Response should contain derived name")
     }
@@ -85,6 +89,7 @@ class LoginRouteTest {
                     expires_in = 3600,
                     refresh_token = "refresh-android",
                     user = SupabaseUser(
+                        email_confirmed_at = "2026-01-01T00:00:00Z",
                         id = "user-uuid-222",
                         email = req.email
                     )

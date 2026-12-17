@@ -33,7 +33,7 @@ steps:
       - '--concurrency=8'
       - '--timeout=30s'
       - '--labels=component=global-android,commit=$SHORT_SHA'
-      - '--service-account=rtiqa-cloud-run-runtime@gen-lang-client-0307115404.iam.gserviceaccount.com'
+      - '--service-account=rtiqa-android-runtime@gen-lang-client-0307115404.iam.gserviceaccount.com'
       - '--port=8080'
       - '--min-instances=0'
       - '--max-instances=3'

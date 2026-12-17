@@ -18,13 +18,13 @@ class RecoveryTransportTest {
             val authorized = ex.requestHeaders.getFirst("Authorization") == "Bearer verified"
             val status = when {
                 ex.requestHeaders.getFirst("apikey") != "public-test" -> 403
-                path == "verify" && "recovery" in body && "12345678" in body && "new-password" !in body -> 200
-                path == "user" && authorized && "new-password" in body -> 200
-                path == "logout" && authorized -> 204
+                path == "verify" && "recovery" in body && "12345678" in body && "new-password1" !in body -> 200
+                path == "user" && authorized && "new-password1" in body -> 200
+                path == "logout" && ex.requestURI.query == "scope=global" && authorized -> 204
                 else -> 400
             }
             val payload = if (path == "verify" && status == 200)
-                """{"access_token":"verified","token_type":"bearer","expires_in":60,"refresh_token":"unused","user":{"id":"subject"}}"""
+                """{"access_token":"verified","token_type":"bearer","expires_in":60,"refresh_token":"unused","user":{"id":"subject","email":"person@example.invalid","email_confirmed_at":"2026-01-01T00:00:00Z"}}"""
             else "{}"
             ex.responseHeaders.set("Content-Type","application/json")
             ex.sendResponseHeaders(status,if (status == 204) -1 else payload.length.toLong())
@@ -34,10 +34,10 @@ class RecoveryTransportTest {
         server.start()
         try {
             val client = SupabaseAuthClient(SupabaseConfig("http://127.0.0.1:${server.address.port}","public-test"))
-            val request = Recovery("person@example.invalid","12345678","new-password")
-            assertFalse(client.completeRecovery(request.copy(code="00000000")))
+            val request = Recovery("person@example.invalid","12345678","new-password1")
+            assertTrue(client.recover(request.copy(code="00000000")).isFailure)
             assertEquals(listOf("POST verify"),calls)
-            assertTrue(client.completeRecovery(request))
+            assertTrue(client.recover(request).isSuccess)
             assertEquals(listOf("POST verify","POST verify","PUT user","POST logout"),calls)
         } finally {
             server.stop(0)

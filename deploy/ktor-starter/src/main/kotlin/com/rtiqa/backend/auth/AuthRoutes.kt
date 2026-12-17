@@ -8,13 +8,79 @@ import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.Json
+import io.ktor.utils.io.core.readText
+import kotlinx.coroutines.CancellationException
 import com.rtiqa.backend.database.SessionProfile
+
+private val json = Json { ignoreUnknownKeys = false }
+
+private suspend inline fun <reified T> ApplicationCall.input(): T? {
+    if (!request.contentType().match(ContentType.Application.Json)) return null
+    return try {
+        val bytes = receiveChannel().readRemaining(8193L)
+        if (bytes.remaining > 8192) return null
+        json.decodeFromString<T>(bytes.readText())
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+}
+
+private suspend fun ApplicationCall.bad(message: String) =
+    respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, message))
+
+private fun Result<*>.issue() = (exceptionOrNull() as? AuthFailure)?.issue
+
+private suspend fun ApplicationCall.problem(result: Result<*>, fallback: HttpStatusCode, message: String) {
+    val status = when (result.issue()) {
+        AuthIssue.UNAVAILABLE -> HttpStatusCode.ServiceUnavailable
+        AuthIssue.THROTTLED -> HttpStatusCode.TooManyRequests
+        AuthIssue.PASSWORD -> HttpStatusCode.UnprocessableEntity
+        AuthIssue.PENDING -> HttpStatusCode.Forbidden
+        else -> fallback
+    }
+    respond(status, AuthErrorResponse(status.value, if (status == fallback) message else status.description))
+}
+
+private suspend fun ApplicationCall.confirmationResult(result: Result<*>) {
+    if (result.isSuccess || result.issue() == AuthIssue.DUPLICATE) {
+        respond(HttpStatusCode.Accepted, ConfirmationPending(true))
+    } else problem(result, HttpStatusCode.BadRequest, "Registration failed")
+}
 
 fun Route.authRoutes(
     authClient: SupabaseAuthClient,
-    startSession: suspend (String, String, String) -> SessionProfile = { _, _, name -> SessionProfile(null, name, 0, 0) }
+    startSession: suspend (String, String, String) -> SessionProfile = com.rtiqa.backend.database.DatabaseFactory::startSession,
+    validateGrant: suspend (SupabaseTokenResponse) -> Boolean = { false }
 ) {
     val budget = AuthBudget()
+    suspend fun ApplicationCall.issue(result: Result<SupabaseTokenResponse>, email: String?) {
+        val grant = result.getOrNull() ?: return problem(result, HttpStatusCode.Unauthorized, "Invalid login credentials")
+        if (!grant.confirmedFor(email)) {
+            if (grant.access_token.isNotBlank()) authClient.logout(grant.access_token)
+            return respond(HttpStatusCode.Unauthorized)
+        }
+        val account = grant.user
+        val address = requireNotNull(account.email)
+        val metadata = account.user_metadata
+        val name = sequenceOf("name", "full_name").mapNotNull {
+            (metadata?.get(it) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf(::validName)
+        }.firstOrNull() ?: address.substringBefore("@")
+        val profile = try {
+            if (!validateGrant(grant)) {
+                authClient.logout(grant.access_token)
+                return respond(HttpStatusCode.Unauthorized)
+            }
+            startSession(account.id, address, name)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            authClient.logout(grant.access_token)
+            return respond(HttpStatusCode.ServiceUnavailable)
+        }
+        val label = account.displayLabel() ?: profile.name
+        respond(HttpStatusCode.OK, LoginResponse(grant.access_token, grant.refresh_token,
+            UserDto(account.id, address, full_name = label, name = label,
+                streakCount = profile.streak, totalXp = profile.xp, coins = profile.coins), profile.organizationId))
+    }
+
     route("/api/v1/auth") {
         intercept(ApplicationCallPipeline.Plugins) {
             call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -24,118 +90,75 @@ fun Route.authRoutes(
             }
         }
         post("/recover/complete") {
-            val input = try { call.receive<Recovery>() }
-                catch (_: io.ktor.server.plugins.ContentTransformationException) { null }
-                catch (_: io.ktor.server.plugins.BadRequestException) { null }
+            val input = call.input<Recovery>()
             when {
                 input == null || !input.valid() -> call.respond(HttpStatusCode.BadRequest)
                 !budget.accept("verify", input.email) -> call.respond(HttpStatusCode.TooManyRequests)
-                authClient.completeRecovery(input) -> call.respond(HttpStatusCode.NoContent)
-                else -> call.respond(HttpStatusCode.BadRequest)
+                else -> {
+                    val result = authClient.recover(input)
+                    if (result.isSuccess) call.respond(HttpStatusCode.NoContent)
+                    else call.problem(result, HttpStatusCode.BadRequest, "Invalid or expired code")
+                }
             }
         }
 
         post("/login") {
-            val request = try {
-                call.receive<LoginRequest>()
-            } catch (e: Exception) {
-                call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, "Malformed login request"))
-                return@post
+            val input = call.input<LoginRequest>() ?: return@post call.bad("Malformed login request")
+            val password = input.password ?: input.passwordHash
+            if (!validEmail(input.email) || password.isNullOrBlank() ||
+                (input.password != null && input.passwordHash != null)) {
+                return@post call.bad("Email and password are required")
             }
+            if (!budget.accept("login", input.email)) return@post call.respond(HttpStatusCode.TooManyRequests)
+            call.issue(authClient.login(input), input.email.trim())
+        }
 
-            val actualPassword = (request.password ?: request.passwordHash)?.trim()
-            if (request.email.isBlank() || actualPassword.isNullOrBlank()) {
-                call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, "Email and password are required"))
-                return@post
+        post("/refresh") {
+            val input = call.input<RefreshRequest>() ?: return@post call.bad("Invalid refresh request")
+            if (input.refresh_token.length !in 8..2048 || input.refresh_token.any(Char::isWhitespace)) {
+                return@post call.respond(HttpStatusCode.Unauthorized)
             }
-
-            if (!budget.accept("login", request.email)) {
-                call.respond(HttpStatusCode.TooManyRequests)
-                return@post
-            }
-            val result = authClient.login(request)
-            
-            if (result.isSuccess) {
-                val tokenResponse = result.getOrNull()!!
-                val userEmail = tokenResponse.user.email ?: request.email.trim()
-                val derivedName = tokenResponse.user.user_metadata?.get("name")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.contentOrNull
-                    ?: tokenResponse.user.user_metadata?.get("full_name")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.contentOrNull
-                    ?: userEmail.substringBefore("@")
-                
-                val profile = startSession(tokenResponse.user.id, userEmail, derivedName)
-                val loginResponse = LoginResponse(
-                    token = tokenResponse.access_token,
-                    user = UserDto(
-                        id = tokenResponse.user.id,
-                        email = userEmail,
-                        role = "", // Mock role removed. Actual roles are tenant-specific and derived per request via X-Tenant-ID.
-                        full_name = profile.name,
-                        name = profile.name,
-                        streakCount = profile.streak,
-                        totalXp = profile.xp,
-                        coins = profile.coins
-                    ),
-                    organization_id = profile.organizationId
-                )
-                call.respond(HttpStatusCode.OK, loginResponse)
-            } else {
-                call.respond(
-                    HttpStatusCode.Unauthorized, 
-                    AuthErrorResponse(401, "Invalid login credentials")
-                )
-            }
+            if (!budget.accept("refresh", input.refresh_token)) return@post call.respond(HttpStatusCode.TooManyRequests)
+            call.issue(authClient.renew(input.refresh_token), null)
         }
 
         post("/register") {
-            val request = try {
-                call.receive<RegisterRequest>()
-            } catch (e: Exception) {
-                call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, "Malformed registration request"))
-                return@post
+            val input = call.input<RegisterRequest>() ?: return@post call.bad("Malformed registration request")
+            val password = input.password ?: input.passwordHash
+            val name = (input.name ?: input.full_name).orEmpty().trim()
+            if (!validEmail(input.email) || password.isNullOrBlank() ||
+                (input.password != null && input.passwordHash != null)) {
+                return@post call.bad("Email and password are required")
             }
-
-            val actualPassword = (request.password ?: request.passwordHash)?.trim()
-            if (request.email.isBlank() || actualPassword.isNullOrBlank()) {
-                call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, "Email and password are required"))
-                return@post
+            if (!validName(name) || password.length !in 12..128 || password.toByteArray().size > 72 ||
+                !password.any(Char::isLetter) || !password.any(Char::isDigit)) return@post call.bad("Invalid registration")
+            if (!budget.accept("register", input.email)) return@post call.respond(HttpStatusCode.TooManyRequests)
+            val result = authClient.register(input)
+            val token = result.getOrNull()?.access_token
+            if (!token.isNullOrBlank()) {
+                // Configuration drift must not turn signup into a login.
+                authClient.logout(token)
+                return@post call.respond(HttpStatusCode.ServiceUnavailable)
             }
+            call.confirmationResult(result)
+        }
 
-            if (!budget.accept("register", request.email)) {
-                call.respond(HttpStatusCode.TooManyRequests)
-                return@post
+        post("/resend") {
+            val request = call.input<PasswordResetRequest>() ?: return@post call.bad("Invalid email")
+            if (!validEmail(request.email)) return@post call.bad("Invalid email")
+            if (!budget.accept("resend", request.email)) return@post call.respond(HttpStatusCode.TooManyRequests)
+            call.confirmationResult(authClient.resend(request.email))
+        }
+
+        post("/confirm") {
+            val request = call.input<Confirmation>() ?: return@post call.bad("Invalid confirmation")
+            if (!validEmail(request.email) || !request.code.matches(Regex("[0-9]{6,10}"))) {
+                return@post call.bad("Invalid confirmation")
             }
-            val result = authClient.register(request)
-
-            if (result.isSuccess) {
-                val authResponse = result.getOrNull()!!
-                val userId = authResponse.user?.id ?: authResponse.id ?: ""
-                val userEmail = authResponse.user?.email ?: authResponse.email ?: request.email.trim()
-                val displayName = (request.name ?: request.full_name)?.trim()?.ifBlank { null }
-                val token = authResponse.access_token ?: ""
-
-                val profile = if (token.isBlank()) SessionProfile(null, displayName.orEmpty(), 0, 0)
-                    else startSession(userId, userEmail, displayName ?: userEmail.substringBefore("@"))
-                val registerResponse = RegisterResponse(
-                    token = token,
-                    user = UserDto(
-                        id = userId,
-                        email = userEmail,
-                        role = "",
-                        full_name = profile.name,
-                        name = profile.name,
-                        streakCount = profile.streak,
-                        totalXp = profile.xp,
-                        coins = profile.coins
-                    ),
-                    organization_id = profile.organizationId
-                )
-                call.respond(HttpStatusCode.Created, registerResponse)
-            } else {
-                call.respond(
-                    HttpStatusCode.BadRequest,
-                    AuthErrorResponse(400, "Registration failed")
-                )
-            }
+            if (!budget.accept("verify", request.email)) return@post call.respond(HttpStatusCode.TooManyRequests)
+            val result = authClient.confirm(request)
+            if (result.isSuccess) call.respond(HttpStatusCode.NoContent)
+            else call.problem(result, HttpStatusCode.BadRequest, "Invalid or expired code")
         }
 
         post("/reset-password") {
@@ -162,6 +185,18 @@ fun Route.authRoutes(
                 }
             }
 
+            put("/profile") {
+                val subject = call.principal<JWTPrincipal>()?.payload?.subject ?: return@put call.respond(HttpStatusCode.Unauthorized)
+                val token = call.request.header(HttpHeaders.Authorization)?.substringAfter(' ', "")?.trim().orEmpty()
+                if (token.isBlank()) return@put call.respond(HttpStatusCode.Unauthorized)
+                val input = call.input<DisplayName>()
+                if (input == null || !validName(input.name)) return@put call.bad("Invalid display name")
+                if (!budget.accept("name", subject)) return@put call.respond(HttpStatusCode.TooManyRequests)
+                val result = authClient.updateName(token, subject, input.name.trim())
+                if (result.isSuccess) call.respond(HttpStatusCode.NoContent)
+                else call.problem(result, HttpStatusCode.BadRequest, "Profile update failed")
+            }
+
             post("/logout") {
                 val authHeader = call.request.header(HttpHeaders.Authorization)
                 val token = authHeader?.removePrefix("Bearer ")?.trim()
@@ -170,15 +205,16 @@ fun Route.authRoutes(
                     return@post
                 }
 
-                val result = authClient.logout(token)
+                val result = when (call.request.queryParameters["scope"]) {
+                    "global" -> authClient.revokeAll(token)
+                    "local", null -> authClient.logout(token)
+                    else -> return@post call.bad("Invalid logout scope")
+                }
 
                 if (result.isSuccess) {
                     call.respond(HttpStatusCode.OK, LogoutResponse(message = "Successfully logged out"))
                 } else {
-                    call.respond(
-                        HttpStatusCode.BadRequest,
-                        AuthErrorResponse(400, "Logout failed")
-                    )
+                    call.problem(result, HttpStatusCode.BadRequest, "Logout failed")
                 }
             }
         }
@@ -186,43 +222,11 @@ fun Route.authRoutes(
 }
 
 private suspend fun handlePasswordReset(call: ApplicationCall, authClient: SupabaseAuthClient, budget: AuthBudget) {
-    val request = try {
-        call.receive<PasswordResetRequest>()
-    } catch (e: Exception) {
-        call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, "Malformed password reset request"))
-        return
-    }
-
-    val trimmedEmail = request.email.trim()
-    if (trimmedEmail.isBlank() || !trimmedEmail.contains("@") || !trimmedEmail.substringAfter("@").contains(".")) {
-        call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, "Valid email is required"))
-        return
-    }
-
-    if (!budget.accept("recover", trimmedEmail)) {
-        call.respond(HttpStatusCode.TooManyRequests)
-        return
-    }
-    val result = authClient.resetPassword(trimmedEmail)
-
-    val genericSuccessMessage = "If an account exists with this email, password reset instructions have been sent"
-
-    if (result.isSuccess) {
-        call.respond(HttpStatusCode.OK, PasswordResetResponse(message = genericSuccessMessage))
-    } else {
-        val errorMsg = result.exceptionOrNull()?.message ?: "Password reset failed"
-        val lowerError = errorMsg.lowercase()
-
-        // Prevent User Enumeration: if error indicates user/email was not found, return generic success
-        if (lowerError.contains("user not found") ||
-            lowerError.contains("email not found") ||
-            lowerError.contains("user not registered") ||
-            lowerError.contains("not found")) {
-            call.respond(HttpStatusCode.OK, PasswordResetResponse(message = genericSuccessMessage))
-        } else if (lowerError.contains("rate limit") || lowerError.contains("too many requests") || lowerError.contains("over_email_send_rate_limit")) {
-            call.respond(HttpStatusCode.TooManyRequests, AuthErrorResponse(429, "Too many requests. Please try again later."))
-        } else {
-            call.respond(HttpStatusCode.BadRequest, AuthErrorResponse(400, "Password reset failed"))
-        }
-    }
+    val request = call.input<PasswordResetRequest>() ?: return call.bad("Malformed password reset request")
+    if (!validEmail(request.email)) return call.bad("Valid email is required")
+    if (!budget.accept("recover", request.email)) return call.respond(HttpStatusCode.TooManyRequests)
+    val result = authClient.resetPassword(request.email.trim())
+    if (result.isSuccess || result.issue() == AuthIssue.DUPLICATE) {
+        call.respond(HttpStatusCode.OK, PasswordResetResponse("If an account exists with this email, password reset instructions have been sent"))
+    } else call.problem(result, HttpStatusCode.BadRequest, "Password reset failed")
 }

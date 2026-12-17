@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - core-network/api-origin.txt
+      - scripts/check-phone.sh
+      - app/src/androidTestStaging/**
       - deploy/ktor-starter/ops/check_api.py
       - .github/workflows/android-phone.yml
 permissions:
@@ -12,7 +14,7 @@ permissions:
 jobs:
   phone:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,8 +28,7 @@ jobs:
           cache: gradle
       - name: Assemble isolated phone test package
         run: |
-          export RTIQA_API_ORIGIN="$(cat core-network/api-origin.txt)"
-          bash gradlew :app:assembleStaging --stacktrace
+          bash gradlew -PphoneTest=true :app:assembleStaging :app:assembleStagingAndroidTest --stacktrace
       - name: Verify signature, alignment, manifest and embedded endpoint
         id: verify
         run: |
@@ -50,6 +51,11 @@ jobs:
           PY
           sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "sha=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Install, check real Android HTTP responses and launch on API 35
+        timeout-minutes: 10
+        env:
+          CI_RUNNER_KIND: ${{ runner.environment }}
+        run: bash scripts/check-phone.sh
       - uses: actions/upload-artifact@v7
         with:
           name: rtiqa-phone-${{ steps.verify.outputs.sha }}

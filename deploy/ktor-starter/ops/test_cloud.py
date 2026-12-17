@@ -1,9 +1,12 @@
+import copy
 import json
 import os
 import subprocess
 import unittest
 from unittest.mock import patch
 import cloud
+import check_api
+from pathlib import Path
 
 
 class OperatorTests(unittest.TestCase):
@@ -146,13 +149,14 @@ class OperatorTests(unittest.TestCase):
     @staticmethod
     def metadata(service, path):
         if service == "cloudbuild":
-            return {"approvalConfig":{"approvalRequired":True}, "filename":"cloudbuild.yaml",
+            return {"github":{"owner":"itqann","name":"rtiqa-global","push":{"branch":"^main$"}},
+                    "approvalConfig":{"approvalRequired":True}, "filename":"cloudbuild.yaml",
                     "serviceAccount":"builder@" + cloud.PROJECT + ".iam.gserviceaccount.com"}
         if service == "run":
             return {"template":{"serviceAccount":cloud.RUNTIME,"containers":[{"env":[]}]}}
         if service == "iam":
             return {"projectId":cloud.PROJECT, "email":path.split("/")[-1]}
-        return {"projectNumber":"123"}
+        return {"projectNumber":cloud.PROJECT_NUMBER}
 
     @staticmethod
     def intended(account, target, action):
@@ -174,7 +178,7 @@ class OperatorTests(unittest.TestCase):
         with patch.object(cloud,"google",side_effect=self.metadata), patch.object(cloud,"permission",side_effect=self.intended):
             builder, number = cloud.audit("global")
             self.assertNotEqual(builder,cloud.RUNTIME)
-            self.assertEqual(number,"123")
+            self.assertEqual(number,cloud.PROJECT_NUMBER)
         with patch.object(cloud,"google",side_effect=self.metadata), patch.object(cloud,"permission",return_value=True), \
                 self.assertRaisesRegex(SystemExit,"cross-account"):
             cloud.audit("global")
@@ -240,6 +244,8 @@ class OperatorTests(unittest.TestCase):
             self.assertEqual(env["PGPORT"],"6543")
             self.assertEqual(env["PGUSER"],"rtiqa_runtime."+cloud.REF)
             self.assertEqual(env["PGSSLMODE"],"verify-full")
+            self.assertTrue(Path(env["PGSSLROOTCERT"]).read_bytes().endswith(cloud.ROOTS.read_bytes()))
+            self.assertIn("generate_series(1,14)",argv[-1])
             self.assertNotIn("PGHOSTADDR",env)
             self.assertNotIn("PGPASSWORD",env)
             self.assertNotIn(secret,str(argv)+str(env))
@@ -276,7 +282,7 @@ class OperatorTests(unittest.TestCase):
             self.assertNotIn(":access",path)
             order.append(path)
             return {"versions":[]} if path.endswith("/versions") else {"labels":cloud.LABEL}
-        with patch("sys.argv", ["cloud.py","prepare","--approve","prepare-"+cloud.REF]), \
+        with patch("sys.argv", ["cloud.py","prepare","--approve","prepare-"+cloud.REF,"--commit","a"*40]), \
                 patch("subprocess.run"), patch.object(cloud,"google",side_effect=google), \
                 patch.object(cloud,"cli_json",return_value={"overallAccessState":"UNKNOWN_INFO"}), \
                 patch.object(cloud,"initial_password") as change, self.assertRaisesRegex(SystemExit,"IAM_UNVERIFIED"):
@@ -398,7 +404,7 @@ class OperatorTests(unittest.TestCase):
             events.append("pooler")
             return {field:"fixture" for field in cloud.FIELDS if field.startswith("DATABASE_")}
 
-        args = ["cloud.py","prepare","--approve","prepare-"+cloud.REF,"--build-id","test"]
+        args = ["cloud.py","prepare","--approve","prepare-"+cloud.REF,"--build-id","test","--commit","a"*40]
         with patch("sys.argv",args), patch("sys.stdin.isatty",return_value=True), \
                 patch.object(cloud,"google",side_effect=google), patch("subprocess.run",side_effect=execute), \
                 patch.object(cloud,"initial_password",side_effect=lambda host:events.append("password")), \
@@ -414,32 +420,135 @@ class OperatorTests(unittest.TestCase):
             self.assertEqual(events,["password","pooler","image","pooler","image"])
 
 
+class DeployedRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.spec = {
+            "serviceAccount": cloud.RUNTIME, "scaling": {"maxInstanceCount": 3},
+            "containers": [{"ports": [{"containerPort": 8080}], "env": [
+                {"name": "KTOR_ENV", "value": "production"},
+                *({"name": field, "valueSource": {"secretKeyRef": {
+                    "secret": cloud.PREFIX + field, "version": "1"}}} for field in cloud.FIELDS)
+            ]}]
+        }
+        self.service = {
+            "terminalCondition": {"state": "CONDITION_SUCCEEDED"}, "template": self.spec,
+            "trafficStatuses": [{"revision":"rtiqa-ktor-api-00001-xyz", "percent":100}]
+        }
+
+    def test_active_revision_must_also_be_isolated(self):
+        with patch.object(cloud, "google", return_value=self.spec) as api:
+            cloud.check_serving(self.service)
+            api.assert_called_once_with("run", "v2/" + cloud.SERVICE + "/revisions/rtiqa-ktor-api-00001-xyz")
+        for changed in ({"serviceAccount":"other"}, {"scaling":{"maxInstanceCount":20}}, {"volumes":[{}]}):
+            with patch.object(cloud, "google", return_value=dict(self.spec, **changed)), self.assertRaises(SystemExit):
+                cloud.check_serving(self.service)
+        for changed in ({"trafficStatuses":[]}, {"terminalCondition":{}}, {"reconciling":True}):
+            with self.assertRaises(SystemExit):
+                cloud.check_serving(dict(self.service, **changed))
+
+    def test_version_project_and_mapping_are_mandatory(self):
+        for update in ({"secret":"DATABASE_PASSWORD"}, {"secret":"RTIQA_ANDROID_DATABASE_USER"},
+                       {"secret":"projects/other/secrets/RTIQA_ANDROID_DATABASE_PASSWORD"}, {"version":"latest"}):
+            spec = copy.deepcopy(self.spec)
+            spec["containers"][0]["env"][-1]["valueSource"]["secretKeyRef"].update(update)
+            with self.assertRaises(SystemExit):
+                cloud.check_runtime(spec)
+        self.spec["containers"][0]["env"].pop()
+        with self.assertRaises(SystemExit):
+            cloud.check_runtime(self.spec)
+
+    def test_trigger_is_bound_to_exact_repo_and_push(self):
+        github = OperatorTests.metadata("cloudbuild","")["github"]
+        for update in ({"owner":"another"}, {"push":{"branch":"main"}}, {"push":{"branch":"^main$","invertRegex":True}}):
+            with self.assertRaises(SystemExit):
+                cloud.check_trigger_source({"github":dict(github, **update)})
+        source = {"repositoryEventConfig": {
+            "repository": cloud.ROOT + "/connections/itqann/repositories/android", "push":{"branch":"^main$"}}}
+        with patch.object(cloud,"google",return_value={"remoteUri":"https://github.com/itqann/rtiqa-global.git"}):
+            cloud.check_trigger_source(source)
+        with patch.object(cloud,"google",return_value={"remoteUri":"https://example.org/itqann/rtiqa-global"}), self.assertRaises(SystemExit):
+            cloud.check_trigger_source(source)
+
+    def test_developer_connect_and_latest_revision(self):
+        link = cloud.ROOT + "/connections/itqann/gitRepositoryLinks/android"
+        source = {"developerConnectEventConfig":{"gitRepositoryLink":link, "push":{"branch":"^main$"}}}
+        with patch.object(cloud, "google", return_value={"cloneUri":"git@github.com:itqann/rtiqa-global.git"}) as api:
+            cloud.check_trigger_source(source)
+            api.assert_called_once_with("developerconnect", "v1/" + link)
+        self.service["latestReadyRevision"] = cloud.SERVICE + "/revisions/rtiqa-ktor-api-00001-xyz"
+        self.service["trafficStatuses"] = [{"percent":100, "type":"TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"}]
+        with patch.object(cloud, "google", return_value=self.spec):
+            cloud.check_serving(self.service)
+
+    def test_container_and_operator_share_pinned_ca(self):
+        dockerfile = (cloud.HERE.parent / "Dockerfile").read_text()
+        self.assertIn(cloud.ROOTS_SHA256, dockerfile)
+        self.assertIn(cloud.ROOTS_SHA256, (cloud.HERE / "project-db.sh").read_text())
+        with cloud.pooler_roots() as path:
+            self.assertEqual(cloud.ROOTS.read_bytes().count(b"BEGIN CERTIFICATE"), 2)
+            self.assertTrue(Path(path).read_bytes().endswith(cloud.ROOTS.read_bytes()))
+        self.assertFalse(Path(path).exists())
+        with patch.object(cloud, "ROOTS_SHA256", "0"*64), self.assertRaises(SystemExit):
+            with cloud.pooler_roots():
+                self.fail("Unapproved certificate accepted")
+
+    def test_cloud_build_matches_audit(self):
+        root = cloud.HERE.parents[2]
+        build = (root / "cloudbuild.yaml").read_text()
+        self.assertIn("--service-account=" + cloud.RUNTIME + "'", build)
+        self.assertIn("--no-traffic", build)
+        self.assertIn("--set-secrets=" + ",".join(f"{k}={cloud.PREFIX}{k}:1" for k in cloud.FIELDS) + "'", build)
+        self.assertEqual((root / "core-network/api-origin.txt").read_text().strip(), check_api.ORIGIN)
+
+    def test_live_probe_rejects_redirects_and_unready_database(self):
+        with patch.object(check_api.http.client, "HTTPSConnection") as client, self.assertRaises(SystemExit):
+            client.return_value.getresponse.return_value.status = 302
+            check_api.check()
+        with patch.object(check_api, "probe", side_effect=[b"OK", b'{"status":"UP","service":"RTIQA Microservice Gateway Engine","database":"DOWN"}']), self.assertRaises(SystemExit):
+            check_api.check()
+
+
 class ImageTests(unittest.TestCase):
     def setUp(self):
         self.build_id = "12345678-1111-2222-3333-0123456789ab"
+        self.commit = "b"*40
+        self.tag = cloud.IMAGE + ":" + self.commit
         self.trigger = {"id":"android-trigger"}
         self.digest = "sha256:" + "a"*64
         self.build = {
             "id":self.build_id,"projectId":cloud.PROJECT,"buildTriggerId":self.trigger["id"],
             "serviceAccount":"projects/test/serviceAccounts/builder",
-            "substitutions":{"COMMIT_SHA":cloud.SERVER_COMMIT,"BRANCH_NAME":"main","REPO_FULL_NAME":"itqann/rtiqa-global"},
+            "substitutions":{"COMMIT_SHA":self.commit,"BRANCH_NAME":"main","REPO_FULL_NAME":"itqann/rtiqa-global"},
             "approval":{"state":"APPROVED","result":{"decision":"APPROVED"}},"status":"FAILURE",
             "steps":[
                 {"id":"test-and-package","status":"SUCCESS",
                  "args":["gradlew","-p","deploy/ktor-starter","test","installDist","--no-daemon"]},
-                {"name":"gcr.io/cloud-builders/docker","status":"SUCCESS","args":["build","-t",cloud.TAG]},
-                {"name":"gcr.io/cloud-builders/docker","status":"SUCCESS","args":["push",cloud.TAG]},
-                {"status":"FAILURE","args":["run","deploy","rtiqa-ktor-api","--image="+cloud.TAG,
+                {"name":"gcr.io/cloud-builders/docker","status":"SUCCESS","args":["build","-t",self.tag,
+                    "-f","deploy/ktor-starter/Dockerfile","deploy/ktor-starter/build/install/ktor-starter"]},
+                {"name":"gcr.io/cloud-builders/docker","status":"SUCCESS","args":["push",self.tag]},
+                {"status":"FAILURE","entrypoint":"gcloud","name":"gcr.io/google.com/cloudsdktool/cloud-sdk",
+                 "args":["run","deploy","rtiqa-ktor-api","--image="+self.tag,
                     "--service-account="+cloud.RUNTIME,"--region="+cloud.REGION,"--project="+cloud.PROJECT,
-                    "--no-traffic","--set-secrets="+",".join(f"{k}={cloud.PREFIX}{k}:1" for k in cloud.FIELDS)]}
+                    "--no-traffic","--max-instances=3","--port=8080","--set-secrets="+",".join(f"{k}={cloud.PREFIX}{k}:1" for k in cloud.FIELDS)]}
             ]}
         self.log = {"resource":{"labels":{"build_id":self.build_id}},
-                    "textPayload":f"Step #2: {cloud.SERVER_COMMIT}: digest: {self.digest} size: 1024"}
+                    "textPayload":f"Step #2: {self.commit}: digest: {self.digest} size: 1024"}
+
+    def test_successful_deploy_checks_commit_context_and_identity(self):
+        self.build["status"] = self.build["steps"][3]["status"] = "SUCCESS"
+        cloud.check_build(self.build, self.build_id, self.trigger, "builder", self.commit)
+        with self.assertRaises(SystemExit):
+            cloud.check_build(self.build, self.build_id, self.trigger, "builder", "d"*40)
+        for step, argument in ((1, "."), (3, "--service-account=foreign"), (3, "--port=8081")):
+            build = copy.deepcopy(self.build)
+            build["steps"][step]["args"].append(argument)
+            with self.assertRaises(SystemExit):
+                cloud.check_build(build, self.build_id, self.trigger, "builder", self.commit)
 
     def test_explicit_push_agrees_with_registry_no_deploy(self):
         with patch.object(cloud,"google",return_value=self.build) as api, \
                 patch.object(cloud,"cli_json",side_effect=[[self.log],{"image_summary":{"digest":self.digest}}]) as cli:
-            cloud.verify_image("global",self.build_id,self.trigger,"builder")
+            cloud.verify_image("global",self.build_id,self.trigger,"builder",self.commit)
             self.assertEqual(api.call_count,1)
             self.assertEqual(cli.call_args_list[0].args[0][:2],["logging","read"])
             self.assertEqual(cli.call_args_list[1].args[0][:4],["artifacts","docker","images","describe"])
@@ -448,21 +557,21 @@ class ImageTests(unittest.TestCase):
         for logs in ([],[dict(self.log,resource={})],[self.log,dict(self.log,
                       textPayload=self.log["textPayload"].replace("a"*64,"c"*64))]):
             with patch.object(cloud,"cli_json",return_value=logs), self.assertRaises(SystemExit):
-                cloud.push_digest(self.build)
+                cloud.push_digest(self.build,self.commit)
 
     def test_retagged_image_rejected(self):
-        self.build["results"]={"images":[{"name":cloud.TAG,"digest":self.digest}]}
+        self.build["results"]={"images":[{"name":self.tag,"digest":self.digest}]}
         with patch.object(cloud,"google",return_value=self.build), \
                 patch.object(cloud,"cli_json",return_value={"image_summary":{"digest":"sha256:"+"b"*64}}), \
                 self.assertRaisesRegex(SystemExit,"digest mismatch"):
-            cloud.verify_image("global",self.build_id,self.trigger,"builder")
+            cloud.verify_image("global",self.build_id,self.trigger,"builder",self.commit)
 
     def test_wrong_build_approval_or_push_blocks_verification(self):
         for change in [{"approval":{"state":"PENDING"}},{"buildTriggerId":"other"},
                        {"serviceAccount":"other"},{"substitutions":dict(self.build["substitutions"],BRANCH_NAME="other")},
                        {"steps":self.build["steps"][:2]+[{"status":"FAILURE"}]*2}]:
             with self.assertRaises(SystemExit):
-                cloud.check_build(dict(self.build,**change),self.build_id,self.trigger,"builder")
+                cloud.check_build(dict(self.build,**change),self.build_id,self.trigger,"builder",self.commit)
 
 
 if __name__ == "__main__":

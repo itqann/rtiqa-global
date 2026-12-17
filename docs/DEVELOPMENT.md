@@ -48,8 +48,14 @@ RTIQA uses fast JVM-based local testing for ViewModels, Repositories, DAOs, and 
 ## 🔑 Environment Variables & API Keys
 
 Use an installed JDK 17 and the checked-in Gradle wrapper. The build does not provision Java toolchains.
-Set RTIQA_API_ORIGIN to the approved Android Ktor HTTPS origin before building a connected app.
-The unconfigured debug build uses an invalid domain. Provider credentials belong on the server.
+The Android client uses the reviewed HTTPS origin in `core-network/api-origin.txt`.
+Gradle rejects conflicting `RTIQA_API_ORIGIN` settings. Keep provider credentials on the server.
+Run `python3 -IB deploy/ktor-starter/ops/check_api.py` for a read-only service check.
+The Android connected APK workflow installs a separately identified, non-debuggable staging build on API 35.
+Its instrumentation test checks database readiness and the anonymous 401 via the Android client.
+Download the seven-day artifact and compare the APK SHA-256 with the artifact name. Extract the ZIP
+and install `app-staging.apk`. A new CI signing key may require removing an older staging install,
+which clears local staging data. Keep Play signing material out of this workflow.
 Android does not consume the backend .env file. Local guidance remains available without provider access.
 
 ---

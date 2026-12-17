@@ -13,6 +13,12 @@ import com.rtiqa.backend.config.GlobalProject
 
 data class SessionProfile(val organizationId: String?, val name: String, val streak: Int, val xp: Int, val coins: Int = 0)
 
+internal fun HikariConfig.configureProductionTls() {
+    // Keep the private roots with pgJDBC. Its default LibPQFactory validates the chain.
+    addDataSourceProperty("sslmode", "verify-full")
+    addDataSourceProperty("sslrootcert", "/app/certs/postgresql.crt")
+}
+
 object DatabaseFactory {
     private val logger = LoggerFactory.getLogger(DatabaseFactory::class.java)
     private var dataSource: HikariDataSource? = null
@@ -42,10 +48,7 @@ object DatabaseFactory {
             addDataSourceProperty("prepareThreshold", "0")
             addDataSourceProperty("connectTimeout", "5")
             addDataSourceProperty("socketTimeout", "15")
-            if (GlobalProject.production) {
-                addDataSourceProperty("sslmode", "verify-full")
-                addDataSourceProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory")
-            }
+            if (GlobalProject.production) configureProductionTls()
             // Let Netty bind PORT while the startup probe waits for PostgreSQL.
             initializationFailTimeout = -1
             validate()

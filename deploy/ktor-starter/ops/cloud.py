@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Operator entry point. Default is offline. No trigger, traffic or platform mutation."""
 import argparse
+from contextlib import contextmanager
 import base64
 import getpass
+import hashlib
 import http.client
 import json
 import os
@@ -10,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import warnings
 
@@ -19,7 +22,10 @@ REF = "utihaatmnfqtlugrhpkj"
 REGION = "asia-south1"
 ROOT = f"projects/{PROJECT}/locations/{REGION}"
 SERVICE = f"{ROOT}/services/rtiqa-ktor-api"
-RUNTIME = f"rtiqa-cloud-run-runtime@{PROJECT}.iam.gserviceaccount.com"
+RUNTIME = f"rtiqa-android-runtime@{PROJECT}.iam.gserviceaccount.com"
+PROJECT_NUMBER = "34871623051"
+ROOTS = HERE.parent / "src/dist/certs/supabase-roots.crt"
+ROOTS_SHA256 = "6ecd239038a7db063a6619b71742372ecfe06c0b0ec12a9993fee4445bf0d4d6"
 FIELDS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "DATABASE_URL", "DATABASE_USER", "DATABASE_PASSWORD")
 PREFIX = "RTIQA_ANDROID_"
 ACCESS = "secretmanager.versions.access"
@@ -160,6 +166,30 @@ def reviewer():
     print("Caller diagnostics only. No permissions granted.")
 
 
+def check_trigger_source(trigger):
+    sources = [key for key in ("github", "repositoryEventConfig", "developerConnectEventConfig")
+               if trigger.get(key)]
+    require(len(sources) == 1, "STOP ambiguous trigger source")
+    source = trigger[sources[0]]
+    push = source.get("push", {})
+    require(push.get("branch") == "^main$" and not push.get("invertRegex") and not push.get("tag"),
+            "STOP expected an exact main push trigger")
+    if sources[0] == "github":
+        require(not source.get("enterpriseConfigResourceName")
+                and (source.get("owner", "") + "/" + source.get("name", "")).lower() == "itqann/rtiqa-global",
+                "STOP unexpected GitHub repository")
+        return
+    developer = sources[0] == "developerConnectEventConfig"
+    link = source.get("gitRepositoryLink" if developer else "repository", "")
+    collection = "gitRepositoryLinks" if developer else "repositories"
+    require(re.fullmatch(rf"projects/(?:{PROJECT}|{PROJECT_NUMBER})/locations/[a-z0-9-]+/connections/[\w.-]+/{collection}/[\w.-]+", link),
+            "STOP unexpected repository link")
+    repo = google("developerconnect", "v1/" + link) if developer else google("cloudbuild", "v2/" + link)
+    uri = repo.get("cloneUri" if developer else "remoteUri", "").lower().rstrip("/")
+    require(re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)itqann/rtiqa-global(?:\.git)?", uri),
+            "STOP unexpected connected repository")
+
+
 def trigger_metadata(region):
     require(re.fullmatch(r"global|[a-z]+-[a-z]+[0-9]+", region), "Invalid trigger region")
     trigger = google("cloudbuild", f"v1/projects/{PROJECT}/locations/{region}/triggers/rtiqa-ktor-api-deploy")
@@ -170,10 +200,55 @@ def trigger_metadata(region):
             "STOP missing or shared builder")
     require(trigger.get("approvalConfig", {}).get("approvalRequired") and not trigger.get("disabled")
             and trigger.get("filename") == "cloudbuild.yaml", "STOP trigger changed")
+    check_trigger_source(trigger)
     return trigger, builder
 
 
-def audit(region, metadata=None):
+def check_runtime(spec):
+    containers = spec.get("containers", [])
+    require(spec.get("serviceAccount") == RUNTIME and len(containers) == 1 and not spec.get("volumes"),
+            "STOP unexpected runtime identity, sidecar or volume")
+    container = containers[0]
+    require([port.get("containerPort") for port in container.get("ports", [])] == [8080]
+            and 0 < spec.get("scaling", {}).get("maxInstanceCount", 0) <= 3,
+            "STOP unexpected port or instance limit")
+    expected = set(FIELDS)
+    production = False
+    seen = set()
+    for entry in container.get("env", []):
+        key = entry.get("name")
+        require(key and key not in seen, "STOP duplicate or missing environment key")
+        seen.add(key)
+        if key == "KTOR_ENV":
+            production = entry.get("value") == "production"
+        if key in FIELDS or "valueSource" in entry:
+            ref = entry.get("valueSource", {}).get("secretKeyRef", {})
+            name = PREFIX + key
+            require(key in expected and "value" not in entry and ref.get("version") == "1"
+                    and ref.get("secret") in (name, f"projects/{PROJECT}/secrets/{name}",
+                                              f"projects/{PROJECT_NUMBER}/secrets/{name}"),
+                    "STOP missing, foreign, unpinned or unexpected secret")
+            expected.remove(key)
+    require(production and not expected, "STOP incomplete production configuration")
+
+
+def check_serving(service):
+    require(service.get("terminalCondition", {}).get("state") == "CONDITION_SUCCEEDED"
+            and not service.get("reconciling"), "STOP service readiness unconfirmed")
+    check_runtime(service["template"])
+    live = [t for t in service.get("trafficStatuses", []) if t.get("percent", 0) > 0]
+    require(sum(t["percent"] for t in live) == 100, "STOP incomplete traffic status")
+    for traffic in live:
+        revision = traffic.get("revision", "")
+        if not revision and traffic.get("type") == "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST":
+            revision = service.get("latestReadyRevision", "")
+        revision = revision.removeprefix(SERVICE + "/revisions/")
+        require(re.fullmatch(r"rtiqa-ktor-api-[a-z0-9-]+", revision), "STOP unresolved serving revision")
+        check_runtime(google("run", f"v2/{SERVICE}/revisions/{revision}"))
+    print("Verified template and all serving revisions, five pinned Android secrets, port and scaling.")
+
+
+def audit(region, metadata=None, serving=False):
     trigger, builder = metadata or trigger_metadata(region)
     service = google("run", "v2/" + SERVICE)
     spec = service["template"]
@@ -182,6 +257,9 @@ def audit(region, metadata=None):
     print("Runtime state", service.get("terminalCondition", {}).get("state", "UNKNOWN"),
           "revision limit", spec.get("scaling", {}).get("maxInstanceCount", "default"))
     number = google("cloudresourcemanager", f"v1/projects/{PROJECT}")["projectNumber"]
+    require(number == PROJECT_NUMBER, "STOP unexpected project number")
+    if serving:
+        check_serving(service)
     for account in (builder, RUNTIME):
         identity = google("iam", f"v1/projects/-/serviceAccounts/{account}")
         require(identity.get("projectId") == PROJECT and identity.get("email") == account
@@ -283,15 +361,28 @@ def inventory(builder, number, snapshot=None, new_grants=()):
     return pending
 
 
-def check_pooler(host, password):
+@contextmanager
+def pooler_roots():
+    # Public Pooler chains and the two production Supabase roots. Never install globally.
+    path = os.environ.get("POOLER_SSLROOTCERT", "system")
+    public = Path("/etc/ssl/certs/ca-certificates.crt" if path == "system" else path)
+    require(public.is_absolute() and public.is_file() and ROOTS.is_file(), "STOP missing Pooler roots")
+    roots = ROOTS.read_bytes()
+    require(hashlib.sha256(roots).hexdigest() == ROOTS_SHA256, "STOP Supabase CA integrity")
+    with tempfile.NamedTemporaryFile(prefix="rtiqa-ca-") as bundle:
+        bundle.write(public.read_bytes() + b"\n" + roots)
+        bundle.flush()
+        yield bundle.name
+
+
+def check_pooler(host, password, schema_version=14):
     """Exercise the exact runtime endpoint before writing anything. Never use an admin credential."""
     require(re.fullmatch(r"aws-[0-9]+-ap-south-1\.pooler\.supabase\.com", host), "Invalid pooler endpoint")
     require(len(password) >= 24 and not any(c in password for c in "\r\n\x00"), "Invalid password format")
+    require(schema_version in (14, 15), "STOP unexpected schema baseline")
     user = "rtiqa_runtime." + REF
-    cert = os.environ.get("POOLER_SSLROOTCERT", "system")
-    require(cert == "system" or (Path(cert).is_absolute() and Path(cert).is_file()), "Invalid Pooler trust store")
     env = {k:v for k,v in os.environ.items() if not k.startswith("PG")}
-    env.update(PGSSLMODE="verify-full", PGSSLROOTCERT=cert, PGGSSENCMODE="disable",
+    env.update(PGSSLMODE="verify-full", PGGSSENCMODE="disable",
                PGCONNECT_TIMEOUT="8", PGHOST=host, PGPORT="6543", PGUSER=user, PGDATABASE="postgres")
     # libpq reads the password from an anonymous 0600 file. No password in argv, env or logs.
     fd = os.memfd_create("pgpass")
@@ -301,11 +392,11 @@ def check_pooler(host, password):
         os.write(fd, f"{host}:6543:postgres:{user}:{escaped}\n".encode())
         os.lseek(fd,0,0)
         env["PGPASSFILE"] = f"/proc/self/fd/{fd}"
-        query = """BEGIN READ ONLY;
+        query = f"""BEGIN READ ONLY;
           SET LOCAL statement_timeout='5s';
           SELECT current_database(),current_user,session_user,
                  (SELECT array_agg(version ORDER BY version) FROM mobile.schema_history)
-                     = ARRAY(SELECT generate_series(1,14)),
+                     = ARRAY(SELECT generate_series(1,{schema_version})),
                  NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
                      AND NOT has_schema_privilege(current_user,'mobile','CREATE')
                      AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace
@@ -313,8 +404,10 @@ def check_pooler(host, password):
                      AND mobile.actor() IS NULL AND mobile.tenant() IS NULL
           FROM pg_roles WHERE rolname=current_user;
           ROLLBACK;"""
-        probe = subprocess.run(["psql","-XAtqw","-v","ON_ERROR_STOP=1","-c",query],
-                               env=env, capture_output=True, pass_fds=(fd,), timeout=15)
+        with pooler_roots() as bundle:
+            env["PGSSLROOTCERT"] = bundle
+            probe = subprocess.run(["psql","-XAtqw","-v","ON_ERROR_STOP=1","-c",query],
+                                   env=env, capture_output=True, pass_fds=(fd,), timeout=15)
     finally:
         os.close(fd)
     require(probe.returncode == 0, "STOP Pooler connection/query failed. Check Connect, TLS, runtime role and migrations.")
@@ -324,21 +417,19 @@ def check_pooler(host, password):
     return dict(DATABASE_URL=f"postgresql://{host}:6543/postgres", DATABASE_USER=user, DATABASE_PASSWORD=password)
 
 
-def pooler_inputs():
+def pooler_inputs(schema_version=14):
     require(sys.stdin.isatty(), "Interactive terminal required")
     warnings.simplefilter("error", getpass.GetPassWarning)
     host = input("Android ap-south-1 transaction pooler hostname from Connect: ").strip()
     password = getpass.getpass("Provisioned Android rtiqa_runtime password: ")
-    return check_pooler(host, password)
+    return check_pooler(host, password, schema_version)
 
 
 def initial_password(host):
     """Use the Session Pooler only for the interactive SCRAM change."""
     require(re.fullmatch(r"aws-[0-9]+-ap-south-1\.pooler\.supabase\.com", host), "Invalid session host")
-    cert = os.environ.get("POOLER_SSLROOTCERT", "system")
-    require(cert == "system" or (Path(cert).is_absolute() and Path(cert).is_file()), "Invalid trust store")
     env = {k:v for k,v in os.environ.items() if not k.startswith("PG")}
-    env.update(PGSSLMODE="verify-full", PGSSLROOTCERT=cert, PGCONNECT_TIMEOUT="8",
+    env.update(PGSSLMODE="verify-full", PGCONNECT_TIMEOUT="8",
                PGGSSENCMODE="disable", PSQL_HISTORY="/dev/null")
     guard = """SET password_encryption='scram-sha-256';
         DO $$ BEGIN
@@ -350,9 +441,11 @@ def initial_password(host):
           THEN RAISE EXCEPTION 'Unexpected Android database state'; END IF;
         END $$;"""
     print("Enter the Android database admin password, then a NEW random runtime password twice.")
-    subprocess.run(["psql","-X","-W","-v","ON_ERROR_STOP=1","-h",host,"-p","5432",
-                    "-U","postgres."+REF,"-d","postgres","-c",guard,
-                    "-c",r"\password rtiqa_runtime"], env=env, check=True)
+    with pooler_roots() as bundle:
+        env["PGSSLROOTCERT"] = bundle
+        subprocess.run(["psql","-X","-W","-v","ON_ERROR_STOP=1","-h",host,"-p","5432",
+                        "-U","postgres."+REF,"-d","postgres","-c",guard,
+                        "-c",r"\password rtiqa_runtime"], env=env, check=True)
 
 
 def provision(pending, builder, number, initialize=False):
@@ -413,20 +506,19 @@ def provision(pending, builder, number, initialize=False):
     print("ANDROID_SECRETS_VERIFIED=5")
 
 
-# The approved server on main. Updating this pin requires reviewing cloudbuild.yaml again.
-SERVER_COMMIT = "0711c43da7b2156150a65a37c4780239e3d0fecf"
 IMAGE = f"{REGION}-docker.pkg.dev/{PROJECT}/rtiqa/rtiqa-ktor-api"
-TAG = IMAGE + ":" + SERVER_COMMIT
 DIGEST = r"sha256:[a-f0-9]{64}"
 
 
-def check_build(build, build_id, trigger, builder):
+def check_build(build, build_id, trigger, builder, commit):
+    require(re.fullmatch(r"[0-9a-f]{40}", commit), "STOP expected reviewed full commit SHA")
+    tag = IMAGE + ":" + commit
     subst = build.get("substitutions", {})
     approval = build.get("approval", {})
     require(build.get("projectId") == PROJECT and build.get("id") == build_id
             and trigger.get("id") and build.get("buildTriggerId") == trigger["id"]
             and build.get("serviceAccount", "").split("/")[-1] == builder
-            and subst.get("COMMIT_SHA") == SERVER_COMMIT and subst.get("BRANCH_NAME") == "main",
+            and subst.get("COMMIT_SHA") == commit and subst.get("BRANCH_NAME") == "main",
             "STOP build does not match approved Android trigger, identity or commit")
     github = trigger.get("github", {})
     repo = subst.get("REPO_FULL_NAME")
@@ -447,28 +539,35 @@ def check_build(build, build_id, trigger, builder):
             approval.get("result", {}).get("decision", "APPROVED") == "APPROVED",
             "STOP no approved build")
     steps = build.get("steps", [])
-    require(build.get("status") == "FAILURE" and
-            [step.get("status") for step in steps] == ["SUCCESS"] * 3 + ["FAILURE"]
+    status = build.get("status")
+    require(status in ("SUCCESS", "FAILURE") and
+            [step.get("status") for step in steps] == ["SUCCESS"] * 3 + [status]
             and not any(s.get("allowFailure") or s.get("allowExitCodes") for s in steps),
-            "STOP expected a successful package, build and push followed by failed deployment")
+            "STOP expected a successful package, build and push and a completed deployment attempt")
     build_args, push_args, deploy_args = [
-        [arg.replace("${COMMIT_SHA}", SERVER_COMMIT).replace("$COMMIT_SHA", SERVER_COMMIT)
+        [arg.replace("${COMMIT_SHA}", commit).replace("$COMMIT_SHA", commit)
          for arg in step.get("args", [])] for step in steps[1:]]
     require(steps[0].get("id") == "test-and-package"
             and steps[0].get("args") == ["gradlew", "-p", "deploy/ktor-starter", "test", "installDist", "--no-daemon"]
             and steps[1].get("name") == steps[2].get("name") == "gcr.io/cloud-builders/docker"
-            and build_args[:3] == ["build", "-t", TAG] and push_args == ["push", TAG]
+            and build_args == ["build", "-t", tag, "-f", "deploy/ktor-starter/Dockerfile",
+                               "deploy/ktor-starter/build/install/ktor-starter"]
+            and push_args == ["push", tag] and steps[3].get("entrypoint") == "gcloud"
+            and steps[3].get("name") == "gcr.io/google.com/cloudsdktool/cloud-sdk"
+            and len({arg.split("=", 1)[0] for arg in deploy_args}) == len(deploy_args)
+            and "--max-instances=3" in deploy_args and "--port=8080" in deploy_args
             and deploy_args[:3] == ["run", "deploy", "rtiqa-ktor-api"]
-            and "--image=" + TAG in deploy_args and "--no-traffic" in deploy_args
+            and "--image=" + tag in deploy_args and "--no-traffic" in deploy_args
             and "--service-account=" + RUNTIME in deploy_args and "--project=" + PROJECT in deploy_args
             and "--region=" + REGION in deploy_args
             and "--set-secrets=" + ",".join(f"{k}={PREFIX}{k}:1" for k in FIELDS) in deploy_args,
             "STOP unexpected image, push or deployment target")
 
 
-def push_digest(build):
+def push_digest(build, commit):
+    tag = IMAGE + ":" + commit
     images = build.get("results", {}).get("images", [])
-    evidence = {item.get("digest") for item in images if item.get("name") == TAG}
+    evidence = {item.get("digest") for item in images if item.get("name") == tag}
     if not evidence:
         # cloudbuild.yaml uses an explicit docker push, not a top-level images list.
         query = (f'resource.type="build" AND resource.labels.build_id="{build["id"]}" '
@@ -481,7 +580,7 @@ def push_digest(build):
             if row.get("resource", {}).get("labels", {}).get("build_id") != build["id"]:
                 continue
             line = row.get("textPayload") or row.get("jsonPayload", {}).get("message", "")
-            match = re.fullmatch(r'(?:Step #2(?: - "[^"]+")?:\s*)?' + SERVER_COMMIT +
+            match = re.fullmatch(r'(?:Step #2(?: - "[^"]+")?:\s*)?' + commit +
                                  r':\s+digest:\s+(' + DIGEST + r')\s+size:\s+\d+', line.strip())
             if match:
                 evidence.add(match[1])
@@ -490,13 +589,14 @@ def push_digest(build):
     return evidence.pop()
 
 
-def verify_image(region, build_id, trigger, builder):
+def verify_image(region, build_id, trigger, builder, commit):
+    tag = IMAGE + ":" + commit
     require(re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", build_id),
-            "STOP expected the failed Cloud Build UUID")
+            "STOP expected the approved Cloud Build UUID")
     build = google("cloudbuild", f"v1/projects/{PROJECT}/locations/{region}/builds/{build_id}")
-    check_build(build, build_id, trigger, builder)
-    digest = push_digest(build)
-    report = cli_json(["artifacts", "docker", "images", "describe", TAG, "--project=" + PROJECT],
+    check_build(build, build_id, trigger, builder, commit)
+    digest = push_digest(build, commit)
+    report = cli_json(["artifacts", "docker", "images", "describe", tag, "--project=" + PROJECT],
                       "REGISTRY_LOOKUP_FAILED")
     summary = report.get("image_summary") or report.get("imageSummary") or {}
     pinned = IMAGE + "@" + digest
@@ -548,22 +648,28 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", nargs="?", choices=["plan","prepare","image","reviewer","audit","bootstrap","pooler","migrate","secrets","alerts","backup"], default="plan")
     parser.add_argument("--region", default="global", help="Existing trigger region")
-    parser.add_argument("--build-id", default="", help="Approved build with failed deployment")
+    parser.add_argument("--build-id", default="", help="Approved Cloud Build UUID")
+    parser.add_argument("--commit", default="", help="Independently reviewed full main SHA for image/prepare")
+    parser.add_argument("--schema-version", type=int, choices=(14, 15),
+                        help="Expected Pooler baseline. Live V14, candidate V15 after separate approval.")
     parser.add_argument("--channel", default="")
     parser.add_argument("--approve", default="")
     args = parser.parse_args()
+    require(args.schema_version is None or args.mode == "pooler", "STOP --schema-version is for pooler only")
     print(PROJECT, REF, args.mode)
     if args.mode == "plan":
-        print("Offline. audit -> migrate -> assign runtime password -> pooler -> secrets -> alerts -> backup. No deployment.")
+        print("Offline. Existing deployment: audit, pooler, image. No provisioning or deployment.")
         return
     if args.mode == "pooler":
-        pooler_inputs()
+        pooler_inputs(args.schema_version or 14)
         return
     if args.mode not in ("audit", "reviewer", "image"):
         require(args.approve == args.mode + "-" + REF, "STOP explicit phase approval required")
     if args.mode == "backup":
         subprocess.run(["bash",HERE/"project-db.sh","backup"],check=True)
         return
+    if args.mode in ("prepare", "image"):
+        require(re.fullmatch(r"[0-9a-f]{40}", args.commit), "STOP supply independently reviewed --commit SHA")
     TOKEN = subprocess.run(["gcloud","auth","print-access-token","--quiet"],capture_output=True,
                            text=True,check=True).stdout.strip()
     if args.mode == "reviewer":
@@ -576,14 +682,14 @@ def main():
             builder, number = audit(args.region, metadata)
             prepare(snapshot, builder, number)
         print("IMAGE_CHECK read-only")
-        build_id = args.build_id or input("Failed approved Cloud Build ID (UUID): ").strip()
+        build_id = args.build_id or input("Approved Cloud Build ID (UUID): ").strip()
         try:
-            verify_image(args.region, build_id, *metadata)
+            verify_image(args.region, build_id, *metadata, args.commit)
         except (SystemExit, Exception):
             print("IMAGE_REUSE=UNVERIFIED. Do not deploy a tag. Retry only image mode.")
             raise
         return
-    builder, number = audit(args.region)
+    builder, number = audit(args.region, serving=args.mode == "audit")
     pending = inventory(builder, number)
     if args.mode == "migrate":
         subprocess.run(["bash",HERE/"project-db.sh","apply"],check=True,

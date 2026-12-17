@@ -207,7 +207,7 @@ BEGIN
             v_total_coins,
             v_today_xp,
             v_existing.is_verified,
-            v_existing.record_type;
+            v_existing.record_type::text;
         RETURN;
     END IF;
 
@@ -306,7 +306,7 @@ BEGIN
         p_duration_seconds, p_combo_peak, v_accuracy, v_xp, v_coins,
         v_day_key, v_played_at, v_is_verified, v_record_type
     )
-    ON CONFLICT (user_id, session_id) DO NOTHING
+    ON CONFLICT ON CONSTRAINT unique_user_game_session DO NOTHING
     RETURNING id INTO v_inserted_id;
 
     IF v_inserted_id IS NOT NULL THEN

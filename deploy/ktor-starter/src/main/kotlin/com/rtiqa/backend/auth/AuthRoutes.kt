@@ -72,7 +72,8 @@ fun Route.authRoutes(
                         full_name = profile.name,
                         name = profile.name,
                         streakCount = profile.streak,
-                        totalXp = profile.xp
+                        totalXp = profile.xp,
+                        coins = profile.coins
                     ),
                     organization_id = profile.organizationId
                 )
@@ -123,7 +124,8 @@ fun Route.authRoutes(
                         full_name = profile.name,
                         name = profile.name,
                         streakCount = profile.streak,
-                        totalXp = profile.xp
+                        totalXp = profile.xp,
+                        coins = profile.coins
                     ),
                     organization_id = profile.organizationId
                 )

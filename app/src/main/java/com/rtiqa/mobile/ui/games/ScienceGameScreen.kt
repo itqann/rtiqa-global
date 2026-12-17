@@ -1,13 +1,31 @@
 package com.rtiqa.mobile.ui.games
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,195 +35,260 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-
-data class ScienceQuestion(
-    val promptAr: String,
-    val promptEn: String,
-    val optionsAr: List<String>,
-    val optionsEn: List<String>,
-    val correctIndex: Int
-)
+import java.util.UUID
 
 @Composable
 fun ScienceGameScreen(
     difficulty: GameDifficulty,
+    ageGroup: AgeGroup = AgeGroup.JUNIORS,
     isArabic: Boolean,
+    submissionResult: GameSubmissionResult? = null,
     onBack: () -> Unit,
-    onGameCompleted: (score: Int, xpEarned: Int) -> Unit
+    onSubmitRound: (GameRoundSubmission) -> Unit
 ) {
-    val coroutineScope = rememberCoroutineScope()
-    val questions = remember(difficulty) {
-        listOf(
-            ScienceQuestion(
-                promptAr = "ما هو العنصر الكيميائي الأكثر وفراً في قشرة الأرض؟",
-                promptEn = "What is the most abundant chemical element in Earth's crust?",
-                optionsAr = listOf("الأكسجين", "السيليكون", "الحديد", "الألومنيوم"),
-                optionsEn = listOf("Oxygen", "Silicon", "Iron", "Aluminum"),
-                correctIndex = 0
-            ),
-            ScienceQuestion(
-                promptAr = "ما هي سرعة الضوء في الفراغ تقريباً؟",
-                promptEn = "What is the approximate speed of light in vacuum?",
-                optionsAr = listOf("300,000 كم/ثانية", "150,000 كم/ثانية", "1,000 كم/ثانية", "3,000,000 كم/ثانية"),
-                optionsEn = listOf("300,000 km/s", "150,000 km/s", "1,000 km/s", "3,000,000 km/s"),
-                correctIndex = 0
-            ),
-            ScienceQuestion(
-                promptAr = "أي كوكب يُعرف بالكوكب الأحمر؟",
-                promptEn = "Which planet is known as the Red Planet?",
-                optionsAr = listOf("المريخ", "المشتري", "زحل", "الزهرة"),
-                optionsEn = listOf("Mars", "Jupiter", "Saturn", "Venus"),
-                correctIndex = 0
-            )
-        )
+    val totalTime = when (difficulty) {
+        GameDifficulty.EASY, GameDifficulty.MEDIUM -> 60
+        GameDifficulty.HARD, GameDifficulty.EXPERT -> 75
     }
 
-    var currentIndex by remember { mutableStateOf(0) }
-    var score by remember { mutableStateOf(0) }
-    var timeLeft by remember { mutableStateOf(25) }
-    var isGameOver by remember { mutableStateOf(false) }
-    var selectedIndex by remember { mutableStateOf<Int?>(null) }
-    var feedbackMessage by remember { mutableStateOf<String?>(null) }
+    var roundKey by remember { mutableIntStateOf(0) }
+    var sessionId by remember(roundKey) { mutableStateOf(UUID.randomUUID().toString()) }
+    val questions = remember(difficulty, ageGroup, roundKey) {
+        WordAndScienceBank.getScienceRound(difficulty, ageGroup)
+    }
+
+    var currentIndex by remember(roundKey) { mutableIntStateOf(0) }
+    var correctCount by remember(roundKey) { mutableIntStateOf(0) }
+    var mistakesCount by remember(roundKey) { mutableIntStateOf(0) }
+    var currentStreak by remember(roundKey) { mutableIntStateOf(0) }
+    var comboPeak by remember(roundKey) { mutableIntStateOf(0) }
+    var timeLeft by remember(roundKey) { mutableIntStateOf(totalTime) }
+    var activeSeconds by remember(roundKey) { mutableIntStateOf(0) }
+    var isGameOver by remember(roundKey) { mutableStateOf(false) }
+    var selectedIndex by remember(roundKey) { mutableStateOf<Int?>(null) }
+    var showExplanation by remember(roundKey) { mutableStateOf(false) }
+    var submittedSessionId by remember(roundKey) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(roundKey, isGameOver, showExplanation) {
+        while (!isGameOver && !showExplanation && timeLeft > 0) {
+            delay(1000L)
+            timeLeft -= 1
+            activeSeconds += 1
+            if (timeLeft <= 0) {
+                isGameOver = true
+            }
+        }
+    }
+
+    LaunchedEffect(isGameOver, sessionId) {
+        if (isGameOver && submittedSessionId != sessionId) {
+            submittedSessionId = sessionId
+            onSubmitRound(
+                GameRoundSubmission(
+                    sessionId = sessionId,
+                    gameType = GameType.SCIENCE_TRIVIA,
+                    difficulty = difficulty,
+                    ageGroup = ageGroup,
+                    correctCount = correctCount,
+                    totalCount = questions.size,
+                    mistakesCount = mistakesCount,
+                    durationSeconds = activeSeconds.coerceAtLeast(1),
+                    comboPeak = comboPeak,
+                    isCompletedNormally = true
+                )
+            )
+        }
+    }
 
     val current = questions.getOrNull(currentIndex)
 
-    LaunchedEffect(isGameOver, timeLeft, currentIndex) {
-        if (!isGameOver && timeLeft > 0) {
-            delay(1000L)
-            timeLeft--
-        } else if (timeLeft == 0 && !isGameOver) {
-            isGameOver = true
-        }
-    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        GamePlayTopBar(
+            title = if (isArabic) "مختبر العلوم والمعرفة" else "Science & Knowledge Lab",
+            difficulty = difficulty,
+            ageGroup = ageGroup,
+            isArabic = isArabic,
+            streak = currentStreak,
+            timerText = "${timeLeft}s",
+            isWarningTime = timeLeft <= 10,
+            onBack = onBack
+        )
 
-    Scaffold(
-        topBar = {
-            Row(
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (isGameOver || current == null) {
+            GameVerifiedResultCard(
+                submissionResult = submissionResult?.takeIf { it.record.sessionId == sessionId },
+                isArabic = isArabic,
+                gameType = GameType.SCIENCE_TRIVIA,
+                onPlayAgain = { roundKey++ },
+                onReturnToHub = onBack
+            )
+        } else {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isArabic) "السؤال ${currentIndex + 1} من ${questions.size}" else "Question ${currentIndex + 1} of ${questions.size}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = if (isArabic) current.disciplineAr else current.disciplineEn,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isArabic) "مسابقة العلوم والمعرفة 🔬" else "Science & Knowledge Trivia 🔬",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                LinearProgressIndicator(
+                    progress = { (currentIndex + 1).toFloat() / questions.size },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(4.dp))
                 )
-            }
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(20.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isGameOver || current == null) {
-                val xpEarned = (score * difficulty.xpMultiplier).toInt().coerceAtLeast(60)
+
+                Spacer(modifier = Modifier.height(18.dp))
+
                 Card(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(text = "🧪", fontSize = 48.sp)
-                        Spacer(modifier = Modifier.height(12.dp))
+                    Column(modifier = Modifier.padding(20.dp)) {
                         Text(
-                            text = if (isArabic) "أتممت مسابقة العلوم بنجاح!" else "Science Challenge Completed!",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            text = if (isArabic) current.promptAr else current.promptEn,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 24.sp
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(text = "${if (isArabic) "النقاط:" else "Score:"} $score", fontSize = 18.sp)
-                        Text(text = "${if (isArabic) "نقاط الخبرة XP:" else "XP Earned:"} +$xpEarned", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Button(
-                            onClick = { onGameCompleted(score, xpEarned) },
-                            modifier = Modifier.fillMaxWidth().testTag("finish_science_game_btn")
-                        ) {
-                            Text(if (isArabic) "حفظ النتيجة والمتابعة" else "Save & Continue")
-                        }
                     }
                 }
-            } else {
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                val options = if (isArabic) current.optionsAr else current.optionsEn
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(text = "${if (isArabic) "السؤال" else "Question"} ${currentIndex + 1}/${questions.size}", fontWeight = FontWeight.Bold)
-                        Text(text = "⏳ ${timeLeft}s", fontWeight = FontWeight.Bold, color = if (timeLeft < 10) Color.Red else MaterialTheme.colorScheme.primary)
-                    }
+                    options.forEachIndexed { index, option ->
+                        val isSelected = selectedIndex == index
+                        val isCorrect = index == current.correctIndex
+                        val btnColor = when {
+                            selectedIndex == null -> MaterialTheme.colorScheme.surfaceVariant
+                            isCorrect -> Color(0xFF10B981)
+                            isSelected -> Color(0xFFEF4444)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        }
 
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Button(
+                            onClick = {
+                                if (selectedIndex == null) {
+                                    selectedIndex = index
+                                    if (isCorrect) {
+                                        correctCount += 1
+                                        currentStreak += 1
+                                        if (currentStreak > comboPeak) comboPeak = currentStreak
+                                    } else {
+                                        mistakesCount += 1
+                                        currentStreak = 0
+                                    }
+                                    showExplanation = true
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("science_option_$index"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = btnColor)
                         ) {
                             Text(
-                                text = if (isArabic) current.promptAr else current.promptEn,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                text = option,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selectedIndex != null && (isCorrect || isSelected)) Color.White else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    val options = if (isArabic) current.optionsAr else current.optionsEn
-                    options.forEachIndexed { index, option ->
-                        val isSelected = selectedIndex == index
-                        Button(
-                            onClick = {
-                                selectedIndex = index
-                                val correct = index == current.correctIndex
-                                if (correct) {
-                                    score += 25
-                                    feedbackMessage = if (isArabic) "إجابة علمية صحيحة! +25" else "Correct Science Answer! +25"
+                if (showExplanation) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            val correctLabel = options.getOrNull(current.correctIndex).orEmpty()
+                            Text(
+                                text = if (selectedIndex == current.correctIndex) {
+                                    if (isArabic) "✓ معلومة علمية دقيقة!" else "✓ Accurate Science Answer!"
                                 } else {
-                                    feedbackMessage = if (isArabic) "إجابة غير دقيقة." else "Incorrect answer."
-                                }
-                                coroutineScope.launch {
-                                    delay(1200L)
+                                    if (isArabic) "✗ الإجابة الصحيحة: $correctLabel" else "✗ Correct Answer: $correctLabel"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (selectedIndex == current.correctIndex) Color(0xFF10B981) else Color(0xFFEF4444)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (isArabic) current.explanationAr else current.explanationEn,
+                                fontSize = 13.sp
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = {
                                     selectedIndex = null
-                                    feedbackMessage = null
-                                    if (currentIndex + 1 < questions.size) {
-                                        currentIndex++
+                                    showExplanation = false
+                                    if (currentIndex < questions.lastIndex) {
+                                        currentIndex += 1
                                     } else {
                                         isGameOver = true
                                     }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-                            )
-                        ) {
-                            Text(text = option, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("science_next_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = if (currentIndex < questions.lastIndex) {
+                                        if (isArabic) "السؤال التالي ➔" else "Next Question ➔"
+                                    } else {
+                                        if (isArabic) "عرض النتيجة" else "Finish Round"
+                                    },
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
-                    }
-
-                    feedbackMessage?.let { msg ->
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(text = msg, fontWeight = FontWeight.Bold, color = if (msg.contains("صحيحة") || msg.contains("Correct")) Color(0xFF10B981) else Color.Red)
                     }
                 }
             }

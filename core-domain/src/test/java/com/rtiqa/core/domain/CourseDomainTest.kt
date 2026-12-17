@@ -99,4 +99,16 @@ class CourseDomainTest {
         )
         assertEquals("school_international_42", lesson.schoolId)
     }
+
+    @Test
+    fun courseNormalizedProgress_handlesBothUnitAndPercentageScales() {
+        val fractional = Course("c1", "A", "D", "M", 4, 40, progressPercent = 0.5f)
+        val percentage = Course("c2", "B", "D", "M", 4, 40, progressPercent = 25.0f)
+        val completePercentage = Course("c3", "C", "D", "M", 4, 40, progressPercent = 100.0f)
+
+        assertEquals(0.5f, fractional.normalizedProgress(), 0.001f)
+        assertEquals(0.25f, percentage.normalizedProgress(), 0.001f)
+        assertEquals(1.0f, completePercentage.normalizedProgress(), 0.001f)
+        assertTrue(completePercentage.isFullyCompleted())
+    }
 }

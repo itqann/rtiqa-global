@@ -55,6 +55,15 @@ class AppDiContainer(val context: Context) {
     companion object {
         const val REST_AUTH_ENABLED = true
         private val sharedSyncMutex = Mutex()
+
+        @Volatile
+        private var INSTANCE: AppDiContainer? = null
+
+        fun getInstance(context: Context): AppDiContainer {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: AppDiContainer(context.applicationContext).also { INSTANCE = it }
+            }
+        }
     }
 
     val globalSyncMutex: Mutex get() = sharedSyncMutex
@@ -117,7 +126,8 @@ class AppDiContainer(val context: Context) {
             preferences = preferencesDataStore,
             scheduleUpload = {
                 com.rtiqa.core.data.worker.OfflineSyncWorker.triggerImmediateSync(context.applicationContext)
-            }
+            },
+            userProfileDao = database.userProfileDao()
         )
     }
 

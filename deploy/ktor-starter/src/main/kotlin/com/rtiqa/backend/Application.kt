@@ -10,6 +10,7 @@ import com.rtiqa.backend.config.SupabaseConfig
 import com.rtiqa.backend.database.DatabaseFactory
 import com.rtiqa.backend.sync.userSyncRoutes
 import com.rtiqa.backend.tournaments.tournamentRoutes
+import com.rtiqa.backend.games.gameSyncRoutes
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
@@ -97,6 +98,7 @@ fun Application.module() {
         courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
         userSyncRoutes()
+        gameSyncRoutes()
         tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
     }
 }

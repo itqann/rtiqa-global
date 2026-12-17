@@ -1,5 +1,6 @@
 package com.rtiqa.mobile.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ fun DownloadsScreen(
     downloadedCourses: List<Course>,
     downloadedLessons: List<Lesson>,
     onLessonClick: (String) -> Unit,
+    onCourseClick: (String) -> Unit = {},
     isArabic: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -78,6 +80,59 @@ fun DownloadsScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         LazyColumn(modifier = Modifier.fillMaxSize()) {
+            if (downloadedCourses.isNotEmpty()) {
+                item {
+                    Text(
+                        text = if (isArabic) "المقررات المحمّلة (${downloadedCourses.size})" else "Downloaded Courses (${downloadedCourses.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                items(downloadedCourses, key = { "course_${it.id}" }) { course ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clickable { onCourseClick(course.id) }
+                            .testTag("downloaded_course_${course.id}"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DownloadDone,
+                                contentDescription = "محفوظ محلياً",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isArabic) course.titleAr.ifBlank { course.title } else course.title,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = if (isArabic) "${course.totalLessons} دروس • متاح بدون إنترنت" else "${course.totalLessons} lessons • Available offline",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
             item {
                 Text(
                     text = stringResource(R.string.downloaded_lessons_count, downloadedLessons.size),
@@ -87,11 +142,12 @@ fun DownloadsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            items(downloadedLessons) { lesson ->
+            items(downloadedLessons, key = { "lesson_${it.id}" }) { lesson ->
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 10.dp)
+                        .clickable { onLessonClick(lesson.id) }
                         .testTag("downloaded_item_${lesson.id}"),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -110,7 +166,7 @@ fun DownloadsScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isArabic) lesson.titleAr else lesson.title,
+                                text = if (isArabic) lesson.titleAr.ifBlank { lesson.title } else lesson.title,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
                             )

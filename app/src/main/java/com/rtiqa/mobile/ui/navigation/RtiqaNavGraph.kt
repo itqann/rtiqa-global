@@ -16,6 +16,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -81,10 +82,13 @@ fun RtiqaApp(
     courseViewModel: CourseViewModel = viewModel(),
     aiTutorViewModel: AiTutorViewModel = viewModel(),
     quizViewModel: QuizViewModel = viewModel(),
+    gamesViewModel: com.rtiqa.mobile.ui.games.GamesViewModel = viewModel(),
     navController: NavHostController = rememberNavController()
 ) {
     val context = LocalContext.current
-    val appDiContainer = remember(context) { AppDiContainer(context.applicationContext) }
+    val appDiContainer = remember(context) {
+        AppDiContainer.getInstance(context.applicationContext).also { it.apiService }
+    }
     val scope = rememberCoroutineScope()
 
     val activeSession by appDiContainer.authRepository.observeUserSession().collectAsState(initial = null)
@@ -103,6 +107,7 @@ fun RtiqaApp(
     }
     val userProfile by mainViewModel.userProfile.collectAsState()
     val isOnline by mainViewModel.isOnline.collectAsState()
+    val coreCourses by mainViewModel.coreCourses.collectAsState()
 
     val courses by courseViewModel.filteredCourses.collectAsState()
     val bookmarkedCourses by courseViewModel.bookmarkedCourses.collectAsState()
@@ -231,11 +236,18 @@ fun RtiqaApp(
                 val enrolledCourses by courseViewModel.enrolledCourses.collectAsState()
                 val completedLessonsCount by courseViewModel.completedLessonsCount.collectAsState()
                 val passedQuizzesCount by courseViewModel.passedQuizzesCount.collectAsState()
+                val useCoreCatalog = activeSession != null && coreCourses.isNotEmpty()
+                val homeCourses = if (useCoreCatalog) coreCourses else courses
+                val homeEnrolled = if (useCoreCatalog) {
+                    coreCourses.filter { it.isEnrolled || it.progressPercent > 0f }.ifEmpty { coreCourses }
+                } else {
+                    enrolledCourses
+                }
 
                 HomeScreen(
                     userProfile = userProfile,
-                    courses = courses,
-                    enrolledCourses = enrolledCourses,
+                    courses = homeCourses,
+                    enrolledCourses = homeEnrolled,
                     completedLessonsCount = completedLessonsCount,
                     passedQuizzesCount = passedQuizzesCount,
                     onCourseClick = { courseId ->
@@ -246,8 +258,23 @@ fun RtiqaApp(
                         navController.navigate("lesson_player/$lessonId")
                     },
                     onNavigate = { route -> navController.navigate(route) },
-                    onToggleBookmark = { id, status -> courseViewModel.toggleBookmark(id, status) },
-                    onToggleDownload = { id, status -> courseViewModel.toggleCourseDownload(id, status) },
+                    onToggleBookmark = { id, status ->
+                        if (useCoreCatalog) {
+                            scope.launch { appDiContainer.courseRepository.toggleBookmark(id, !status) }
+                        } else {
+                            courseViewModel.toggleBookmark(id, status)
+                        }
+                    },
+                    onToggleDownload = { id, status ->
+                        if (useCoreCatalog) {
+                            scope.launch {
+                                if (!status) appDiContainer.downloadManager.downloadCourse(id)
+                                else appDiContainer.downloadManager.deleteCourseDownload(id)
+                            }
+                        } else {
+                            courseViewModel.toggleCourseDownload(id, status)
+                        }
+                    },
                     onToggleLanguage = { mainViewModel.toggleLanguage() },
                     isArabic = isArabic
                 )
@@ -279,7 +306,7 @@ fun RtiqaApp(
                     viewModel = courseDetailViewModel,
                     onBackClick = { navController.popBackStack() },
                     onNavigateToLesson = { lessonId ->
-                        navController.navigate("lesson_player/$lessonId")
+                        navController.navigate("lesson_player/$lessonId?courseId=$courseId")
                     },
                     onNavigateToQuiz = { cId ->
                         val targetCourseId = if (cId.isNotBlank()) cId else courseId
@@ -293,17 +320,28 @@ fun RtiqaApp(
             }
 
             composable(
-                route = "lesson_player/{lessonId}",
-                arguments = listOf(navArgument("lessonId") { type = NavType.StringType })
+                route = "lesson_player/{lessonId}?courseId={courseId}",
+                arguments = listOf(
+                    navArgument("lessonId") { type = NavType.StringType },
+                    navArgument("courseId") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                        nullable = true
+                    }
+                )
             ) { backStack ->
                 val lessonId = backStack.arguments?.getString("lessonId") ?: ""
+                val argCourseId = backStack.arguments?.getString("courseId")?.takeIf { it.isNotBlank() }
                 val allLessons by courseViewModel.allLessons.collectAsState()
                 val matchingLesson = allLessons.find { it.id == lessonId }
-                val courseId = matchingLesson?.courseId
+                val coreLesson by remember(lessonId) {
+                    appDiContainer.database.lessonDao().observeLessonById(lessonId)
+                }.collectAsState(initial = null)
+                val courseId = argCourseId ?: coreLesson?.courseId ?: matchingLesson?.courseId
                 val isQuizPassed = matchingLesson?.isQuizPassed == true
 
                 val viewerViewModel: com.rtiqa.feature.lessons.LessonViewerViewModel = viewModel(
-                    key = "lesson_viewer_$lessonId",
+                    key = "lesson_viewer_${lessonId}_${courseId.orEmpty()}",
                     factory = com.rtiqa.feature.lessons.LessonViewerViewModelFactory(
                         completeLessonUseCase = appDiContainer.domainUseCasesContainer.completeLessonUseCase,
                         getLessonDetailUseCase = appDiContainer.domainUseCasesContainer.getLessonDetailUseCase,
@@ -313,6 +351,10 @@ fun RtiqaApp(
                     )
                 )
 
+                var lookupTimedOut by androidx.compose.runtime.remember(lessonId) {
+                    androidx.compose.runtime.mutableStateOf(false)
+                }
+
                 androidx.compose.runtime.LaunchedEffect(lessonId, courseId) {
                     if (lessonId.isNotBlank() && !courseId.isNullOrBlank()) {
                         viewerViewModel.onAction(
@@ -321,15 +363,25 @@ fun RtiqaApp(
                                 courseId = courseId
                             )
                         )
+                    } else if (lessonId.isNotBlank()) {
+                        val fetchJob = launch {
+                            appDiContainer.courseRepository.getLessonById(lessonId).collect { }
+                        }
+                        kotlinx.coroutines.delay(3000)
+                        if (coreLesson == null) lookupTimedOut = true
+                        fetchJob.cancel()
                     }
                 }
 
                 val uiState by viewerViewModel.uiState.collectAsState()
 
-                val effectiveUiState = if (courseId.isNullOrBlank()) {
-                    uiState.copy(isLoading = true)
-                } else {
-                    uiState
+                val effectiveUiState = when {
+                    !courseId.isNullOrBlank() -> uiState
+                    lookupTimedOut -> uiState.copy(
+                        isLoading = false,
+                        errorMessage = if (isArabic) "تعذر العثور على الدرس المطلوب" else "Requested lesson could not be found"
+                    )
+                    else -> uiState.copy(isLoading = true)
                 }
 
                 com.rtiqa.feature.lessons.LessonDetailsScreen(
@@ -345,7 +397,8 @@ fun RtiqaApp(
                         }
                     },
                     onNavigateToLesson = { targetLessonId ->
-                        navController.navigate("lesson_player/$targetLessonId")
+                        val courseQuery = courseId?.takeIf { it.isNotBlank() }?.let { "?courseId=$it" } ?: ""
+                        navController.navigate("lesson_player/$targetLessonId$courseQuery")
                     },
                     isQuizPassed = isQuizPassed,
                     durationMinutes = matchingLesson?.durationMinutes
@@ -425,7 +478,11 @@ fun RtiqaApp(
             composable("quiz") {
                 val selectedCourseId by courseViewModel.selectedCourseId.collectAsState()
                 val allCourses by courseViewModel.filteredCourses.collectAsState()
-                val effectiveCourseId = selectedCourseId.ifBlank { allCourses.firstOrNull()?.id ?: "" }
+                val effectiveCourseId = if (activeSession != null && coreCourses.isNotEmpty() && coreCourses.none { it.id == selectedCourseId }) {
+                    coreCourses.first().id
+                } else {
+                    selectedCourseId.ifBlank { allCourses.firstOrNull()?.id ?: "" }
+                }
 
                 val quizPlayViewModel: com.rtiqa.feature.quiz.QuizPlayViewModel = viewModel(
                     key = "quiz_play_tab_$effectiveCourseId",
@@ -462,12 +519,21 @@ fun RtiqaApp(
             }
 
             composable("downloads") {
+                val effectiveDownloadedCourses = if (activeSession != null && coreCourses.isNotEmpty()) {
+                    coreCourses.filter { it.isDownloaded }
+                } else {
+                    downloadedCourses
+                }
                 DownloadsScreen(
-                    downloadedCourses = downloadedCourses,
+                    downloadedCourses = effectiveDownloadedCourses,
                     downloadedLessons = downloadedLessons,
                     onLessonClick = { lessonId ->
                         courseViewModel.selectLesson(lessonId)
                         navController.navigate("lesson_player/$lessonId")
+                    },
+                    onCourseClick = { courseId ->
+                        courseViewModel.selectCourse(courseId)
+                        navController.navigate("course_detail/$courseId")
                     },
                     isArabic = isArabic
                 )
@@ -644,8 +710,15 @@ fun RtiqaApp(
             
             composable(com.rtiqa.feature.lessons.LessonRoutes.VIEWER) { backStackEntry ->
                 val lessonId = backStackEntry.arguments?.getString("lessonId") ?: ""
-                val courseId = "course_demo" // fallback for demo since not passed in route
+                val allLessons by courseViewModel.allLessons.collectAsState()
+                val coreLesson by remember(lessonId) {
+                    appDiContainer.database.lessonDao().observeLessonById(lessonId)
+                }.collectAsState(initial = null)
+                val resolvedCourseId = coreLesson?.courseId
+                    ?: allLessons.find { it.id == lessonId }?.courseId
+                    ?: ""
                 val viewModel: com.rtiqa.feature.lessons.LessonViewerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+                    key = "lesson_route_${lessonId}_$resolvedCourseId",
                     factory = com.rtiqa.feature.lessons.LessonViewerViewModelFactory(
                         completeLessonUseCase = appDiContainer.domainUseCasesContainer.completeLessonUseCase,
                         getLessonDetailUseCase = appDiContainer.domainUseCasesContainer.getLessonDetailUseCase,
@@ -654,21 +727,29 @@ fun RtiqaApp(
                         getLessonsForCourseUseCase = appDiContainer.domainUseCasesContainer.getLessonsForCourseUseCase
                     )
                 )
-                
-                // Initialize if needed
-                androidx.compose.runtime.LaunchedEffect(lessonId) {
-                    viewModel.onAction(com.rtiqa.feature.lessons.LessonViewerUiAction.InitializeLesson(lessonId, courseId))
+
+                androidx.compose.runtime.LaunchedEffect(lessonId, resolvedCourseId) {
+                    if (lessonId.isNotBlank() && resolvedCourseId.isNotBlank()) {
+                        viewModel.onAction(com.rtiqa.feature.lessons.LessonViewerUiAction.InitializeLesson(lessonId, resolvedCourseId))
+                    }
                 }
 
                 val uiState by viewModel.uiState.collectAsState()
-                
+
                 com.rtiqa.feature.lessons.LessonDetailsScreen(
                     uiState = uiState,
                     onAction = { viewModel.onAction(it) },
                     onBack = { navController.popBackStack() },
-                    onStartQuiz = { /* No-op for now based on requirements */ },
+                    onStartQuiz = {
+                        if (resolvedCourseId.isNotBlank()) {
+                            navController.navigate("quiz/play/$resolvedCourseId?lessonId=$lessonId")
+                        } else {
+                            navController.navigate("quiz")
+                        }
+                    },
                     onNavigateToLesson = { targetId ->
-                        navController.navigate("lesson_player/$targetId")
+                        val courseQuery = resolvedCourseId.takeIf { it.isNotBlank() }?.let { "?courseId=$it" } ?: ""
+                        navController.navigate("lesson_player/$targetId$courseQuery")
                     }
                 )
             }
@@ -764,88 +845,94 @@ fun RtiqaApp(
             }
 
             composable("games_hub") {
-                val gamesViewModel: com.rtiqa.mobile.ui.games.GamesViewModel = viewModel()
                 com.rtiqa.mobile.ui.games.GamesHubScreen(
                     viewModel = gamesViewModel,
                     isArabic = isArabic,
                     onBack = { navController.popBackStack() },
-                    onLaunchGame = { gameType, difficulty ->
-                        navController.navigate("game_play/${gameType.name}/${difficulty.name}")
+                    onLaunchGame = { gameType, difficulty, ageGroup ->
+                        navController.navigate("game_play/${gameType.name}/${difficulty.name}?ageGroup=${ageGroup.name}")
                     }
                 )
             }
 
             composable(
-                route = "game_play/{gameType}/{difficulty}",
+                route = "game_play/{gameType}/{difficulty}?ageGroup={ageGroup}",
                 arguments = listOf(
                     navArgument("gameType") { type = NavType.StringType },
-                    navArgument("difficulty") { type = NavType.StringType }
+                    navArgument("difficulty") { type = NavType.StringType },
+                    navArgument("ageGroup") {
+                        type = NavType.StringType
+                        defaultValue = com.rtiqa.mobile.ui.games.AgeGroup.JUNIORS.name
+                    }
                 )
             ) { backStackEntry ->
                 val gameTypeName = backStackEntry.arguments?.getString("gameType") ?: "MATH_SPEED"
                 val diffName = backStackEntry.arguments?.getString("difficulty") ?: "MEDIUM"
+                val ageGroupName = backStackEntry.arguments?.getString("ageGroup")
                 val gameType = try { com.rtiqa.mobile.ui.games.GameType.valueOf(gameTypeName) } catch (e: Exception) { com.rtiqa.mobile.ui.games.GameType.MATH_SPEED }
                 val difficulty = try { com.rtiqa.mobile.ui.games.GameDifficulty.valueOf(diffName) } catch (e: Exception) { com.rtiqa.mobile.ui.games.GameDifficulty.MEDIUM }
+                val gamesUiState by gamesViewModel.uiState.collectAsState()
+                val ageGroup = ageGroupName?.let { com.rtiqa.mobile.ui.games.AgeGroup.fromCode(it) } ?: gamesUiState.selectedAgeGroup
 
-                val recordGameSync = { score: Int, xpEarned: Int ->
-                    if (xpEarned > 0) {
-                        mainViewModel.addRewards(xpEarned, 5)
-                        scope.launch {
-                            try {
-                                val payloadJson = org.json.JSONObject().apply {
-                                    put("type", "game_record")
-                                    put("game_type", gameType.name)
-                                    put("difficulty", difficulty.name)
-                                    put("score", score)
-                                    put("xp_earned", xpEarned)
-                                }.toString()
-                                appDiContainer.offlineSyncManager.enqueueOfflineAction("game_record", payloadJson)
-                            } catch (e: Exception) {
-                                android.util.Log.w("RtiqaNavGraph", "Could not queue game sync: ${e.message}")
-                            }
-                        }
+                val onSubmitRound: (com.rtiqa.mobile.ui.games.GameRoundSubmission) -> Unit = { submission ->
+                    gamesViewModel.submitCompletedRound(submission) { xpEarned, coinsEarned ->
+                        mainViewModel.addGameOptimisticRewards(xpEarned, coinsEarned)
                     }
+                }
+                val onExitGame: () -> Unit = {
+                    gamesViewModel.clearLastSubmissionResult()
+                    navController.popBackStack()
                 }
 
                 when (gameType) {
                     com.rtiqa.mobile.ui.games.GameType.MATH_SPEED -> {
                         com.rtiqa.mobile.ui.games.MathGameScreen(
                             difficulty = difficulty,
+                            ageGroup = ageGroup,
                             isArabic = isArabic,
-                            onBack = { navController.popBackStack() },
-                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                            submissionResult = gamesUiState.lastSubmissionResult,
+                            onBack = onExitGame,
+                            onSubmitRound = onSubmitRound
                         )
                     }
                     com.rtiqa.mobile.ui.games.GameType.MEMORY_MATRIX -> {
                         com.rtiqa.mobile.ui.games.MemoryGameScreen(
                             difficulty = difficulty,
+                            ageGroup = ageGroup,
                             isArabic = isArabic,
-                            onBack = { navController.popBackStack() },
-                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                            submissionResult = gamesUiState.lastSubmissionResult,
+                            onBack = onExitGame,
+                            onSubmitRound = onSubmitRound
                         )
                     }
                     com.rtiqa.mobile.ui.games.GameType.LOGIC_PUZZLE -> {
                         com.rtiqa.mobile.ui.games.LogicGameScreen(
                             difficulty = difficulty,
+                            ageGroup = ageGroup,
                             isArabic = isArabic,
-                            onBack = { navController.popBackStack() },
-                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                            submissionResult = gamesUiState.lastSubmissionResult,
+                            onBack = onExitGame,
+                            onSubmitRound = onSubmitRound
                         )
                     }
                     com.rtiqa.mobile.ui.games.GameType.WORD_VOCAB -> {
                         com.rtiqa.mobile.ui.games.WordGameScreen(
                             difficulty = difficulty,
+                            ageGroup = ageGroup,
                             isArabic = isArabic,
-                            onBack = { navController.popBackStack() },
-                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                            submissionResult = gamesUiState.lastSubmissionResult,
+                            onBack = onExitGame,
+                            onSubmitRound = onSubmitRound
                         )
                     }
                     com.rtiqa.mobile.ui.games.GameType.SCIENCE_TRIVIA -> {
                         com.rtiqa.mobile.ui.games.ScienceGameScreen(
                             difficulty = difficulty,
+                            ageGroup = ageGroup,
                             isArabic = isArabic,
-                            onBack = { navController.popBackStack() },
-                            onGameCompleted = { score, xpEarned -> recordGameSync(score, xpEarned) }
+                            submissionResult = gamesUiState.lastSubmissionResult,
+                            onBack = onExitGame,
+                            onSubmitRound = onSubmitRound
                         )
                     }
                 }

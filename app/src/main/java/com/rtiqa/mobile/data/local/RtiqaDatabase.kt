@@ -6,10 +6,12 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.rtiqa.mobile.data.local.dao.CourseDao
+import com.rtiqa.mobile.data.local.dao.GameRecordDao
 import com.rtiqa.mobile.data.local.dao.LessonDao
 import com.rtiqa.mobile.data.local.dao.SyncQueueDao
 import com.rtiqa.mobile.data.local.dao.UserProfileDao
 import com.rtiqa.mobile.data.local.entity.CourseEntity
+import com.rtiqa.mobile.data.local.entity.GameRecordEntity
 import com.rtiqa.mobile.data.local.entity.LessonEntity
 import com.rtiqa.mobile.data.local.entity.SyncQueueEntity
 import com.rtiqa.mobile.data.local.entity.UserProfileEntity
@@ -22,9 +24,10 @@ import kotlinx.coroutines.launch
         CourseEntity::class,
         LessonEntity::class,
         UserProfileEntity::class,
-        SyncQueueEntity::class
+        SyncQueueEntity::class,
+        GameRecordEntity::class
     ],
-    version = 1,
+    version = 3,
     exportSchema = false
 )
 abstract class RtiqaDatabase : RoomDatabase() {
@@ -33,10 +36,51 @@ abstract class RtiqaDatabase : RoomDatabase() {
     abstract fun lessonDao(): LessonDao
     abstract fun userProfileDao(): UserProfileDao
     abstract fun syncQueueDao(): SyncQueueDao
+    abstract fun gameRecordDao(): GameRecordDao
 
     companion object {
         @Volatile
         private var INSTANCE: RtiqaDatabase? = null
+
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `game_records` (
+                        `sessionId` TEXT NOT NULL,
+                        `ownerUserId` TEXT NOT NULL,
+                        `gameType` TEXT NOT NULL,
+                        `difficulty` TEXT NOT NULL,
+                        `ageGroup` TEXT NOT NULL,
+                        `score` INTEGER NOT NULL,
+                        `maxScore` INTEGER NOT NULL,
+                        `correctCount` INTEGER NOT NULL,
+                        `totalCount` INTEGER NOT NULL,
+                        `accuracyPercent` INTEGER NOT NULL,
+                        `xpEarned` INTEGER NOT NULL,
+                        `coinsEarned` INTEGER NOT NULL,
+                        `durationSeconds` INTEGER NOT NULL,
+                        `comboPeak` INTEGER NOT NULL,
+                        `playedAt` INTEGER NOT NULL,
+                        `dayKeyUtc` TEXT NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        `isVerified` INTEGER NOT NULL DEFAULT 0,
+                        `recordType` TEXT NOT NULL DEFAULT 'TRAINING',
+                        PRIMARY KEY(`sessionId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_game_records_ownerUserId_dayKeyUtc` ON `game_records` (`ownerUserId`, `dayKeyUtc`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_game_records_ownerUserId_playedAt` ON `game_records` (`ownerUserId`, `playedAt`)")
+            }
+        }
+
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `isVerified` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `recordType` TEXT NOT NULL DEFAULT 'TRAINING'")
+            }
+        }
 
         fun getDatabase(context: Context): RtiqaDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -45,6 +89,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
                     RtiqaDatabase::class.java,
                     "rtiqa_database"
                 )
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .addCallback(DatabaseCallback(context))
                 .build()

@@ -490,6 +490,11 @@ fun HomeScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val courseProgress = if (course.progressPercent > 1.0f) {
+                            (course.progressPercent / 100f).coerceIn(0f, 1f)
+                        } else {
+                            course.progressPercent.coerceIn(0f, 1f)
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -513,7 +518,7 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = if (isArabic) course.titleAr else course.title,
+                                        text = if (isArabic) course.titleAr.ifBlank { course.title } else course.title,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -526,10 +531,10 @@ fun HomeScreen(
                                 }
                             }
                             Text(
-                                text = if (course.progressPercent >= 1.0f) {
+                                text = if (courseProgress >= 1.0f) {
                                     if (isArabic) "%100 (مكتمل)" else "100% (Completed)"
                                 } else {
-                                    if (isArabic) "%${(course.progressPercent * 100).toInt()}" else "${(course.progressPercent * 100).toInt()}%"
+                                    if (isArabic) "%${(courseProgress * 100).toInt()}" else "${(courseProgress * 100).toInt()}%"
                                 },
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -539,11 +544,11 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = if (course.progressPercent >= 1.0f) {
+                            text = if (courseProgress >= 1.0f) {
                                 if (isArabic) "🎉 تم إكمال جميع دروس هذا المقرر بنجاح!" else "🎉 All lessons in this course completed!"
                             } else {
-                                if (isArabic) "الدرس 2: الخلية العصبية الاصطناعية ومعمارية Deep Learning (استئناف من 04:30 دقيقة)"
-                                else "Lesson 2: Artificial Neuron & Deep Learning Architecture (Resume from 04:30)"
+                                if (isArabic) course.descriptionAr.ifBlank { course.description }
+                                else course.description
                             },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
@@ -585,7 +590,7 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.height(6.dp))
                         LinearProgressIndicator(
-                            progress = { course.progressPercent.coerceIn(0f, 1f) },
+                            progress = { courseProgress },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(7.dp)
@@ -595,7 +600,13 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
-                            onClick = { onLessonClick("l_ai_1") },
+                            onClick = {
+                                if (course.id == "c_ai_101") {
+                                    onLessonClick("l_ai_1")
+                                } else {
+                                    onCourseClick(course.id)
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("continue_learning_button"),
@@ -605,10 +616,10 @@ fun HomeScreen(
                             Icon(imageVector = Icons.Default.PlayArrow, contentDescription = "متابعة")
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (course.progressPercent >= 1.0f) {
+                                text = if (courseProgress >= 1.0f) {
                                     if (isArabic) "مراجعة المقرر ➔" else "Review Course ➔"
                                 } else {
-                                    if (isArabic) "استئناف التعلم من آخر نقطة ➔" else "Resume Lesson from Last Point ➔"
+                                    if (isArabic) "استئناف التعلم ➔" else "Continue Learning ➔"
                                 },
                                 fontWeight = FontWeight.Bold
                             )

@@ -157,13 +157,18 @@ fun CourseCard(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Progress Bar if started
-                if (course.progressPercent > 0f) {
+                val normalizedProgress = if (course.progressPercent > 1.0f) {
+                    (course.progressPercent / 100f).coerceIn(0f, 1f)
+                } else {
+                    course.progressPercent.coerceIn(0f, 1f)
+                }
+                if (normalizedProgress > 0f) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         LinearProgressIndicator(
-                            progress = { course.progressPercent },
+                            progress = { normalizedProgress },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(6.dp)
@@ -173,10 +178,10 @@ fun CourseCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (course.progressPercent >= 1.0f) {
+                            text = if (normalizedProgress >= 1.0f) {
                                 if (isArabic) "100% (مكتمل)" else "100% (Completed)"
                             } else {
-                                if (isArabic) "%${(course.progressPercent * 100).toInt()}" else "${(course.progressPercent * 100).toInt()}%"
+                                if (isArabic) "%${(normalizedProgress * 100).toInt()}" else "${(normalizedProgress * 100).toInt()}%"
                             },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,

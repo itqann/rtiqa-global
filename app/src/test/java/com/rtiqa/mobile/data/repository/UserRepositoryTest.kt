@@ -169,6 +169,9 @@ class UserRepositoryTest {
         override suspend fun updateLanguage(id: String, lang: String) {}
         override suspend fun updateTheme(id: String, isDark: Boolean) {}
         override suspend fun updateOfflineAutoSync(id: String, enabled: Boolean) {}
+        override suspend fun setAuthoritativeRewards(id: String, totalXp: Int, totalCoins: Int): Int = 0
+        override suspend fun deleteOtherProfiles(keepId: String) {}
+        override suspend fun clearProfiles() { state.value = null }
     }
 
     private class FakeAuthRemoteDataSource : AuthRemoteDataSource {

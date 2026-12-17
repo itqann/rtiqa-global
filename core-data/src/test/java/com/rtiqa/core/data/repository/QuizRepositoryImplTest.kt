@@ -194,6 +194,31 @@ class FakeRtiqaApiService : RtiqaApiService {
 
     override suspend fun getLearningResume(courseId: String): Response<com.rtiqa.core.network.api.NetworkLearningResumeDto> =
         Response.success(com.rtiqa.core.network.api.NetworkLearningResumeDto(courseId, "Course", "lesson-1", "Lesson 1", 0, 0f, 0L))
+
+    override suspend fun syncGameRecords(request: com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto): Response<com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto> =
+        Response.success(
+            com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto(
+                success = true,
+                results = emptyList(),
+                totalXp = 0,
+                totalCoins = 0,
+                todayGameXp = 0,
+                syncedAt = 0L
+            )
+        )
+
+    override suspend fun getGameRecords(limit: Int): Response<com.rtiqa.core.network.api.NetworkGameHistoryResponseDto> =
+        Response.success(
+            com.rtiqa.core.network.api.NetworkGameHistoryResponseDto(
+                totalXp = 0,
+                totalCoins = 0,
+                todayGameXp = 0,
+                totalRounds = 0,
+                streakDays = 0,
+                statsByGame = emptyList(),
+                records = emptyList()
+            )
+        )
 }
 
 

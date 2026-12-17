@@ -69,7 +69,8 @@ data class UserDto(
     val full_name: String? = null,
     val name: String? = null,
     val streakCount: Int = 1,
-    val totalXp: Int = 0
+    val totalXp: Int = 0,
+    val coins: Int = 0
 )
 
 // Supabase REST response models

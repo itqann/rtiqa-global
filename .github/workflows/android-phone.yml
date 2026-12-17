@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
     timeout-minutes: 30
@@ -30,7 +30,20 @@ jobs:
           cache: gradle
       - name: Assemble isolated phone test package
         run: |
-          bash gradlew -PphoneTest=true :app:assembleStaging :app:assembleStagingAndroidTest --stacktrace
+          set -euo pipefail
+          log="$RUNNER_TEMP/assemble.log"
+          for attempt in 1 2; do
+            if bash gradlew -PphoneTest=true :app:assembleStaging :app:assembleStagingAndroidTest --stacktrace 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ $attempt == 1 ]] && grep -Eqi 'timed out|reset by peer|status code (429|50[0234])|temporary failure in name resolution' "$log"; then
+              sleep 20
+              continue
+            fi
+            reason=$(grep -Eoh '[A-Za-z0-9_.]+(Exception|Error)|status code [0-9]+|No space left on device' "$log" | sort -u | head -6 | paste -sd ' ' || true)
+            echo "::error title=Android packaging::Gradle failed. $reason"
+            exit 1
+          done
       - name: Verify signature, alignment, manifest and embedded endpoint
         id: verify
         run: |
@@ -65,7 +78,7 @@ jobs:
 
   phone:
     needs: package
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

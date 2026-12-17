@@ -12,8 +12,10 @@ permissions:
   contents: read
 
 jobs:
-  phone:
-    runs-on: ubuntu-latest
+  package:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -51,6 +53,32 @@ jobs:
           PY
           sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "sha=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Keep the matching signed app and test APKs for emulator retries
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-device-inputs
+          path: |
+            app/build/outputs/apk/staging/app-staging.apk
+            app/build/outputs/apk/androidTest/staging/app-staging-androidTest.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  phone:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-device-inputs
+          path: app/build/outputs/apk
+      - name: Check APK against the verified build
+        env:
+          SHA: ${{ needs.package.outputs.sha }}
+        run: echo "$SHA  app/build/outputs/apk/staging/app-staging.apk" | sha256sum -c -
       - name: Install, check real Android HTTP responses and launch on API 35
         timeout-minutes: 10
         env:
@@ -58,7 +86,7 @@ jobs:
         run: bash scripts/check-phone.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: rtiqa-phone-${{ steps.verify.outputs.sha }}
+          name: rtiqa-phone-${{ needs.package.outputs.sha }}
           path: app/build/outputs/apk/staging/app-staging.apk
           retention-days: 7
           if-no-files-found: error

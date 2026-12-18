@@ -89,4 +89,75 @@ class MemoryRoundEngineTest {
         assertEquals(0, submission.correctCount)
         assertEquals(7200, submission.durationSeconds)
     }
+
+    @Test fun previewRemainderAndMismatchDeadlineSurviveRecreation() {
+        val ready = MemoryRoundState.create(GameDifficulty.HARD, AgeGroup.JUNIORS, Random(17))
+        var state = ready.beginPreview().advance(ready.previewDurationMs + 135)
+        assertEquals(135L, state.elapsedMs)
+        val different = state.deck.indices.first { state.deck[it].pairId != state.deck[0].pairId }
+        state = state.tap(0).tap(different).advance(380)
+        assertEquals(320L, state.mismatchMs)
+        assertEquals(state, MemoryRoundState.restore(state.snapshot()))
+        assertNull(MemoryRoundState.restore(state.copy(mismatchMs = 1).snapshot()))
+        assertNull(MemoryRoundState.restore(state.copy(first = -1, second = -1, mismatchMs = 0).snapshot()))
+        assertNull(MemoryRoundState.restore(ready.copy(previewMs = 12_000).snapshot()))
+        assertTrue(state.advance(320).canTap(0))
+    }
+
+    @Test fun oneHundredWrongAttemptsStopExactlyOnceWithoutRewards() {
+        var state = MemoryRoundState.create(GameDifficulty.EASY, AgeGroup.KIDS, Random(31)).start()
+        val different = state.deck.indices.first { state.deck[it].pairId != state.deck[0].pairId }
+        repeat(MemoryRoundState.MAX_ATTEMPTS) {
+            state = state.tap(0).tap(different).advance(700)
+        }
+        assertTrue(state.finished)
+        assertFalse(state.completed)
+        assertEquals(100, state.attempts.size)
+        assertEquals(state, state.tap(0).advance(1000))
+        assertEquals(state, MemoryRoundState.restore(state.snapshot()))
+        val submission = state.submission()
+        assertEquals("TRAINING", submission.recordType)
+        assertEquals(0, GameScoringEngine.evaluate(submission, 0, 0).xpEarned)
+    }
+
+    @Test fun sevenAttemptsExplainTheFourPairScoreAndPreserveTheFinalFact() {
+        var state = MemoryRoundState.create(GameDifficulty.EASY, AgeGroup.JUNIORS, Random(25)).start()
+        val pairs = state.deck.indices.groupBy { state.deck[it].pairId }.values.toList()
+        fun play(first: Int, second: Int, ms: Long = 3000) {
+            state = state.advance(ms).tap(first).tap(second)
+        }
+        play(pairs[0][0], pairs[1][0], 4000)
+        play(pairs[0][0], pairs[0][1])
+        play(pairs[1][0], pairs[1][1])
+        repeat(2) { play(pairs[2][0], pairs[3][0]) }
+        play(pairs[2][0], pairs[2][1])
+        play(pairs[3][0], pairs[3][1])
+        val result = GameScoringEngine.evaluate(state.submission(), 0, 0)
+        assertEquals(22, state.durationSeconds)
+        assertEquals(7, state.attempts.size)
+        assertEquals(4, state.correct)
+        assertEquals(2, state.comboPeak)
+        assertEquals(57, result.accuracyPercent)
+        assertEquals(861, result.score)
+        assertEquals(41, result.xpEarned)
+        assertEquals(5, result.coinsEarned)
+        assertEquals(4, state.learnedConcepts.size)
+        assertEquals(state.deck[pairs.last()[0]], state.learnedConcepts.last())
+    }
+
+    @Test fun allAgeAndLevelCombinationsCanBeFinishedRestoredAndReviewedInBothLanguages() {
+        for (age in AgeGroup.entries) for (level in GameDifficulty.entries) {
+            var state = MemoryRoundState.create(level, age, Random(24)).start()
+            val pairs = state.deck.indices.groupBy { state.deck[it].pairId }.values
+            for (pair in pairs) {
+                state = checkNotNull(MemoryRoundState.restore(state.tap(pair[0]).snapshot()))
+                state = state.advance(1100).tap(pair[1])
+            }
+            assertTrue(state.completed)
+            assertEquals(state, MemoryRoundState.restore(state.snapshot()))
+            assertEquals(state.pairCount, state.learnedConcepts.distinctBy { it.pairId }.size)
+            assertTrue(state.learnedConcepts.all { it.factAr.isNotBlank() && it.factEn.isNotBlank() })
+            assertEquals(100, GameScoringEngine.evaluate(state.submission(), 0, 0).accuracyPercent)
+        }
+    }
 }

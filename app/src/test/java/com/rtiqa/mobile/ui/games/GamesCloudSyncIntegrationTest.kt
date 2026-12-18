@@ -337,7 +337,6 @@ class GamesCloudSyncIntegrationTest {
 
     @Test
     fun `reconciliation failure protects sync queue from premature deletion and failed enqueues are self-healed`() = runBlocking {
-        var failReconciliation = true
         val api = object : StubRtiqaApiService() {
             override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> {
                 val results = request.rounds.map { r ->
@@ -406,11 +405,8 @@ class GamesCloudSyncIntegrationTest {
             currentTimeMillisProvider = { 1_770_000_000_000L }
         )
 
-        offlineSyncManager.setGameSyncReconciler { ownerId, response ->
-            if (failReconciliation) {
-                throw IllegalStateException("Simulated local database write error during reconciliation")
-            }
-            gameRepo.reconcileServerSyncBatch(ownerId, response)
+        offlineSyncManager.setGameSyncReconciler { _, _ ->
+            throw IllegalStateException("Simulated local database write error during reconciliation")
         }
 
         // 1. Submit a verified round
@@ -430,14 +426,20 @@ class GamesCloudSyncIntegrationTest {
         gameRepo.submitCompletedRound("user_a", true, submission)
         assertEquals(1, syncDao.items.size)
 
-        // 2. Trigger sync while failReconciliation = true
+        // 2. Trigger sync while the local write fails.
         // The sync MUST fail due to local reconciliation error, and the item MUST NOT be deleted from syncDao!
         val failedSync = gameRepo.syncWithServer("user_a")
         assertTrue(failedSync is RtiqaResult.Error)
         assertEquals(1, syncDao.items.size) // Preserved in sync queue!
 
+        // Losing the screen must not silently remove a queued round without a Room handler.
+        offlineSyncManager.setGameSyncReconciler(null)
+        assertTrue(offlineSyncManager.syncPendingItemsNow() is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        offlineSyncManager.setGameSyncReconciler { ownerId, response ->
+            gameRepo.reconcileServerSyncBatch(ownerId, response)
+        }
         // 3. Now let local reconciliation succeed
-        failReconciliation = false
         val successSync = gameRepo.syncWithServer("user_a")
         assertTrue(successSync is RtiqaResult.Success)
         assertEquals(0, syncDao.items.size) // Deleted only AFTER successful reconciliation!
@@ -519,6 +521,75 @@ class GamesCloudSyncIntegrationTest {
         assertEquals(0, stored.xpEarned)
         assertEquals(null, stored.pendingPayloadJson)
         assertTrue(repo.observeRecentRecords("user_b").first().isEmpty())
+    }
+
+    @Test
+    fun `same session on two accounts preserves pending transcript and exact result outside the recent list`() = runBlocking {
+        var clock = 1_770_000_000_000L
+        val dao = db.gameRecordDao()
+        val repo = GameProgressRepository(dao, currentTimeMillisProvider = { clock++ })
+        var state = MemoryRoundState.create(GameDifficulty.EASY, AgeGroup.JUNIORS).start()
+        for (pair in state.deck.indices.groupBy { state.deck[it].pairId }.values) {
+            state = state.tap(pair[0]).advance(1000).tap(pair[1])
+        }
+        val sub = state.submission()
+        val saved = repo.submitCompletedRound("user_a", true, sub)
+        val first = checkNotNull(dao.getRecord(sub.sessionId, "user_a"))
+        assertTrue(first.pendingPayloadJson != null)
+        dao.mergeHistoryRecord(first.copy(ownerUserId = "user_b", score = 111,
+            pendingPayloadJson = null, syncStatus = "SYNCED"))
+        dao.mergeHistoryRecord(first.copy(score = 222, pendingPayloadJson = null, syncStatus = "SYNCED"))
+        assertEquals(first, dao.getRecord(sub.sessionId, "user_a"))
+        assertEquals(111, dao.getRecord(sub.sessionId, "user_b")?.score)
+        repeat(26) { repo.submitCompletedRound("user_a", true, sub.copy(sessionId = "session-later-$it")) }
+        assertTrue(repo.observeRecentRecords("user_a").first().none { it.sessionId == sub.sessionId })
+        assertEquals(saved.record, repo.observeRecord("user_a", sub.sessionId).first())
+        assertTrue(!repo.submitCompletedRound("user_a", true, sub).isNewlyRecorded)
+    }
+
+    @Test
+    fun `practice rounds do not consume the five full memory rewards`() = runBlocking {
+        val repo = GameProgressRepository(db.gameRecordDao(), currentTimeMillisProvider = { 1_770_000_000_000L })
+        val sub = GameRoundSubmission("memory-verified", GameType.MEMORY_MATRIX, GameDifficulty.EASY,
+            AgeGroup.KIDS, 4, 4, 0, 12, 4)
+        repeat(6) {
+            val practice = repo.submitCompletedRound("guest", false,
+                sub.copy(sessionId = "practice-$it", recordType = "TRAINING"))
+            assertEquals(0, practice.record.coinsEarned)
+        }
+        repeat(6) {
+            val result = repo.submitCompletedRound("guest", false, sub.copy(sessionId = "verified-$it"))
+            assertEquals(it == 5, result.diminishedRewardApplied)
+        }
+    }
+
+    @Test
+    fun `upgrade keeps queued version four payloads and opens a separate row for another owner`() {
+        val sql = db.openHelper.writableDatabase
+        // Recreate only the game table in this test's disposable in-memory database.
+        sql.execSQL("DROP TABLE game_records")
+        RtiqaDatabase.MIGRATION_1_2.migrate(sql)
+        RtiqaDatabase.MIGRATION_2_3.migrate(sql)
+        RtiqaDatabase.MIGRATION_3_4.migrate(sql)
+        sql.execSQL("""
+            INSERT INTO game_records VALUES ('round001','a','MEMORY_MATRIX','EASY','KIDS',
+                861,1000,4,4,57,41,5,22,2,1,'2026-12-18','QUEUED_FOR_SYNC',0,'VERIFIED_ACHIEVEMENT','payload')
+        """.trimIndent())
+        RtiqaDatabase.MIGRATION_4_5.migrate(sql)
+        sql.query("SELECT pendingPayloadJson, mistakesCount, score FROM game_records WHERE ownerUserId = 'a'").use {
+            assertTrue(it.moveToFirst())
+            assertEquals("payload", it.getString(0))
+            assertTrue(it.isNull(1))
+            assertEquals(861, it.getInt(2))
+        }
+        sql.execSQL("""
+            INSERT INTO game_records VALUES ('round001','b','MEMORY_MATRIX','EASY','KIDS',
+                0,1000,0,4,0,0,0,7,0,2,'2026-12-18','SYNCED',0,'TRAINING',NULL,3)
+        """.trimIndent())
+        sql.query("SELECT COUNT(*) FROM game_records WHERE sessionId = 'round001'").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(2, it.getInt(0))
+        }
     }
 
     private class InMemorySyncDao : SyncDao {

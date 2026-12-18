@@ -20,6 +20,7 @@ import com.rtiqa.core.data.repository.PermissionManagerImpl
 import com.rtiqa.core.data.repository.QuizRepositoryImpl
 import com.rtiqa.core.data.repository.UserRepositoryImpl
 import com.rtiqa.core.data.sync.OfflineSyncManager
+import com.rtiqa.core.data.sync.GameSyncReconciler
 import com.rtiqa.core.database.RtiqaDatabase
 import com.rtiqa.core.di.RtiqaCoreDiContainer
 import com.rtiqa.core.domain.di.DomainUseCasesContainer
@@ -125,7 +126,10 @@ class AppDiContainer(val context: Context) {
                 com.rtiqa.core.data.worker.OfflineSyncWorker.triggerImmediateSync(context.applicationContext)
             },
             userProfileDao = database.userProfileDao()
-        )
+        ).also { manager ->
+            // WorkManager may run in a new process before any game screen has opened.
+            manager.setGameSyncReconciler(context.applicationContext as? GameSyncReconciler)
+        }
     }
 
     val offlineSyncContract: OfflineSyncContract by lazy {

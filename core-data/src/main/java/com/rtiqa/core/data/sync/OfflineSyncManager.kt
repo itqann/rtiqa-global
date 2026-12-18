@@ -104,6 +104,18 @@ class OfflineSyncManager(
     suspend fun enqueueGameSessionForOwner(ownerUserId: String, payloadJson: String): RtiqaResult<Unit> =
         enqueueForOwner("GAME_SESSION_RECORD", payloadJson, ownerUserId)
 
+    // Inspect the active queue once on reconnect, even with a long offline backlog.
+    suspend fun queuedGameSessionIdsForOwner(owner: String): Set<String> = syncMutex.withLock {
+        val session = sessionStore.getSessionId()
+        if (session.isNullOrBlank() || securityManager?.getEncryptedString("user_id") != owner) {
+            return@withLock emptySet()
+        }
+        syncDao.getPendingSyncItemsList(owner, session).asSequence()
+            .filter { it.actionType == "GAME_SESSION_RECORD" }
+            .mapNotNull { runCatching { QueuedGameSession.adapter.fromJson(it.payloadJson)?.sessionId }.getOrNull() }
+            .toSet()
+    }
+
     private suspend fun enqueueForOwner(actionType: String, payloadJson: String, expectedOwner: String?): RtiqaResult<Unit> {
         return syncMutex.withLock {
             val sessionId = sessionStore.getSessionId()
@@ -174,13 +186,20 @@ class OfflineSyncManager(
                 }
                 RtiqaLog.i(tag, "Queued offline action ($actionType) into SyncQueue database.")
                 RtiqaResult.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 RtiqaResult.Error(RtiqaError.DatabaseError("Failed to enqueue offline action", e))
             }
         }
     }
 
-    suspend fun syncPendingItemsNow(): RtiqaResult<Unit> {
+    // Serialize worker and foreground drains before they read the same pending items.
+    private val drainMutex = Mutex()
+
+    suspend fun syncPendingItemsNow(): RtiqaResult<Unit> = drainMutex.withLock { drainPendingItems() }
+
+    private suspend fun drainPendingItems(): RtiqaResult<Unit> {
         val session = sessionStore.getSessionId() ?: return RtiqaResult.Success(Unit)
         val owner = securityManager?.getEncryptedString("user_id") ?: return RtiqaResult.Success(Unit)
         val org = sessionStore.getActiveOrganizationId()
@@ -260,37 +279,38 @@ class OfflineSyncManager(
                 // Hold the same account-transition mutex used by login/logout while the
                 // interceptor selects the bearer and sends this bounded batch.
                 syncMutex.withLock {
-                if (sessionStore.getSessionId() != session ||
-                    securityManager?.getEncryptedString("user_id") != owner ||
-                    sessionStore.getSessionToken().isNullOrBlank()
-                ) return RtiqaResult.Error(RtiqaError.AuthError())
-                val response = apiService.syncGameRecords(request)
-                if (!response.isSuccessful) {
-                    val code = response.code()
-                    return if (code == 401 || code == 403) {
-                        RtiqaResult.Error(RtiqaError.AuthError("Game sync rejected (HTTP $code)"))
-                    } else {
-                        RtiqaResult.Error(RtiqaError.NetworkError("Game sync HTTP $code", statusCode = code))
+                    if (sessionStore.getSessionId() != session ||
+                        securityManager?.getEncryptedString("user_id") != owner ||
+                        sessionStore.getSessionToken().isNullOrBlank()
+                    ) return RtiqaResult.Error(RtiqaError.AuthError())
+                    val response = apiService.syncGameRecords(request)
+                    if (!response.isSuccessful) {
+                        val code = response.code()
+                        return if (code == 401 || code == 403) {
+                            RtiqaResult.Error(RtiqaError.AuthError("Game sync rejected (HTTP $code)"))
+                        } else {
+                            RtiqaResult.Error(RtiqaError.NetworkError("Game sync HTTP $code", statusCode = code))
+                        }
                     }
-                }
-                val body = response.body()
-                if (body == null || !body.success) {
-                    return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
-                }
-                val ackedSessionIds = body.results.mapTo(mutableSetOf()) { it.sessionId }
-                if (ackedSessionIds != batch.map { it.second.sessionId }.toSet() ||
-                    body.results.size != ackedSessionIds.size) {
-                    return RtiqaResult.Error(RtiqaError.SyncError("Unexpected game acknowledgement"))
-                }
+                    val body = response.body()
+                    if (body == null || !body.success) {
+                        return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
+                    }
+                    val ackedSessionIds = body.results.mapTo(mutableSetOf()) { it.sessionId }
+                    if (ackedSessionIds != batch.map { it.second.sessionId }.toSet() ||
+                        body.results.size != ackedSessionIds.size) {
+                        return RtiqaResult.Error(RtiqaError.SyncError("Unexpected game acknowledgement"))
+                    }
                     if (sessionStore.getSessionId() != session ||
                         securityManager?.getEncryptedString("user_id") != owner ||
                         sessionStore.getSessionToken().isNullOrBlank()
                     ) {
                         return RtiqaResult.Error(RtiqaError.AuthError())
                     }
-                    // 1. MUST perform local reconciliation FIRST before deleting any sync queue items.
-                    // If local reconciliation fails or throws, the items remain in syncDao to be retried safely.
-                    gameSyncReconciler?.onGameBatchSynced(owner, body)
+                    // A server ACK alone is insufficient. Keep the queue until Room commits the result.
+                    val reconciler = gameSyncReconciler
+                        ?: return RtiqaResult.Error(RtiqaError.SyncError("Missing game reconciliation handler"))
+                    reconciler.onGameBatchSynced(owner, body)
 
                     val existingProfile = userProfileDao?.getUserProfile()?.firstOrNull()
                     if (existingProfile != null && existingProfile.id == owner) {
@@ -299,7 +319,6 @@ class OfflineSyncManager(
                         )
                     }
 
-                    // 2. Only after local reconciliation succeeds, remove the acknowledged items from the sync queue
                     batch.forEach { (entity, game) ->
                         if (game.sessionId in ackedSessionIds) {
                             syncDao.deleteSyncItem(entity.id)
@@ -334,7 +353,7 @@ internal fun <T> boundedGameBatches(items: List<T>, encodedSize: (T) -> Int): Li
     var size = 32
     for (item in items) {
         val cost = encodedSize(item) + 2
-        require(cost <= 30_000) { "Game record exceeds safe request size" }
+        require(cost + 32 <= 30_000) { "Game record exceeds safe request size" }
         if (batch.isNotEmpty() && (batch.size >= 25 || size + cost > 30_000)) {
             result.add(batch)
             batch = mutableListOf()

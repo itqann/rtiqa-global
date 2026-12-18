@@ -89,6 +89,33 @@ class MemoryRoundPostgresIntegrationTest {
                 assertEquals(3, history.totalRounds)
                 assertEquals(0, history.records.single { it.sessionId == forged.sessionId }.correctCount)
                 assertEquals(50, history.records.single { it.sessionId == partial.sessionId }.accuracyPercent)
+                // Four pairs, three misses, 22 seconds and a peak streak of two.
+                val sample = full.copy(sessionId = "memory-seven-tries", mistakesCount = 3,
+                    durationSeconds = 22, comboPeak = 2, items = listOf(
+                        attempt(0, "sun", 2, "earth", false).copy(responseTimeMs = 4000),
+                        attempt(0, "sun", 1, "sun", true).copy(responseTimeMs = 3000),
+                        attempt(2, "earth", 3, "earth", true).copy(responseTimeMs = 3000),
+                        attempt(4, "tree", 6, "water", false).copy(responseTimeMs = 3000),
+                        attempt(4, "tree", 6, "water", false).copy(responseTimeMs = 3000),
+                        attempt(4, "tree", 5, "tree", true).copy(responseTimeMs = 3000),
+                        attempt(6, "water", 7, "water", true).copy(responseTimeMs = 3000)))
+                val actual = repo.syncRounds(conn, a, listOf(sample)).results.single()
+                assertTrue(actual.isVerified)
+                assertEquals(57, actual.accuracyPercent)
+                assertEquals(861, actual.score)
+                assertEquals(41, actual.xpEarned)
+                assertEquals(5, actual.coinsEarned)
+                conn.createStatement().use { stmt ->
+                    stmt.executeQuery("""
+                        SELECT is_verified, record_type, coins_earned FROM mobile.record_verified_game_session(
+                            'memory-practice', 'MEMORY_MATRIX', 'EASY', 'KIDS', 1, 4, 1, 12, 1, now(), true, 'TRAINING')
+                    """.trimIndent()).use { rows ->
+                        assertTrue(rows.next())
+                        assertFalse(rows.getBoolean("is_verified"))
+                        assertEquals("TRAINING", rows.getString("record_type"))
+                        assertEquals(0, rows.getInt("coins_earned"))
+                    }
+                }
                 actor(b)
                 assertTrue(checkNotNull(repo.getGameHistory(conn, b)).records.isEmpty())
                 assertNull(repo.getGameHistory(conn, a))

@@ -118,7 +118,8 @@ data class GameScoreRecord(
     val timestamp: Long = System.currentTimeMillis(),
     val syncStatus: GameSyncStatus = GameSyncStatus.LOCAL_ONLY,
     val isVerified: Boolean = false,
-    val recordType: String = "TRAINING"
+    val recordType: String = "TRAINING",
+    val mistakesCount: Int? = null
 )
 
 data class GameDomainStats(

@@ -107,6 +107,8 @@ BEGIN
     END IF;
 
     IF p_game_type = 'MEMORY_MATRIX' THEN
+        -- A practice request must never be counted in the verified-round allowance.
+        v_is_verified := v_record_type = 'VERIFIED_ACHIEVEMENT';
         -- PL/pgSQL reads IF conditions up to THEN. Resolve the CASE expression
         -- separately so its internal THEN tokens cannot terminate the condition.
         v_expected_memory_pairs := CASE p_difficulty

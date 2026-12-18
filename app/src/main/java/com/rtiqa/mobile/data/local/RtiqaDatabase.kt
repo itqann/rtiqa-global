@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
         SyncQueueEntity::class,
         GameRecordEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class RtiqaDatabase : RoomDatabase() {
@@ -94,6 +94,33 @@ abstract class RtiqaDatabase : RoomDatabase() {
             }
         }
 
+        // Mirror the server's (user, session) identity without losing pending offline transcripts.
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE game_records_v5 (
+                        sessionId TEXT NOT NULL, ownerUserId TEXT NOT NULL, gameType TEXT NOT NULL,
+                        difficulty TEXT NOT NULL, ageGroup TEXT NOT NULL, score INTEGER NOT NULL,
+                        maxScore INTEGER NOT NULL, correctCount INTEGER NOT NULL, totalCount INTEGER NOT NULL,
+                        accuracyPercent INTEGER NOT NULL, xpEarned INTEGER NOT NULL, coinsEarned INTEGER NOT NULL,
+                        durationSeconds INTEGER NOT NULL, comboPeak INTEGER NOT NULL, playedAt INTEGER NOT NULL,
+                        dayKeyUtc TEXT NOT NULL, syncStatus TEXT NOT NULL, isVerified INTEGER NOT NULL,
+                        recordType TEXT NOT NULL, pendingPayloadJson TEXT, mistakesCount INTEGER,
+                        PRIMARY KEY(ownerUserId, sessionId)
+                    )
+                """.trimIndent())
+                // Old rows that have no mistake count remain unknown until server reconciliation.
+                val columns = "sessionId, ownerUserId, gameType, difficulty, ageGroup, score, maxScore, " +
+                    "correctCount, totalCount, accuracyPercent, xpEarned, coinsEarned, durationSeconds, " +
+                    "comboPeak, playedAt, dayKeyUtc, syncStatus, isVerified, recordType, pendingPayloadJson"
+                db.execSQL("INSERT INTO game_records_v5 ($columns) SELECT $columns FROM game_records")
+                db.execSQL("DROP TABLE game_records")
+                db.execSQL("ALTER TABLE game_records_v5 RENAME TO game_records")
+                db.execSQL("CREATE INDEX index_game_records_ownerUserId_dayKeyUtc ON game_records(ownerUserId, dayKeyUtc)")
+                db.execSQL("CREATE INDEX index_game_records_ownerUserId_playedAt ON game_records(ownerUserId, playedAt)")
+            }
+        }
+
         fun getDatabase(context: Context): RtiqaDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -101,7 +128,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
                     RtiqaDatabase::class.java,
                     "rtiqa_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .addCallback(DatabaseCallback(context))
                 .build()

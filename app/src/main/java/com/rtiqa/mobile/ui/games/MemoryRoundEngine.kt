@@ -23,6 +23,7 @@ internal data class MemoryRoundState(
     val previewPending: Boolean = true,
     val untimedPreview: Boolean = false
 ) {
+    val previewDurationMs: Long get() = previewDuration(difficulty, ageGroup)
     val pairCount: Int get() = deck.size / 2
     fun isMatch(attempt: MemoryAttempt): Boolean =
         deck[attempt.first].pairId == deck[attempt.second].pairId
@@ -44,6 +45,8 @@ internal data class MemoryRoundState(
     val completed: Boolean get() = correct == pairCount
     val finished: Boolean get() = completed || attempts.size >= MAX_ATTEMPTS || elapsedMs >= MAX_DURATION_MS
     val latestConcept: MemoryConceptPair? get() = attempts.lastOrNull(::isMatch)?.let { deck[it.first] }
+    val learnedConcepts: List<MemoryConceptPair> get() =
+        attempts.filter(::isMatch).map { deck[it.first] }
     val durationSeconds: Int get() = ((elapsedMs + 999) / 1000).toInt().coerceAtLeast(1)
     fun faceVisible(index: Int): Boolean = (!previewPending && previewMs > 0) || index == first || index == second || index in matched
     fun canTap(index: Int): Boolean = index in deck.indices && previewMs == 0L && !finished &&
@@ -59,7 +62,8 @@ internal data class MemoryRoundState(
         if (finished || deltaMs <= 0) return this
         if (previewMs > 0) {
             if (previewPending || untimedPreview) return this
-            return copy(previewMs = (previewMs - deltaMs).coerceAtLeast(0))
+            if (deltaMs < previewMs) return copy(previewMs = previewMs - deltaMs)
+            return start().advance(deltaMs - previewMs)
         }
         val nextElapsed = (elapsedMs + deltaMs.coerceAtMost(MAX_DURATION_MS)).coerceAtMost(MAX_DURATION_MS)
         val nextMismatch = (mismatchMs - deltaMs).coerceAtLeast(0)
@@ -117,13 +121,15 @@ internal data class MemoryRoundState(
         fun create(difficulty: GameDifficulty, ageGroup: AgeGroup, random: Random = Random.Default): MemoryRoundState {
             val pairs = LogicAndMemoryBank.getMemoryPairs(difficulty, ageGroup, random)
             val deck = (pairs + pairs).shuffled(random)
-            val preview = when (ageGroup) {
+            return MemoryRoundState(UUID.randomUUID().toString(), difficulty, ageGroup, deck, previewDuration(difficulty, ageGroup))
+        }
+
+        private fun previewDuration(difficulty: GameDifficulty, ageGroup: AgeGroup): Long =
+            (when (ageGroup) {
                 AgeGroup.KIDS -> 6
                 AgeGroup.JUNIORS -> 4
                 AgeGroup.TEENS_ADULTS -> 3
-            } + difficulty.ordinal * 2
-            return MemoryRoundState(UUID.randomUUID().toString(), difficulty, ageGroup, deck, preview * 1000L)
-        }
+            } + difficulty.ordinal * 2) * 1000L
 
         fun restore(values: List<String>): MemoryRoundState? = runCatching {
             require(values.size == 10 || values.size == 12)
@@ -142,11 +148,11 @@ internal data class MemoryRoundState(
             val state = MemoryRoundState(values[0], difficulty, age, deck, values[4].toLong(),
                 values[5].toLong(), values[6].toInt(), values[7].toInt(), values[8].toLong(), attempts,
                 values.getOrNull(10)?.toBooleanStrict() ?: false, values.getOrNull(11)?.toBooleanStrict() ?: false)
-            require(state.previewMs in 0..12_000 && state.elapsedMs in 0..MAX_DURATION_MS)
+            require(state.previewMs in 0..previewDuration(difficulty, age) && state.elapsedMs in 0..MAX_DURATION_MS)
             require(state.first == -1 || state.first in deck.indices)
             require(state.second == -1 || state.second in deck.indices)
             require(state.mismatchMs in 0..MISMATCH_MS && attempts.size <= MAX_ATTEMPTS)
-            require(!state.previewPending || (state.previewMs > 0 && !state.untimedPreview))
+            require(!state.previewPending || (state.previewMs == previewDuration(difficulty, age) && !state.untimedPreview))
             if (state.previewMs > 0) require(state.elapsedMs == 0L && attempts.isEmpty() &&
                 state.first == -1 && state.second == -1 && state.mismatchMs == 0L)
             val used = mutableSetOf<Int>()
@@ -161,6 +167,9 @@ internal data class MemoryRoundState(
                 time = attempt.atMs
             }
             require(state.first !in used && state.second !in used)
+            val remainingLock = if (previousMismatch) (MISMATCH_MS - (state.elapsedMs - time)).coerceAtLeast(0) else 0L
+            require(state.mismatchMs == remainingLock)
+            if (state.completed || attempts.size == MAX_ATTEMPTS) require(state.elapsedMs == time)
             if (state.mismatchMs > 0) {
                 val last = requireNotNull(attempts.lastOrNull())
                 require(!state.isMatch(last) && state.first == last.first && state.second == last.second)

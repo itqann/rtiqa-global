@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -164,7 +167,8 @@ fun GameVerifiedResultCard(
     onPlayAgain: () -> Unit,
     onReturnToHub: () -> Unit,
     memoryDetails: String? = null,
-    onRetrySave: (() -> Unit)? = null
+    onRetrySave: (() -> Unit)? = null,
+    memoryReview: (@Composable () -> Unit)? = null
 ) {
     AnimatedVisibility(visible = true, enter = fadeIn()) {
         Column(
@@ -203,6 +207,7 @@ fun GameVerifiedResultCard(
                     }
                 } else {
                     val rec = submissionResult.record
+                    val showLocalLimits = gameType != GameType.MEMORY_MATRIX || rec.syncStatus != GameSyncStatus.SYNCED
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -254,7 +259,9 @@ fun GameVerifiedResultCard(
                                 .padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Row(
+                            if (gameType == GameType.MEMORY_MATRIX) {
+                                MemoryOutcome(rec, isArabic, memoryDetails)
+                            } else Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
@@ -269,47 +276,15 @@ fun GameVerifiedResultCard(
                                     accent = MaterialTheme.colorScheme.secondary
                                 )
                                 ResultMetricTile(
-                                    label = if (gameType == GameType.MEMORY_MATRIX) {
-                                        if (isArabic) "الأزواج" else "Pairs"
-                                    } else if (isArabic) "الإجابات" else "Solved",
+                                    label = if (isArabic) "الإجابات" else "Solved",
                                     value = "${rec.correctCount}/${rec.totalCount}",
                                     accent = MaterialTheme.colorScheme.tertiary
                                 )
                             }
 
-                            if (gameType == GameType.MEMORY_MATRIX) {
-                                memoryDetails?.let {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(it, modifier = Modifier.testTag("memory_round_summary"), style = MaterialTheme.typography.bodyMedium)
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    if (isArabic) "الدقة تقيس الأزواج الصحيحة مقارنة بالمحاولات؛ أما عدد الأزواج فيقيس اكتمال الجولة."
-                                    else "Accuracy reflects successful matches relative to attempts; pairs show round completion.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (rec.isVerified) Text(
-                                    if (isArabic) "اعتمد الخادم اتساق الجولة للتقدم الشخصي." else "Round consistency validated for personal progress.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                ) else Text(
-                                    if (rec.syncStatus == GameSyncStatus.SYNCED || rec.recordType == "TRAINING") {
-                                        if (isArabic) "نتيجة تدريبية؛ ليست إنجازًا معتمدًا." else "Practice result; not a verified achievement."
-                                    } else if (rec.syncStatus == GameSyncStatus.LOCAL_ONLY) {
-                                        if (isArabic) "مكافأة محلية للضيف، غير معتمدة من الخادم."
-                                        else "Local guest reward; not validated by the server."
-                                    } else {
-                                        if (isArabic) "المكافأة محلية وتقديرية حتى اعتماد الخادم."
-                                        else "Local estimated rewards until server validation."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            Surface(
+                            if (gameType != GameType.MEMORY_MATRIX) Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
@@ -370,7 +345,7 @@ fun GameVerifiedResultCard(
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.error
                                 )
-                            } else if (submissionResult.capReachedToday) {
+                            } else if (showLocalLimits && submissionResult.capReachedToday) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = if (isArabic) "بلغت الحد اليومي لنقاط الألعاب (${GameScoringEngine.DAILY_GAME_XP_CAP} XP). يمكنك مواصلة التدريب للمتعة!"
@@ -378,7 +353,7 @@ fun GameVerifiedResultCard(
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            } else if (submissionResult.diminishedRewardApplied) {
+                            } else if (showLocalLimits && submissionResult.diminishedRewardApplied) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = if (isArabic) "لتشجيع التنوّع الذهني، تقل المكافأة بعد 5 جولات يومية في نفس اللعبة."
@@ -405,7 +380,7 @@ fun GameVerifiedResultCard(
                                 onClick = onReturnToHub,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("game_return_hub_btn_${gameType.name}"),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
@@ -419,7 +394,7 @@ fun GameVerifiedResultCard(
                                 onClick = onPlayAgain,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("game_play_again_btn_${gameType.name}"),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
@@ -434,6 +409,7 @@ fun GameVerifiedResultCard(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                            memoryReview?.invoke()
                         }
                     }
                 }
@@ -457,5 +433,70 @@ private fun ResultMetricTile(label: String, value: String, accent: Color) {
             fontSize = 18.sp,
             color = accent
         )
+    }
+}
+
+
+@Composable
+private fun MemoryOutcome(record: GameScoreRecord, isArabic: Boolean, details: String?) {
+    val pending = record.syncStatus == GameSyncStatus.QUEUED_FOR_SYNC ||
+        record.syncStatus == GameSyncStatus.QUEUED_PENDING_INSERT
+    val practice = record.recordType == "TRAINING" ||
+        (record.syncStatus == GameSyncStatus.SYNCED && !record.isVerified)
+    val status = when {
+        practice && pending -> if (isArabic) "تدريب • النقاط تقديرية حتى المزامنة" else "Practice • estimated XP until sync"
+        practice -> if (isArabic) "تدريب • دون عملات" else "Practice • no coins"
+        pending -> if (isArabic) "مكافأة تقديرية حتى المزامنة" else "Estimated rewards until sync"
+        record.isVerified -> if (isArabic) "إنجاز معتمد" else "Verified achievement"
+        else -> if (isArabic) "مكافأة محلية للضيف" else "Local guest reward"
+    }
+    // Isolate numbers and signs from the Arabic paragraph direction.
+    fun number(value: String) = if (isArabic) "\u2066$value\u2069" else value
+    val attempts = record.mistakesCount?.let { it + record.correctCount }
+    val score = number("${record.score}/${record.maxScore}")
+    val accuracy = number("${record.accuracyPercent}%")
+    val pairs = number("${record.correctCount}/${record.totalCount}")
+    val xp = number("+${record.xpEarned} XP")
+    val coins = number("+${record.coinsEarned}")
+    val time = if (isArabic) "${record.durationSeconds} ث" else "${record.durationSeconds}s"
+    val summary = when {
+        attempts == null -> if (isArabic) "تُحسب الدقة من عدد المطابقات الصحيحة مقارنة بجميع المحاولات."
+            else "Accuracy is the share of attempts that matched."
+        attempts == 0 -> if (isArabic) "لم تسجّل أي محاولة." else "No attempts recorded."
+        isArabic -> "المطابقات الصحيحة ${record.correctCount} من أصل $attempts. عدد الأخطاء ${record.mistakesCount}. الدقة $accuracy."
+        else -> "You matched ${record.correctCount} of $attempts attempts ($accuracy accuracy), with ${record.mistakesCount} missed."
+    }
+    val labels = if (isArabic) listOf("النتيجة", "الدقة", "الأزواج", "الخبرة", "العملات", "الوقت")
+        else listOf("Score", "Accuracy", "Pairs", "XP", "Coins", "Time")
+    val values = listOf(score, accuracy, pairs, xp, coins, time)
+    val accents = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary,
+        MaterialTheme.colorScheme.tertiary)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < (310 * LocalDensity.current.fontScale).dp
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (compact) {
+                labels.forEachIndexed { i, label ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Text(values[i], fontWeight = FontWeight.Bold, color = accents[i % 3])
+                    }
+                }
+            } else {
+                for (offset in listOf(0, 3)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        for (i in offset..offset + 2) ResultMetricTile(labels[i], values[i], accents[i % 3])
+                    }
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(status, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+            Text(summary, Modifier.testTag("memory_round_summary"), style = MaterialTheme.typography.bodyMedium)
+            details?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
     }
 }

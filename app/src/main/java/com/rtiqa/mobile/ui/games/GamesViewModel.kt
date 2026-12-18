@@ -3,6 +3,7 @@ package com.rtiqa.mobile.ui.games
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.rtiqa.core.data.di.AppDiContainer
 import com.rtiqa.core.domain.result.RtiqaResult
 import com.rtiqa.mobile.data.local.RtiqaDatabase
@@ -16,7 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -60,48 +62,43 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
     private val submitMutex = Mutex()
     private val cloudSyncMutex = Mutex()
     private val _selectedDifficulty = MutableStateFlow(GameDifficulty.MEDIUM)
-    private val _lastSubmissionResult = MutableStateFlow<GameSubmissionResult?>(null)
+    private data class SavedRound(val owner: String, val result: GameSubmissionResult)
+    private val _lastSubmissionResult = MutableStateFlow<SavedRound?>(null)
+    // Server timestamps may place this session outside the hub's most recent 25 entries.
+    private val visibleResult = _lastSubmissionResult.flatMapLatest { saved ->
+        if (saved == null || saved.result.record.gameType != GameType.MEMORY_MATRIX) {
+            flowOf(saved)
+        } else {
+            progressRepository.observeRecord(saved.owner, saved.result.record.sessionId).map { record ->
+                record?.let { saved.copy(result = saved.result.copy(record = it)) }
+            }
+        }
+    }
     private val _isSyncing = MutableStateFlow(false)
     private val _lastSyncFailed = MutableStateFlow(false)
 
     private val activeOwnerFlow = diContainer.authRepository.observeUserSession()
+        .map { it?.id?.takeIf(String::isNotBlank) }
+        .distinctUntilChanged()
 
     init {
-        diContainer.offlineSyncManager.setGameSyncReconciler { syncedOwnerId, response ->
-            if (diContainer.authRepository.getCurrentUserId() == syncedOwnerId) {
-                progressRepository.reconcileServerSyncBatch(syncedOwnerId, response)
-                reconcileProfileTotals(syncedOwnerId, response.totalXp, response.totalCoins)
-            }
-        }
-
         viewModelScope.launch {
-            activeOwnerFlow.collectLatest { session ->
-                val userId = session?.id?.takeIf { it.isNotBlank() }
-                if (userId != null) {
-                    syncWithCloudInternal(userId)
-                } else {
-                    _isSyncing.value = false
-                    _lastSyncFailed.value = false
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            networkMonitor.isOnline
+            combine(activeOwnerFlow, networkMonitor.isOnline) { owner, online -> owner to online }
                 .distinctUntilChanged()
-                .filter { it }
-                .collect {
-                    val userId = diContainer.authRepository.getCurrentUserId()
-                    if (!userId.isNullOrBlank()) {
-                        syncWithCloudInternal(userId)
+                .collectLatest { (owner, online) ->
+                    if (owner != null && online) {
+                        syncWithCloudInternal(owner)
+                    } else if (owner == null) {
+                        _isSyncing.value = false
+                        _lastSyncFailed.value = false
                     }
                 }
         }
     }
 
-    private val coreStatsFlow = activeOwnerFlow.flatMapLatest { session ->
-        val ownerKey = session?.id?.takeIf { it.isNotBlank() } ?: GUEST_OWNER_ID
-        val isAuth = session != null
+    private val coreStatsFlow = activeOwnerFlow.flatMapLatest { userId ->
+        val ownerKey = userId ?: GUEST_OWNER_ID
+        val isAuth = userId != null
         combine(
             progressRepository.observeTodayXp(ownerKey),
             progressRepository.observeTotalCompletedCount(ownerKey),
@@ -128,14 +125,14 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
         coreStatsFlow,
         diContainer.preferencesDataStore.userPreferencesFlow,
         _selectedDifficulty,
-        _lastSubmissionResult,
+        visibleResult,
         _isSyncing,
         _lastSyncFailed
     ) { values ->
         val snapshot = values[0] as OwnerGameSnapshot
         val prefs = values[1] as com.rtiqa.core.data.datastore.UserPreferences
         val difficulty = values[2] as GameDifficulty
-        val lastResult = values[3] as GameSubmissionResult?
+        val lastResult = values[3] as SavedRound?
         val isSyncing = values[4] as Boolean
         val lastSyncFailed = values[5] as Boolean
         val ageGroup = AgeGroup.fromCode(prefs.gameAgeGroup)
@@ -153,12 +150,7 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
             ),
             pendingSyncCount = snapshot.pendingSyncCount,
             isAuthenticated = snapshot.isAuthenticated,
-            lastSubmissionResult = lastResult?.let { result ->
-                if (result.record.gameType == GameType.MEMORY_MATRIX) {
-                    snapshot.recentRecords.firstOrNull { it.sessionId == result.record.sessionId }
-                        ?.let { result.copy(record = it) }
-                } else result
-            },
+            lastSubmissionResult = lastResult?.takeIf { it.owner == snapshot.ownerKey }?.result,
             isSyncing = isSyncing,
             lastSyncFailed = lastSyncFailed,
             ownerKey = snapshot.ownerKey
@@ -209,7 +201,9 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
                     is RtiqaResult.Success -> {
                         if (diContainer.authRepository.getCurrentUserId() == ownerUserId) {
                             val (serverXp, serverCoins) = result.data
-                            reconcileProfileTotals(ownerUserId, serverXp, serverCoins)
+                            diContainer.globalSyncMutex.withLock {
+                                reconcileProfileTotals(ownerUserId, serverXp, serverCoins)
+                            }
                         }
                         _lastSyncFailed.value = false
                     }
@@ -249,12 +243,21 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
                     return@withLock
                 }
 
+                val memory = submission.gameType == GameType.MEMORY_MATRIX
                 val result = try {
-                    progressRepository.submitCompletedRound(
-                        ownerUserId = ownerKey,
-                        isAuthenticated = isAuth,
-                        submission = submission
-                    )
+                    if (memory && !isAuth) {
+                        // Save the guest round and credit its local balance exactly once, even on retry.
+                        diContainer.globalSyncMutex.withLock {
+                            check(diContainer.authRepository.getCurrentUserId().isNullOrBlank())
+                            database.withTransaction {
+                                val saved = progressRepository.submitCompletedRound(ownerKey, false, submission)
+                                if (saved.isNewlyRecorded) {
+                                    appUserRepository.addRewards(saved.record.xpEarned, saved.record.coinsEarned)
+                                }
+                                saved
+                            }
+                        }
+                    } else progressRepository.submitCompletedRound(ownerKey, isAuth, submission)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -263,11 +266,9 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
                     return@withLock
                 }
                 if (diContainer.authRepository.getCurrentUserId() != activeUserId) return@withLock
-                _lastSubmissionResult.value = result
-                val memory = submission.gameType == GameType.MEMORY_MATRIX
-                // Account-wide balances are authoritative. Local memory rewards remain visible in
-                // round history but are not credited to an authenticated profile before sync.
-                if (result.isNewlyRecorded && (!memory || !isAuth) &&
+                _lastSubmissionResult.value = SavedRound(ownerKey, result)
+                // Signed-in memory rewards are credited only by server reconciliation.
+                if (result.isNewlyRecorded && !memory &&
                     (result.record.xpEarned > 0 || result.record.coinsEarned > 0)) {
                     onRewardsEarned(result.record.xpEarned, result.record.coinsEarned)
                 }

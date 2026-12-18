@@ -38,6 +38,9 @@ class GameProgressRepository(
             entities.map { it.toDomain() }
         }
 
+    fun observeRecord(ownerUserId: String, sessionId: String): Flow<GameScoreRecord?> =
+        gameRecordDao.observeRecord(ownerUserId, sessionId).map { it?.toDomain() }
+
     fun observeTodayXp(ownerUserId: String): Flow<Int> =
         gameRecordDao.observeTodayXp(ownerUserId, currentUtcDayKey())
 
@@ -135,6 +138,7 @@ class GameProgressRepository(
             syncStatus = initialSyncStatus.code,
             isVerified = initialIsVerified,
             recordType = initialRecordType,
+            mistakesCount = mistakesSafe,
             pendingPayloadJson = if (memory && isAuthenticated) payloadJson else null
         )
 
@@ -153,12 +157,12 @@ class GameProgressRepository(
                 RtiqaResult.Error(RtiqaError.DatabaseError("Enqueue threw exception", e))
             }
             if (memory && enqueueResult is RtiqaResult.Success) {
-                gameRecordDao.updateSyncStatus(entity.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
+                gameRecordDao.updateSyncStatus(ownerUserId, entity.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
             }
 
             if (enqueueResult is RtiqaResult.Error) {
                 // Initial enqueue failed: mark as QUEUED_PENDING_INSERT so syncWithServer knows it is NOT yet in syncDao and will re-enqueue it.
-                gameRecordDao.updateSyncStatus(entity.sessionId, GameSyncStatus.QUEUED_PENDING_INSERT.code)
+                gameRecordDao.updateSyncStatus(ownerUserId, entity.sessionId, GameSyncStatus.QUEUED_PENDING_INSERT.code)
                 RtiqaLog.w(tag, "Initial offline queue insertion failed for ${entity.sessionId}, marked for self-healing: $enqueueResult")
             }
         }
@@ -191,6 +195,9 @@ class GameProgressRepository(
                 dayKeyUtc = item.dayKeyUtc,
                 isVerified = item.isVerified,
                 recordType = item.recordType,
+                difficulty = item.difficulty.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
+                ageGroup = item.ageGroup.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
+                mistakesCount = item.mistakesCount,
                 correctCount = item.correctCount.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
                 totalCount = item.totalCount.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
                 durationSeconds = item.durationSeconds.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
@@ -205,8 +212,11 @@ class GameProgressRepository(
      */
     private suspend fun recoverMissingQueuedItems(ownerUserId: String) {
         val syncMgr = offlineSyncManager ?: return
-        val pendingRecords = runCatching { gameRecordDao.getPendingInsertRecords(ownerUserId) }.getOrDefault(emptyList())
+        val pendingRecords = gameRecordDao.getPendingInsertRecords(ownerUserId)
+        val alreadyQueued = if (pendingRecords.any { it.syncStatus == GameSyncStatus.QUEUED_FOR_SYNC.code })
+            syncMgr.queuedGameSessionIdsForOwner(ownerUserId) else emptySet()
         for (rec in pendingRecords) {
+            if (rec.syncStatus == GameSyncStatus.QUEUED_FOR_SYNC.code && rec.sessionId in alreadyQueued) continue
             val payloadJson = rec.pendingPayloadJson ?: JSONObject().apply {
                 put("sessionId", rec.sessionId)
                 put("gameType", rec.gameType)
@@ -214,18 +224,20 @@ class GameProgressRepository(
                 put("ageGroup", rec.ageGroup)
                 put("correctCount", rec.correctCount)
                 put("totalCount", rec.totalCount)
-                put("mistakesCount", 0)
+                put("mistakesCount", rec.mistakesCount ?: 0)
                 put("durationSeconds", rec.durationSeconds)
                 put("comboPeak", rec.comboPeak)
                 put("playedAt", rec.playedAt)
-                put("recordType", rec.recordType)
+                put("recordType", if (rec.gameType == GameType.MEMORY_MATRIX.name) "TRAINING" else rec.recordType)
                 put("items", JSONArray())
             }.toString()
             val enqRes = if (rec.gameType == GameType.MEMORY_MATRIX.name)
                 syncMgr.enqueueGameSessionForOwner(ownerUserId, payloadJson)
             else syncMgr.enqueueOfflineAction("GAME_SESSION_RECORD", payloadJson)
             if (enqRes is RtiqaResult.Success) {
-                gameRecordDao.updateSyncStatus(rec.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
+                gameRecordDao.updateSyncStatus(ownerUserId, rec.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
+            } else if (rec.gameType == GameType.MEMORY_MATRIX.name) {
+                error("Unable to recover a pending memory round")
             }
         }
     }
@@ -270,10 +282,8 @@ class GameProgressRepository(
                 return RtiqaResult.Error(RtiqaError.AuthError("Session changed during history sync"))
             }
 
-            val stillQueued = gameRecordDao.getQueuedSessionIds(ownerUserId).toHashSet()
             for (rec in body.records) {
-                if (rec.sessionId in stillQueued) continue
-                gameRecordDao.upsertRecord(
+                gameRecordDao.mergeHistoryRecord(
                     GameRecordEntity(
                         sessionId = rec.sessionId,
                         ownerUserId = ownerUserId,
@@ -282,6 +292,7 @@ class GameProgressRepository(
                         ageGroup = rec.ageGroup,
                         score = rec.score,
                         maxScore = rec.maxScore,
+                        mistakesCount = rec.mistakesCount,
                         correctCount = rec.correctCount,
                         totalCount = rec.totalCount,
                         accuracyPercent = rec.accuracyPercent,
@@ -322,7 +333,8 @@ class GameProgressRepository(
         timestamp = playedAt,
         syncStatus = GameSyncStatus.fromCode(syncStatus),
         isVerified = isVerified,
-        recordType = recordType
+        recordType = recordType,
+        mistakesCount = mistakesCount
     )
 
     companion object {

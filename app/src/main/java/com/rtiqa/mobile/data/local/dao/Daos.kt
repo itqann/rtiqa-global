@@ -94,7 +94,7 @@ interface UserProfileDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveUserProfile(profile: UserProfileEntity)
 
-    @Query("UPDATE user_profile SET xp = xp + :xpGained, coins = coins + :coinsGained WHERE id = :id OR :id = ''")
+    @Query("UPDATE user_profile SET xp = xp + :xpGained, coins = coins + :coinsGained WHERE id = :id")
     suspend fun addRewards(id: String, xpGained: Int, coinsGained: Int)
 
     @Query("UPDATE user_profile SET language = :lang WHERE id = :id OR :id = ''")
@@ -151,7 +151,12 @@ interface GameRecordDao {
     @Query("SELECT COALESCE(SUM(xpEarned), 0) FROM game_records WHERE ownerUserId = :ownerUserId AND dayKeyUtc = :dayKeyUtc")
     suspend fun getTodayXp(ownerUserId: String, dayKeyUtc: String): Int
 
-    @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId AND gameType = :gameType AND dayKeyUtc = :dayKeyUtc")
+    @Query("""
+        SELECT COUNT(*) FROM game_records
+        WHERE ownerUserId = :ownerUserId AND gameType = :gameType AND dayKeyUtc = :dayKeyUtc
+          AND (gameType != 'MEMORY_MATRIX' OR
+               (recordType = 'VERIFIED_ACHIEVEMENT' AND (syncStatus != 'SYNCED' OR isVerified = 1)))
+    """)
     suspend fun getTodayGameCount(ownerUserId: String, gameType: String, dayKeyUtc: String): Int
 
     @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId")
@@ -166,8 +171,11 @@ interface GameRecordDao {
     @Query("SELECT * FROM game_records WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId LIMIT 1")
     suspend fun getRecord(sessionId: String, ownerUserId: String): com.rtiqa.mobile.data.local.entity.GameRecordEntity?
 
-    @Query("UPDATE game_records SET syncStatus = :status WHERE sessionId = :sessionId AND syncStatus != 'SYNCED'")
-    suspend fun updateSyncStatus(sessionId: String, status: String)
+    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId AND sessionId = :sessionId")
+    fun observeRecord(ownerUserId: String, sessionId: String): Flow<com.rtiqa.mobile.data.local.entity.GameRecordEntity?>
+
+    @Query("UPDATE game_records SET syncStatus = :status WHERE ownerUserId = :ownerUserId AND sessionId = :sessionId AND syncStatus != 'SYNCED'")
+    suspend fun updateSyncStatus(ownerUserId: String, sessionId: String, status: String)
 
     @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus IN ('QUEUED_FOR_SYNC', 'QUEUED_PENDING_INSERT')")
     fun observePendingSyncCount(ownerUserId: String): Flow<Int>
@@ -183,6 +191,9 @@ interface GameRecordDao {
         UPDATE game_records
         SET score = :score,
             maxScore = :maxScore,
+            difficulty = COALESCE(:difficulty, difficulty),
+            ageGroup = COALESCE(:ageGroup, ageGroup),
+            mistakesCount = COALESCE(:mistakesCount, mistakesCount),
             correctCount = COALESCE(:correctCount, correctCount),
             totalCount = COALESCE(:totalCount, totalCount),
             durationSeconds = COALESCE(:durationSeconds, durationSeconds),
@@ -214,11 +225,20 @@ interface GameRecordDao {
         correctCount: Int? = null,
         totalCount: Int? = null,
         durationSeconds: Int? = null,
-        comboPeak: Int? = null
+        comboPeak: Int? = null,
+        mistakesCount: Int? = null,
+        difficulty: String? = null,
+        ageGroup: String? = null
     )
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity)
+
+    @androidx.room.Transaction
+    suspend fun mergeHistoryRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity) {
+        val current = getRecord(record.sessionId, record.ownerUserId)
+        if (current == null || current.syncStatus == "SYNCED") upsertRecord(record)
+    }
 
     @Query("DELETE FROM game_records WHERE ownerUserId = :ownerUserId")
     suspend fun clearRecordsForUser(ownerUserId: String)

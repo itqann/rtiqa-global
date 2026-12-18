@@ -8,8 +8,11 @@ if [[ ${1:-} == plan ]]; then exec python3 migrate.py; fi
 root=$(realpath ../../..)
 unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGOPTIONS PGDATABASE PGUSER PGPORT PGPASSWORD
 export PGHOST="db.$ref.supabase.co" PGPORT=5432 PGDATABASE=postgres PGUSER=postgres
-export PGSSLMODE=verify-full PGCONNECT_TIMEOUT=10
-: "${PGSSLROOTCERT:?set the path to the approved server root bundle}"
+export PGSSLMODE=verify-full PGCONNECT_TIMEOUT=10 PGGSSENCMODE=disable
+if [[ -z ${PGSSLROOTCERT:-} ]]; then
+    export PGSSLROOTCERT="$root/deploy/ktor-starter/src/dist/certs/supabase-roots.crt"
+    printf '%s  %s\n' 6ecd239038a7db063a6619b71742372ecfe06c0b0ec12a9993fee4445bf0d4d6 "$PGSSLROOTCERT" | sha256sum -c - >/dev/null
+fi
 : "${PGPASSFILE:?use an external, mode 0600 pgpass file}"
 [[ $PGPASSFILE == /* && -f $PGPASSFILE && -O $PGPASSFILE && ! -L $PGPASSFILE ]]
 [[ $(stat -c %a "$PGPASSFILE") == 600 && $(realpath "$PGPASSFILE") != "$root"/* ]]

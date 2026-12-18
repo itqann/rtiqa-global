@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Read-only probe for the public Android origin. No token, redirects or user records."""
+import http.client
+import json
+from pathlib import Path
+import ssl
+
+HOST = "rtiqa-ktor-api-34871623051.asia-south1.run.app"
+ORIGIN = "https://" + HOST
+
+
+def probe(path, expected):
+    connection = http.client.HTTPSConnection(HOST, context=ssl.create_default_context(), timeout=35)
+    try:
+        connection.request("GET", path, headers={"User-Agent": "Rtiqa-Android-Readiness/1"})
+        response = connection.getresponse()
+        if response.status != expected:
+            raise SystemExit(f"STOP {path} HTTP {response.status}, expected {expected}")
+        data = response.read(8193)
+        if len(data) > 8192:
+            raise SystemExit(f"STOP {path} oversized response")
+        print(f"{path} HTTP {expected}", flush=True)
+        return data
+    finally:
+        connection.close()
+
+
+def check():
+    if probe("/live", 200).strip() != b"OK":
+        raise SystemExit("STOP unexpected liveness response")
+    health = json.loads(probe("/health", 200))
+    if (health.get("service") != "RTIQA Microservice Gateway Engine" or
+            health.get("status") != "UP" or health.get("database") != "UP"):
+        raise SystemExit("STOP unexpected service or unhealthy database")
+    print("Android Ktor UP, PostgreSQL UP", flush=True)
+    status = json.loads(probe("/api/v1/status", 200))
+    if status.get("environment") != "production":
+        raise SystemExit("STOP unexpected runtime environment")
+    probe("/api/v1/courses", 401)
+
+
+if __name__ == "__main__":
+    if Path(__file__).resolve().parents[3].joinpath("core-network/api-origin.txt").read_text().strip() != ORIGIN:
+        raise SystemExit("STOP unapproved mobile endpoint")
+    check()

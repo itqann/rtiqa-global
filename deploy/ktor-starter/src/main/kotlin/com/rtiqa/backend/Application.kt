@@ -11,6 +11,7 @@ import com.rtiqa.backend.database.DatabaseFactory
 import com.rtiqa.backend.sync.userSyncRoutes
 import com.rtiqa.backend.tournaments.tournamentRoutes
 import com.rtiqa.backend.games.gameSyncRoutes
+import com.rtiqa.backend.database.ReleaseSchema
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
@@ -91,7 +92,13 @@ fun Application.module() {
                 "version" to "1.0.0",
                 "environment" to environmentName,
                 "auth_provider" to authProvider,
-                "db_provider" to dbProvider
+                "db_provider" to dbProvider,
+                "schema_version" to ReleaseSchema.migrations.size.toString(),
+                "game_sync" to when {
+                    ReleaseSchema.mathRelease -> "MATH_SPEED"
+                    ReleaseSchema.gameSync -> "GAMES"
+                    else -> "DISABLED"
+                }
             ))
         }
         
@@ -99,7 +106,9 @@ fun Application.module() {
         courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
         userSyncRoutes()
-        gameSyncRoutes()
+        // The first official games release exposes only the reviewed math path.
+        gameSyncRoutes(supportedGameTypes = if (ReleaseSchema.mathRelease) setOf("MATH_SPEED")
+            else com.rtiqa.backend.games.GameScoringPolicy.VALID_GAME_TYPES)
         tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
     }
 }

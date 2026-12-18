@@ -12,3 +12,5 @@ V11__session_and_safeguarding.sql
 V12__catalog_languages.sql
 V13__privacy_and_usage.sql
 V14__learning_progress.sql
+V15__games_server_sync_and_rls.sql
+V16__math_round_scoring.sql

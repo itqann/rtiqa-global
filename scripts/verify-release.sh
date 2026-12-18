@@ -12,7 +12,32 @@ certs=$("$tools/apksigner" verify --print-certs "$apk")
 actual=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: //p' <<<"$certs")
 [[ $actual == "$expected" ]] || { echo 'Unexpected APK signer' >&2; exit 1; }
 "$tools/zipalign" -c -P 16 4 "$apk"
-echo 'APK signer and ZIP alignment verified'
+# Keep the production application identity, increasing version code, and the one reviewed HTTPS origin.
+: "${RTIQA_VERSION_CODE:?Missing release version code}"
+: "${RTIQA_VERSION_NAME:?Missing release version name}"
+: "${RTIQA_API_ORIGIN:?Missing production API origin}"
+badging=$("$tools/aapt" dump badging "$apk")
+grep -F "package: name='com.aistudio.rtiqa.edu' versionCode='$RTIQA_VERSION_CODE' versionName='${RTIQA_VERSION_NAME#v}'" <<<"$badging"
+if grep -q '^application-debuggable' <<<"$badging"; then
+    echo 'STOP release APK is debuggable' >&2; exit 1
+fi
+grep -F "uses-permission: name='android.permission.INTERNET'" <<<"$badging"
+python3 - "$apk" "$bundle" <<'PY'
+import os
+import pathlib
+import sys
+import zipfile
+
+origin = pathlib.Path("core-network/api-origin.txt").read_bytes().strip()
+if os.environ["RTIQA_API_ORIGIN"].rstrip("/").encode() != origin:
+    raise SystemExit("STOP unexpected production origin")
+for filename in sys.argv[1:]:
+    with zipfile.ZipFile(filename) as archive:
+        dex = [archive.read(n) for n in archive.namelist() if n.endswith(".dex")]
+        if not any(origin + b"/" in d for d in dex) or any(b"unconfigured.invalid" in d for d in dex):
+            raise SystemExit("STOP missing production API origin in release package")
+print("Release APK identity, version, origin, signer and ZIP alignment verified")
+PY
 # ZIP alignment alone does not check the ELF load segments used on 16 KB devices.
 python3 - "$apk" "$bundle" <<'PY'
 import re

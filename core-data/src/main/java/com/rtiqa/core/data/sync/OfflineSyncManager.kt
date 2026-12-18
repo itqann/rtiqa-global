@@ -68,7 +68,8 @@ class OfflineSyncManager(
     private val securityManager: com.rtiqa.core.security.SecurityManager? = null,
     private val preferences: RtiqaPreferencesDataStore? = null,
     private val scheduleUpload: () -> Unit = {},
-    private val userProfileDao: UserProfileDao? = null
+    private val userProfileDao: UserProfileDao? = null,
+    private val remoteMathOnly: Boolean = false
 ) : OfflineSyncContract {
     private val tag = "OfflineSyncManager"
 
@@ -241,6 +242,8 @@ class OfflineSyncManager(
                     val parsed = runCatching { QueuedGameSession.adapter.fromJson(entity.payloadJson) }.getOrNull()
                     if (parsed != null && parsed.sessionId.isNotBlank()) entity to parsed else null
                 }
+                // Keep other games' pending records intact until their own release is approved.
+                .filter { (_, game) -> !remoteMathOnly || game.gameType == "MATH_SPEED" }
 
             // A math round can be present twice after recovery of a legacy queue. Identical
             // payloads may be acknowledged together; conflicting ones must never be discarded.

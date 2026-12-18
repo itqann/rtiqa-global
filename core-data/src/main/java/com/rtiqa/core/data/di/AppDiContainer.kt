@@ -124,7 +124,8 @@ class AppDiContainer(val context: Context) {
             scheduleUpload = {
                 com.rtiqa.core.data.worker.OfflineSyncWorker.triggerImmediateSync(context.applicationContext)
             },
-            userProfileDao = database.userProfileDao()
+            userProfileDao = database.userProfileDao(),
+            remoteMathOnly = true
         )
     }
 

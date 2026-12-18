@@ -508,6 +508,26 @@ class DeployedRuntimeTests(unittest.TestCase):
             check_api.check()
 
 
+class MathReleaseProbeTests(unittest.TestCase):
+    def test_publication_requires_exact_math_contract_and_authentication(self):
+        health = json.dumps({"status":"UP","service":"RTIQA Microservice Gateway Engine","database":"UP"}).encode()
+        for status in (
+                {"environment":"production"},
+                {"environment":"production","schema_version":"14","game_sync":"DISABLED"},
+                {"environment":"production","schema_version":"16","game_sync":"GAMES"},
+                {"environment":"production","schema_version":"15","game_sync":"MATH_SPEED"}):
+            with self.subTest(status=status), patch.object(check_api, "probe",
+                    side_effect=[b"OK",health,json.dumps(status).encode(),b""]) as probe:
+                with self.assertRaises(SystemExit):
+                    check_api.check(expect_math=True)
+                self.assertEqual(probe.call_count,4)
+        status = {"environment":"production","schema_version":"16","game_sync":"MATH_SPEED"}
+        with patch.object(check_api,"probe",
+                side_effect=[b"OK",health,json.dumps(status).encode(),b"",b""]) as probe:
+            check_api.check(expect_math=True)
+            probe.assert_any_call("/api/v1/games/records",401)
+
+
 class ImageTests(unittest.TestCase):
     def setUp(self):
         self.build_id = "12345678-1111-2222-3333-0123456789ab"

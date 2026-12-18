@@ -11,7 +11,7 @@ echo 'CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,email_conf
 python3 migrate.py | sql foundation
 python3 migrate.py | sql foundation
 release=$(awk 'END {print NR}' ../src/main/resources/db/release.txt)
-[[ "$release" == 14 || "$release" == 15 ]]
+[[ "$release" == 14 || "$release" == 15 || "$release" == 16 ]]
 pg psql -Xq -v ON_ERROR_STOP=1 -v release="$release" -U rtiqa_test -d foundation <verify-local.sql
 errors=$(mktemp)
 trap 'rm -f "$errors"' EXIT

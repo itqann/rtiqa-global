@@ -155,7 +155,8 @@ class GameSyncRoutesTest {
     }
 
     private fun Application.installTestEnv(
-        activeUserId: UUID?, handler: GameSyncHandler, available: Boolean = true
+        activeUserId: UUID?, handler: GameSyncHandler, available: Boolean = true,
+        supportedGameTypes: Set<String> = GameScoringPolicy.VALID_GAME_TYPES
     ) {
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
@@ -172,7 +173,7 @@ class GameSyncRoutesTest {
                 }
             }
         }
-        routing { gameSyncRoutes(handler, available = available) }
+        routing { gameSyncRoutes(handler, available = available, supportedGameTypes = supportedGameTypes) }
     }
 
     @Test
@@ -392,4 +393,26 @@ class GameSyncRoutesTest {
         assertTrue(trainingRes.xpEarned in 1..5)
         assertEquals(0, trainingRes.coinsEarned)
     }
+    @Test
+    fun `official math release rejects other game uploads without writing any round`() = testApplication {
+        val user = UUID.randomUUID()
+        val handler = InMemoryGameSyncHandler().apply { seedUser(user) }
+        application { installTestEnv(user, handler, supportedGameTypes = setOf("MATH_SPEED")) }
+        val mixed = """{"rounds":[
+            {"sessionId":"math_scope_001","gameType":"MATH_SPEED","difficulty":"EASY","correctCount":1,"totalCount":1,"durationSeconds":5},
+            {"sessionId":"other_scope_001","gameType":"MEMORY_MATRIX","difficulty":"EASY","correctCount":1,"totalCount":1,"durationSeconds":5}
+        ]}"""
+        val response = client.post("/api/v1/games/records/sync") {
+            contentType(ContentType.Application.Json); setBody(mixed)
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+        assertEquals(0, handler.getHistory(user, 50)?.totalRounds)
+        val math = client.post("/api/v1/games/records/sync") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"rounds":[{"sessionId":"math_scope_001","gameType":"MATH_SPEED","difficulty":"EASY","correctCount":1,"totalCount":1,"durationSeconds":5}]}""")
+        }
+        assertEquals(HttpStatusCode.OK, math.status)
+        assertEquals(1, handler.getHistory(user, 50)?.totalRounds)
+    }
+
 }

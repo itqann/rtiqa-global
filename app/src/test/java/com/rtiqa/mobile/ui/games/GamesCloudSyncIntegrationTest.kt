@@ -556,7 +556,7 @@ class GamesCloudSyncIntegrationTest {
             }
         }
         val manager = OfflineSyncManager(apiService = api, courseDao = NoopCourseDao(), syncDao = syncDao,
-            syncMutex = Mutex(), sessionStore = sessionStore, securityManager = securityManager)
+            syncMutex = Mutex(), sessionStore = sessionStore, securityManager = securityManager, remoteMathOnly = true)
         val ids = (1..25).map { "math_backlog_session_$it" }
         for (id in ids) {
             val items = org.json.JSONArray()
@@ -574,13 +574,18 @@ class GamesCloudSyncIntegrationTest {
             }.toString()
             assertTrue(manager.enqueueMathRoundForOwner("user_a", payload) is RtiqaResult.Success)
         }
+        // A different game's backlog stays local and cannot block or leak into the math release.
+        val otherPayload = org.json.JSONObject(syncDao.items.first().payloadJson)
+            .put("sessionId", "memory_unreleased_001").put("gameType", "MEMORY_MATRIX").toString()
+        assertTrue(manager.enqueueOfflineAction("GAME_SESSION_RECORD", otherPayload) is RtiqaResult.Success)
         // A legacy duplicate must not cause the whole batch to fail validation or remain queued.
         syncDao.items.add(syncDao.items.first().copy(id = "legacy-math-copy"))
         assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Success)
         assertTrue(requests.size > 1)
         assertEquals(ids.toSet(), requests.flatMap { it.rounds }.map { it.sessionId }.toSet())
         assertEquals(ids.size, requests.sumOf { it.rounds.size })
-        assertTrue(syncDao.items.isEmpty())
+        assertEquals(1, syncDao.items.size)
+        assertTrue(syncDao.items.single().payloadJson.contains("memory_unreleased_001"))
     }
 
     private class InMemorySyncDao : SyncDao {

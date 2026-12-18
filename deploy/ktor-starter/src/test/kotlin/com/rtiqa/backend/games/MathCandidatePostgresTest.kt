@@ -11,11 +11,11 @@ import java.nio.file.Path
 import java.sql.Connection
 import java.util.UUID
 
-/** Exercise the actual future math persistence contract without activating it in the release manifest. */
+/** Exercise the real V14 -> V16 upgrade as well as math persistence on the resulting schema. */
 @Tag("postgres-integration")
 class MathCandidatePostgresTest {
     private fun candidate(connection: Connection, version: Int, filename: String) {
-        if (ReleaseSchema.migrations.size >= version) return
+        require(version in 15..16)
         val source = Path.of("src/main/resources/db/migration", filename)
         check(Files.isRegularFile(source)) { "Missing isolated candidate migration: $filename" }
         connection.createStatement().use { statement ->
@@ -35,15 +35,24 @@ class MathCandidatePostgresTest {
         openReleaseFixture().use { connection ->
             connection.autoCommit = false
             try {
-                applyReleaseSchema(connection)
-                candidate(connection, 15, "V15__games_server_sync_and_rls.sql")
-                candidate(connection, 16, "V16__math_round_scoring.sql")
+                // Start with the deployed baseline, including existing accounts before the upgrade.
+                applyReleaseSchema(connection, ReleaseSchema.migrations.take(14))
                 val a = UUID.randomUUID()
                 val b = UUID.randomUUID()
                 for (user in listOf(a,b)) {
                     connection.prepareStatement("INSERT INTO auth.users(id) VALUES (?)").use { it.setObject(1,user); it.executeUpdate() }
                     connection.prepareStatement("INSERT INTO mobile.profiles(id,email,name) VALUES (?,?,?)").use {
                         it.setObject(1,user); it.setString(2,"$user@example.invalid"); it.setString(3,"Player"); it.executeUpdate()
+                    }
+                }
+                candidate(connection, 15, "V15__games_server_sync_and_rls.sql")
+                candidate(connection, 16, "V16__math_round_scoring.sql")
+                connection.createStatement().use { stmt ->
+                    stmt.executeQuery("SELECT count(*) FROM mobile.profiles").use { rows ->
+                        assertTrue(rows.next()); assertEquals(2, rows.getInt(1))
+                    }
+                    stmt.executeQuery("SELECT array_agg(version ORDER BY version) = ARRAY(SELECT generate_series(1,16)) FROM mobile.schema_history").use { rows ->
+                        assertTrue(rows.next()); assertTrue(rows.getBoolean(1))
                     }
                 }
                 actor(connection,a)

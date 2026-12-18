@@ -37,4 +37,6 @@
     <string name="password_policy">استخدم 12 محرفًا على الأقل تشمل حروفًا وأرقامًا، بحد أقصى 72 بايت بترميز UTF-8.</string>
     <string name="mismatch">كلمتا المرور غير متطابقتين.</string>
     <string name="recovery_done">تغيّرت كلمة المرور. سجّل الدخول من جديد.</string>
+    <string name="google_sign_in">تسجيل الدخول باستخدام Google</string>
+    <string name="google_sign_in_failed">تعذّر إكمال تسجيل الدخول باستخدام Google. حاول مجددًا أو استخدم البريد وكلمة المرور.</string>
 </resources>

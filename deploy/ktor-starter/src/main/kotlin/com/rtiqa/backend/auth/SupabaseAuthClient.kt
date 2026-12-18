@@ -73,6 +73,13 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
         }.body()
     }
 
+    /** Native Google ID token and raw nonce; Supabase independently validates the grant. */
+    open suspend fun loginWithGoogle(idToken: String, nonce: String): Result<SupabaseTokenResponse> = exchange {
+        send("token?grant_type=id_token") {
+            setBody(mapOf("provider" to "google", "id_token" to idToken, "nonce" to nonce))
+        }.body()
+    }
+
     open suspend fun register(request: RegisterRequest): Result<SupabaseAuthResponse> = exchange {
         val password = request.password ?: request.passwordHash ?: throw AuthFailure(AuthIssue.INVALID)
         val name = (request.name ?: request.full_name).orEmpty().trim()

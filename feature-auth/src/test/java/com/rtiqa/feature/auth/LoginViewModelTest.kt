@@ -60,6 +60,62 @@ class LoginViewModelTest {
         assertEquals(null, repo.getCurrentUserId())
     }
 
+    private class GoogleRepo : com.rtiqa.core.domain.repository.GoogleLoginContract {
+        var available = true
+        var requests = 0
+        var logins = 0
+        private val challenge = com.rtiqa.core.domain.repository.GoogleLoginChallenge(
+            "ab".repeat(32), "1234-web.apps.googleusercontent.com", 1_800_000_000, 0)
+        override suspend fun googleAvailable() = available
+        override suspend fun googleChallenge() = RtiqaResult.Success(challenge).also { requests++ }
+        override suspend fun loginWithGoogle(idToken: String, challenge: com.rtiqa.core.domain.repository.GoogleLoginChallenge):
+            RtiqaResult<UserProfile> {
+            logins++
+            assertEquals(this.challenge, challenge)
+            return RtiqaResult.Success(UserProfile("google-user", "Alex", "alex@gmail.com", null, 0, 0, false, false))
+        }
+    }
+
+    @Test fun googleCancelDoesNotCreateSessionAndAllowsPasswordFallback() = runTest {
+        val repo = FakeAuthRepository()
+        val google = GoogleRepo()
+        val vm = LoginViewModel(LoginUseCase(repo), googleLogin = google)
+        vm.loadGoogleAvailability()
+        vm.signInWithGoogle { null }
+        assertEquals(1, google.requests)
+        assertEquals(0, google.logins)
+        assertEquals(false, vm.currentState.isLoading)
+        assertEquals(null, vm.currentState.errorMessage)
+        vm.onAction(LoginUiAction.EmailChanged("alex@rtiqa.com"))
+        vm.onAction(LoginUiAction.PasswordChanged("password123"))
+        vm.onAction(LoginUiAction.SubmitLogin)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("u1", repo.getCurrentUserId())
+    }
+
+    @Test fun googleExplicitSelectionSubmitsOnlyOneCredentialAndClearsPassword() = runTest {
+        val google = GoogleRepo()
+        val vm = LoginViewModel(LoginUseCase(FakeAuthRepository()), googleLogin = google)
+        vm.onAction(LoginUiAction.PasswordChanged("old password"))
+        vm.loadGoogleAvailability()
+        vm.signInWithGoogle {
+            vm.signInWithGoogle { error("Concurrent credential picker") }
+            "test-google-token"
+        }
+        assertEquals(1, google.requests)
+        assertEquals(1, google.logins)
+        assertEquals("", vm.currentState.password)
+        assertEquals(false, vm.currentState.isLoading)
+    }
+
+    @Test fun disabledGoogleNeverStartsPicker() = runTest {
+        val google = GoogleRepo().apply { available = false }
+        val vm = LoginViewModel(LoginUseCase(FakeAuthRepository()), googleLogin = google)
+        vm.loadGoogleAvailability()
+        vm.signInWithGoogle { error("Disabled provider") }
+        assertEquals(0, google.requests)
+    }
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)

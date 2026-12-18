@@ -22,6 +22,11 @@ case "${1:-}" in
     [[ ${APPROVED_PROJECT_REF:-} == "$ref" ]] || exit 2
     python3 migrate.py | psql -X -w -v ON_ERROR_STOP=1
     ;;
+  google-auth-apply)
+    [[ ${APPROVED_PROJECT_REF:-} == "$ref" ]] || exit 2
+    psql -X -w -v ON_ERROR_STOP=1 --single-transaction \
+        --file=../src/main/resources/db/google-auth/V1__google_auth_boundary.sql
+    ;;
   backup)
     : "${BACKUP_RECIPIENT:?set a verified GPG fingerprint}"
     : "${BACKUP_DIR:?set a protected directory outside the checkout}"
@@ -34,5 +39,5 @@ case "${1:-}" in
     (cd "$out" && sha256sum mobile.dump.gpg > SHA256SUMS)
     printf 'Encrypted application snapshot %s\n' "$out"
     ;;
-  *) echo 'Usage: project-db.sh plan|apply|backup' >&2; exit 2 ;;
+  *) echo 'Usage: project-db.sh plan|apply|google-auth-apply|backup' >&2; exit 2 ;;
 esac

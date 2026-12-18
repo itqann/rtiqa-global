@@ -37,7 +37,8 @@ class RestInterceptorsTest {
     @Test fun publicAuthCallsNeverCarryCachedOrExplicitCredentials() {
         sessionStore.token = "private"
         sessionStore.tenantId = "tenant"
-        for (endpoint in listOf("login", "register", "confirm", "resend", "refresh", "reset-password", "recover/complete")) {
+        for (endpoint in listOf("login", "register", "confirm", "resend", "refresh", "reset-password", "recover/complete",
+            "google/config", "google/challenge", "google")) {
             mockWebServer.enqueue(MockResponse().setResponseCode(401))
             val request = okhttp3.Request.Builder().url(mockWebServer.url("/api/v1/auth/$endpoint"))
                 .header("Authorization", "Bearer previous").header("X-Tenant-Id", "other").build()

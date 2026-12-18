@@ -17,6 +17,7 @@ internal fun authMessage(reason: String?): String? = reason?.let {
         "unconfirmed" -> R.string.auth_pending
         "throttled" -> R.string.auth_wait
         "unavailable" -> R.string.auth_down
+        "google_failed" -> R.string.google_sign_in_failed
         else -> R.string.auth_invalid
     })
 }

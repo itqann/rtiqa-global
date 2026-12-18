@@ -29,7 +29,7 @@ def probe(path, expected):
 
 def official_release():
     # The direct distribution workflow probes the service both before signing
-    # and immediately before publication. Both probes must require V16.
+    # and immediately before publication. Both probes must require both games on V17.
     return os.environ.get("GITHUB_WORKFLOW_REF") == (
         "itqann/rtiqa-global/.github/workflows/release.yml@refs/heads/main"
     )
@@ -48,15 +48,16 @@ def check(expect_math=False):
         raise SystemExit("STOP unexpected runtime environment")
     probe("/api/v1/courses", 401)
     if expect_math:
-        if status.get("schema_version") != "16" or status.get("game_sync") != "MATH_SPEED":
-            raise SystemExit("STOP official math server contract is not active")
+        if status.get("schema_version") != "17" or status.get("game_sync") != "MATH_SPEED,MEMORY_MATRIX":
+            raise SystemExit("STOP combined games server contract is not active")
         probe("/api/v1/games/records", 401)
-        print("V16 math service contract and anonymous denial verified", flush=True)
+        print("V17 math and memory service contract and anonymous denial verified", flush=True)
 
 
 if __name__ == "__main__":
     if Path(__file__).resolve().parents[3].joinpath("core-network/api-origin.txt").read_text().strip() != ORIGIN:
         raise SystemExit("STOP unapproved mobile endpoint")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--expect-math", action="store_true")
+    parser.add_argument("--expect-games", "--expect-math", dest="expect_math", action="store_true",
+                        help="Verify the combined V17 math and memory contract before rollout")
     check(parser.parse_args().expect_math or official_release())

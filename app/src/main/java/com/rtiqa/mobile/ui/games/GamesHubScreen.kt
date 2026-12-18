@@ -46,7 +46,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,11 +81,6 @@ fun GamesHubScreen(
     onLaunchGame: (GameType, GameDifficulty, AgeGroup) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    LaunchedEffect(uiState.isAuthenticated) {
-        if (uiState.isAuthenticated) {
-            viewModel.syncNow()
-        }
-    }
     GamesHubContent(
         uiState = uiState,
         isArabic = isArabic,
@@ -445,9 +439,9 @@ fun GamesHubContent(
                                             "Temporarily offline — safely stored until reconnect"
                                         }
                                         else -> if (isArabic) {
-                                            "متزامن مع الخادم ومُتحقَّق من النقاط"
+                                            "تمت مزامنة سجلات الألعاب مع حسابك"
                                         } else {
-                                            "Synced & server-verified with your account"
+                                            "Game records synced with your account"
                                         }
                                     },
                                     fontSize = 11.sp,
@@ -697,6 +691,18 @@ fun GamesHubContent(
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (rec.gameType == GameType.MEMORY_MATRIX) {
+                                val status = when {
+                                    rec.syncStatus == GameSyncStatus.QUEUED_FOR_SYNC ||
+                                        rec.syncStatus == GameSyncStatus.QUEUED_PENDING_INSERT ->
+                                        if (isArabic) "بانتظار المزامنة" else "Pending sync"
+                                    rec.recordType == "TRAINING" -> if (isArabic) "تدريب" else "Practice"
+                                    rec.isVerified -> if (isArabic) "إنجاز معتمد" else "Verified achievement"
+                                    else -> if (isArabic) "على الجهاز" else "On device"
+                                }
+                                Text(status, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(

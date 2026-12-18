@@ -1,40 +1,23 @@
-# 📦 RTIQA Release Process & Deployment Guide
+# إصدار Rtiqa Global Android 1.0
 
-This guide describes the release methodology, semantic versioning rules, build artifacts, and automated release pipeline for **RTIQA**.
+## قبل الموافقة على الدمج
 
----
+- راجع نتائج Android JVM وLint وAPK وKtor وPostgreSQL وCodeQL والأمان على الالتزام نفسه. افحص أي اختبارات متخطاة. يختبر KtorContainerTest اتصال عميل Android بخادم محلي على المنفذ 19090 عند ضبط RTIQA_TEST_KTOR=1.
+- ثبّت معرّف التطبيق الحالي `com.aistudio.rtiqa.edu` في Play Console بعد تأكيد ملكيته. تحقّق من تطابقه مع أي تطبيق سابق قبل التسجيل. الحد الأدنى API 24 والمستهدف 36. تأكد من أن رقم تشغيل مسار الإصدار أعلى من كل versionCode سبق رفعه على أي مسار.
+- تتطلب تغييرات السحابة والدمج والنشر موافقات منفصلة. لا تنشئ وسم إصدار للتجربة، فهو يبدأ نشر GitHub.
 
-## 1. Release Strategy & Versioning Rules
+## التشغيل بعد التفويض
 
-RTIQA adheres to [Semantic Versioning 2.0.0](https://semver.org/):
-- **MAJOR (`X.0.0`)**: Incompatible API changes, major architectural migration.
-- **MINOR (`1.X.0`)**: Backwards-compatible functionality addition.
-- **PATCH (`1.0.X`)**: Backwards-compatible bug fixes and stability patches.
+1. اتبع [دليل التشغيل](../deploy/ktor-starter/OPERATIONS.md). أصلح صلاحية المدقق عند 403، وتحقق من عزل حسابي البناء والتشغيل. افحص سجل بدء مراجعة Cloud Run الفاشلة بعد تنقيحه. احتفظ بالمشغّل الحالي وموافقته.
+2. استخدم حصريًا `utihaatmnfqtlugrhpkj` وترحيلات V1–V14. اختبر Pooler مع verify-full وحساب التشغيل. ثبّت إصدارات أسرار Android المستقلة، وتحقق من SMTP وتأكيد البريد والاستعادة وإبطال الجلسات والتنبيهات واستعادة نسخة مشفرة في بيئة معزولة. لا تستعمل أسرار المنصة.
+3. بعد اعتماد البناء اختبر /live و/health ثم الدخول والقراءة والكتابة عبر عنوان الخدمة الفعلي. تحقق من منع العبور بين مؤسستين ومنع استعمال الرمز بعد الخروج. أنشئ العضويات والتسجيلات المخوّلة والمحتوى المعتمد عبر جهة مسؤولة. اختيار مقرر على الهاتف وحده لا ينشئ تسجيلًا موثوقًا.
+4. اختبر جميع الأقسام بحسابات مخولة. يلزم إكمال التفويض والتقييم الخادمي للنتائج والمكافآت وعمليات المسابقات، وربط مزامنة الإجراءات الأخرى بعقودها. اختبر صلاحيات المعلم والإدارة. راجع المحتوى المحلي والبيانات التجريبية في كل شاشة. لا تمنح صلاحية عامة لتجاوز الحجب.
+5. يتطلب التوليد السحابي اعتماد المزود وسياسة معالجة البيانات وحدود التكلفة والإساءة ومنع وصول غير المخوّلين وحماية القاصرين والإبلاغ عن المخرجات غير الملائمة. تحقق من العمر وإثبات صفة الولي وسحب الموافقة وحدود الوقت ومراجعة المحتوى. اختبر هذه القيود أيضًا عند انقطاع الاتصال وتبديل الحساب.
+6. نفّذ دورة طلب حذف الحساب وتصدير البيانات حتى الإتمام الموثق. HTTP 202 إيصال طلب فقط. يلزم رابط حذف خارجي، وسياسة خصوصية عامة وداخل التطبيق، ومدد احتفاظ، وإفصاحات أمان البيانات والفئات العمرية وسياسات العائلات والتصنيف حسب الأسواق المستهدفة.
 
----
+## التوقيع واختبار المتجر
 
-## 2. Release Branching & Tagging Workflow
-
-1. **Tag Release**: Create a Git tag matching `v*.*.*` on the `main` branch.
-   ```bash
-   git tag -a v1.0.0 -m "Release v1.0.0 - Enterprise Infrastructure & Multi-Module AI Platform"
-   git push origin v1.0.0
-   ```
-2. **Automated GitHub Action**: Pushing the tag triggers `.github/workflows/release.yml`.
-3. **Artifact Build**:
-   - Android Debug/Release APK (`app/build/outputs/apk/debug/app-debug.apk`)
-   - Android App Bundle (AAB) (`app/build/outputs/bundle/release/app-release.aab`)
-   - Ktor Backend Microservice JAR (`deploy/ktor-starter/build/libs/ktor-starter-1.0.0.jar`)
-4. **Publish Release**: GitHub Action creates a new release entry attached with the build binaries and release notes.
-
----
-
-## 3. Pre-Release Quality Assurance Checklist
-
-Prior to tagging a release, the maintainer must verify:
-- [ ] `scripts/bootstrap.sh` executes without errors.
-- [ ] All JVM unit tests pass (`gradle testDebugUnitTest`).
-- [ ] `metadata.json` version and strings match release version.
-- [ ] `CHANGELOG.md` is updated with latest release changes.
-- [ ] Docker Compose stack services build and start cleanly (`docker compose up -d`).
-- [ ] Helm Chart lint passes (`helm lint helm/rtiqa-stack`).
+- فعّل Play App Signing واحفظ نسخة آمنة من مفتاح الرفع. احفظ ANDROID_KEYSTORE_BASE64 وSTORE_PASSWORD وKEY_PASSWORD في GitHub Secrets وKEY_ALIAS إن اختلف عن upload. لا ترسل مفتاحًا أو كلمة مرور في المحادثة. اضبط متغيرَي RTIQA_API_ORIGIN وRTIQA_UPLOAD_CERT_SHA256 من عنوان Ktor الموثّق وبصمة شهادة **الرفع** من مصدر مستقل.
+- احمِ وسوم الإصدار وقصر إنشائها على المسؤول المخوّل من main المعتمد. مثال الوسم v1.0.0. تتبع الإصدارات MAJOR.MINOR.PATCH. راجع سجل التغييرات ومعلومات الإصدار. يبني release.yml حزم APK وAAB وخادم Ktor وينشر إصدار GitHub. رفع AAB إلى Google Play خطوة مستقلة.
+- اختبر AAB على المسار الداخلي قبل التعميم. تحقّق من شهادة توقيع Play للتطبيق المثبت ومن التقرير المسبق ومتطلبات الاختبار الخاصة بحساب المطوّر. اختبر التثبيت والترقية على هاتف حقيقي وعلى API 24 و36 وجهاز بصفحات 16 KB. راجع العربية والإنجليزية واتجاه النص والتكبير وإمكانية الوصول والاتصال الضعيف وتبديل الحساب وعدم تسرب البيانات. راقب الأعطال وANR وزمن الاستجابة وتكلفة التشغيل، وأوقف التدرج عند تراجعها.
+- بعد إطلاق مستقر يمكن توسيع مصفوفة الأجهزة واللغات والأسواق وأتمتة رفع المتجر وتحسين الأداء بناءً على القياسات. تبقى جميع الأقسام الحالية ضمن اختبارات القبول.

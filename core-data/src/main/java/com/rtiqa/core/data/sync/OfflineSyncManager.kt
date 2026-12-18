@@ -1,22 +1,60 @@
 package com.rtiqa.core.data.sync
 
+import com.rtiqa.core.data.datastore.RtiqaPreferencesDataStore
 import com.rtiqa.core.data.mapper.toEntity
 import com.rtiqa.core.database.dao.CourseDao
 import com.rtiqa.core.database.dao.SyncDao
+import com.rtiqa.core.database.dao.UserProfileDao
 import com.rtiqa.core.database.entity.SyncQueueEntity
 import com.rtiqa.core.domain.error.RtiqaError
 import com.rtiqa.core.domain.repository.OfflineSyncContract
 import com.rtiqa.core.domain.result.RtiqaResult
 import com.rtiqa.core.logging.RtiqaLog
+import com.rtiqa.core.network.RetrofitNetworkClient
+import com.rtiqa.core.network.api.NetworkGameSessionSyncItemDto
+import com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto
+import com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto
 import com.rtiqa.core.network.api.RtiqaApiService
+import com.rtiqa.core.network.session.RestSessionStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import java.util.UUID
-
-import com.rtiqa.core.network.session.RestSessionStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+internal data class QueuedLesson(
+    val lessonId: String, val courseId: String, val progress: Double, val orgId: String? = null
+) {
+    companion object {
+        val adapter = RetrofitNetworkClient.createMoshi().adapter(QueuedLesson::class.java)
+    }
+}
+
+internal data class QueuedGameSession(
+    val sessionId: String,
+    val gameType: String,
+    val difficulty: String,
+    val ageGroup: String = "JUNIORS",
+    val correctCount: Int,
+    val totalCount: Int,
+    val mistakesCount: Int = 0,
+    val durationSeconds: Int = 0,
+    val comboPeak: Int = 0,
+    val playedAt: Long? = null,
+    val recordType: String = "VERIFIED_ACHIEVEMENT",
+    val items: List<com.rtiqa.core.network.api.NetworkGameItemTelemetryDto> = emptyList()
+) {
+    companion object {
+        val adapter = RetrofitNetworkClient.createMoshi().adapter(QueuedGameSession::class.java)
+    }
+}
+
+fun interface GameSyncReconciler {
+    suspend fun onGameBatchSynced(ownerUserId: String, response: NetworkGameSyncBatchResponseDto)
+}
 
 /**
  * Manager responsible for triggering and queuing offline synchronization.
@@ -27,9 +65,19 @@ class OfflineSyncManager(
     private val syncDao: SyncDao,
     private val syncMutex: Mutex,
     private val sessionStore: RestSessionStore,
-    private val securityManager: com.rtiqa.core.security.SecurityManager? = null
+    private val securityManager: com.rtiqa.core.security.SecurityManager? = null,
+    private val preferences: RtiqaPreferencesDataStore? = null,
+    private val scheduleUpload: () -> Unit = {},
+    private val userProfileDao: UserProfileDao? = null
 ) : OfflineSyncContract {
     private val tag = "OfflineSyncManager"
+
+    @Volatile
+    private var gameSyncReconciler: GameSyncReconciler? = null
+
+    fun setGameSyncReconciler(reconciler: GameSyncReconciler?) {
+        gameSyncReconciler = reconciler
+    }
 
     override suspend fun syncRemoteCourses(): RtiqaResult<Unit> {
         return try {
@@ -65,13 +113,31 @@ class OfflineSyncManager(
             try {
                 var finalPayload = payloadJson
                 val orgId = sessionStore.getActiveOrganizationId()
-                if (!orgId.isNullOrBlank()) {
-                    try {
-                        val json = org.json.JSONObject(payloadJson)
-                        json.put("orgId", orgId)
-                        finalPayload = json.toString()
-                    } catch (e: Exception) {
-                        RtiqaLog.w(tag, "Could not embed orgId into payloadJson", e)
+                when (actionType) {
+                    "LESSON_PROGRESS_UPDATE" -> {
+                        if (orgId.isNullOrBlank()) return@withLock RtiqaResult.Error(RtiqaError.AuthError())
+                        val lesson = requireNotNull(QueuedLesson.adapter.fromJson(payloadJson))
+                        require(lesson.progress in 0.0..1.0)
+                        finalPayload = QueuedLesson.adapter.toJson(lesson.copy(orgId = orgId))
+                    }
+                    "GAME_SESSION_RECORD" -> {
+                        val game = requireNotNull(QueuedGameSession.adapter.fromJson(payloadJson))
+                        require(game.sessionId.isNotBlank() && game.gameType.isNotBlank() && game.difficulty.isNotBlank())
+                        require(game.totalCount >= 1 && game.correctCount in 0..game.totalCount)
+                        require(game.mistakesCount >= 0 && game.durationSeconds >= 0 && game.comboPeak in 0..game.correctCount)
+                        // Strip any untrusted fields and store only server-verifiable gameplay metrics.
+                        finalPayload = QueuedGameSession.adapter.toJson(game)
+                    }
+                    else -> {
+                        if (!orgId.isNullOrBlank()) {
+                            try {
+                                val json = org.json.JSONObject(payloadJson)
+                                json.put("orgId", orgId)
+                                finalPayload = json.toString()
+                            } catch (e: Exception) {
+                                RtiqaLog.w(tag, "Could not embed orgId into payloadJson", e)
+                            }
+                        }
                     }
                 }
                 val syncItem = SyncQueueEntity(
@@ -83,6 +149,9 @@ class OfflineSyncManager(
                     ownerSessionId = sessionId
                 )
                 syncDao.insertSyncItem(syncItem)
+                if (actionType == "LESSON_PROGRESS_UPDATE" || actionType == "GAME_SESSION_RECORD") {
+                    scheduleUpload()
+                }
                 RtiqaLog.i(tag, "Queued offline action ($actionType) into SyncQueue database.")
                 RtiqaResult.Success(Unit)
             } catch (e: Exception) {
@@ -92,30 +161,125 @@ class OfflineSyncManager(
     }
 
     suspend fun syncPendingItemsNow(): RtiqaResult<Unit> {
-        // Simple direct sync logic mirroring the worker for immediate sync during logout.
-        // It's outside mutex in the caller.
-        try {
-            val sessionId = sessionStore.getSessionId() ?: return RtiqaResult.Success(Unit)
-            val userId = securityManager?.getEncryptedString("user_id")
-            if (userId.isNullOrBlank()) return RtiqaResult.Success(Unit)
-            val pendingItems = syncDao.getPendingSyncItemsList(userId, sessionId)
-            if (pendingItems.isEmpty()) return RtiqaResult.Success(Unit)
-            
-            val payload = com.rtiqa.core.network.api.NetworkSyncPayloadDto(
-                userId = userId,
-                progressUpdates = pendingItems.map { item ->
-                    mapOf("id" to item.id, "type" to item.actionType, "payload" to item.payloadJson)
-                },
-                lastSyncedTimestamp = System.currentTimeMillis()
-            )
-            val response = apiService.syncOfflineData(payload)
-            if (response.isSuccessful && response.body()?.success == true) {
-                pendingItems.forEach { syncDao.deleteSyncItem(it.id) }
-                return RtiqaResult.Success(Unit)
+        val session = sessionStore.getSessionId() ?: return RtiqaResult.Success(Unit)
+        val owner = securityManager?.getEncryptedString("user_id") ?: return RtiqaResult.Success(Unit)
+        val org = sessionStore.getActiveOrganizationId()
+        return try {
+            val pendingItems = syncDao.getPendingSyncItemsList(owner, session)
+
+            if (!org.isNullOrBlank()) {
+                val lessonBatches = pendingItems
+                    .filter {
+                        it.actionType == "LESSON_PROGRESS_UPDATE" &&
+                            runCatching { QueuedLesson.adapter.fromJson(it.payloadJson)?.orgId }.getOrNull() == org
+                    }
+                    .chunked(25)
+
+                for (batch in lessonBatches) {
+                    if (sessionStore.getSessionId() != session || sessionStore.getActiveOrganizationId() != org ||
+                        sessionStore.getSessionToken() == null
+                    ) {
+                        return RtiqaResult.Error(RtiqaError.AuthError())
+                    }
+                    val payload = com.rtiqa.core.network.api.NetworkSyncPayloadDto(
+                        userId = owner,
+                        progressUpdates = batch.map { mapOf("id" to it.id, "type" to it.actionType, "payload" to it.payloadJson) },
+                        lastSyncedTimestamp = System.currentTimeMillis()
+                    )
+                    val response = apiService.syncOfflineData(payload)
+                    if (!response.isSuccessful || response.body()?.success != true) {
+                        return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
+                    }
+                    syncMutex.withLock {
+                        if (sessionStore.getSessionId() != session || sessionStore.getActiveOrganizationId() != org) {
+                            return RtiqaResult.Error(RtiqaError.AuthError())
+                        }
+                        batch.forEach { syncDao.deleteSyncItem(it.id) }
+                        preferences?.updateLastSyncTimestamp(System.currentTimeMillis())
+                    }
+                }
             }
-            return RtiqaResult.Error(RtiqaError.NetworkError("Immediate sync failed"))
+
+            val gamePairs = pendingItems
+                .filter { it.actionType == "GAME_SESSION_RECORD" }
+                .sortedBy { it.createdAt }
+                .mapNotNull { entity ->
+                    val parsed = runCatching { QueuedGameSession.adapter.fromJson(entity.payloadJson) }.getOrNull()
+                    if (parsed != null && parsed.sessionId.isNotBlank()) entity to parsed else null
+                }
+
+            for (batch in gamePairs.chunked(25)) {
+                if (sessionStore.getSessionId() != session ||
+                    securityManager?.getEncryptedString("user_id") != owner ||
+                    sessionStore.getSessionToken().isNullOrBlank()
+                ) {
+                    return RtiqaResult.Error(RtiqaError.AuthError())
+                }
+                val request = NetworkGameSyncBatchRequestDto(
+                    rounds = batch.map { (_, game) ->
+                        NetworkGameSessionSyncItemDto(
+                            sessionId = game.sessionId,
+                            gameType = game.gameType,
+                            difficulty = game.difficulty,
+                            ageGroup = game.ageGroup,
+                            correctCount = game.correctCount,
+                            totalCount = game.totalCount,
+                            mistakesCount = game.mistakesCount,
+                            durationSeconds = game.durationSeconds,
+                            comboPeak = game.comboPeak,
+                            playedAt = game.playedAt,
+                            recordType = game.recordType,
+                            items = game.items
+                        )
+                    }
+                )
+                val response = apiService.syncGameRecords(request)
+                if (!response.isSuccessful) {
+                    val code = response.code()
+                    return if (code == 401 || code == 403) {
+                        RtiqaResult.Error(RtiqaError.AuthError("Game sync rejected (HTTP $code)"))
+                    } else {
+                        RtiqaResult.Error(RtiqaError.NetworkError("Game sync HTTP $code", statusCode = code))
+                    }
+                }
+                val body = response.body()
+                if (body == null || !body.success) {
+                    return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
+                }
+                val ackedSessionIds = body.results.mapTo(mutableSetOf()) { it.sessionId }
+                syncMutex.withLock {
+                    if (sessionStore.getSessionId() != session ||
+                        securityManager?.getEncryptedString("user_id") != owner ||
+                        sessionStore.getSessionToken().isNullOrBlank()
+                    ) {
+                        return@withLock RtiqaResult.Error(RtiqaError.AuthError())
+                    }
+                    // 1. MUST perform local reconciliation FIRST before deleting any sync queue items.
+                    // If local reconciliation fails or throws, the items remain in syncDao to be retried safely.
+                    gameSyncReconciler?.onGameBatchSynced(owner, body)
+
+                    val existingProfile = userProfileDao?.getUserProfile()?.firstOrNull()
+                    if (existingProfile != null && existingProfile.id == owner) {
+                        userProfileDao.insertOrUpdateProfile(
+                            existingProfile.copy(levelXp = body.totalXp)
+                        )
+                    }
+
+                    // 2. Only after local reconciliation succeeds, remove the acknowledged items from the sync queue
+                    batch.forEach { (entity, game) ->
+                        if (game.sessionId in ackedSessionIds) {
+                            syncDao.deleteSyncItem(entity.id)
+                        }
+                    }
+                    preferences?.updateLastSyncTimestamp(System.currentTimeMillis())
+                }
+            }
+
+            RtiqaResult.Success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            return RtiqaResult.Error(RtiqaError.NetworkError("Immediate sync failed", cause = e))
+            RtiqaResult.Error(RtiqaError.SyncError(cause = e))
         }
     }
 

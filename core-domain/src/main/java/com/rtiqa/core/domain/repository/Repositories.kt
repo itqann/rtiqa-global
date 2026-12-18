@@ -8,8 +8,13 @@ import com.rtiqa.core.domain.model.PagedData
 import com.rtiqa.core.domain.model.Quiz
 import com.rtiqa.core.domain.model.QuizResult
 import com.rtiqa.core.domain.model.UserProfile
+import com.rtiqa.core.domain.model.LearningPath
+import com.rtiqa.core.domain.model.SmartRecommendation
+import com.rtiqa.core.domain.model.LearningResume
+import com.rtiqa.core.domain.model.SkillMastery
 import com.rtiqa.core.domain.result.RtiqaResult
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Contract for Authentication operations.
@@ -17,7 +22,7 @@ import kotlinx.coroutines.flow.Flow
 interface AuthRepositoryContract {
     fun observeUserSession(): Flow<UserProfile?>
     suspend fun login(email: String, pass: String): RtiqaResult<UserProfile>
-    suspend fun register(name: String, email: String, pass: String): RtiqaResult<UserProfile>
+    suspend fun register(name: String, email: String, pass: String): RtiqaResult<Unit>
     suspend fun logout(): RtiqaResult<Unit>
     suspend fun getCurrentUserId(): String?
     suspend fun resetPassword(email: String): RtiqaResult<Unit>
@@ -44,6 +49,11 @@ interface CourseRepositoryContract {
     suspend fun toggleBookmark(courseId: String, isBookmarked: Boolean): RtiqaResult<Unit>
     suspend fun toggleCourseDownload(courseId: String, isDownloaded: Boolean): RtiqaResult<Unit>
     suspend fun syncCourses(): RtiqaResult<Unit>
+    fun getLearningPaths(discipline: String? = null): Flow<List<LearningPath>> = flowOf(emptyList())
+    suspend fun getSmartRecommendations(): List<SmartRecommendation> = emptyList()
+    suspend fun getUserSkillsMastery(): List<SkillMastery> = emptyList()
+    suspend fun saveLearningResume(courseId: String, lessonId: String, positionSeconds: Int): RtiqaResult<Unit> = RtiqaResult.Success(Unit)
+    suspend fun getLearningResume(courseId: String): LearningResume? = null
 }
 
 /**

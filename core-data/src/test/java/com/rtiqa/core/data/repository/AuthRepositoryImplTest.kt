@@ -19,6 +19,7 @@ import com.rtiqa.core.network.api.NetworkUserDto
 import com.rtiqa.core.network.api.RegisterRequestDto
 import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.core.security.SecurityManager
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -35,6 +36,44 @@ import retrofit2.Response
 @RunWith(RobolectricTestRunner::class)
 class AuthRepositoryImplTest {
 
+    private companion object {
+        const val sid = "11111111-1111-4111-8111-111111111111"
+        fun token(id: String = "u1", lifetime: Long = 3600): String {
+            val expiry = System.currentTimeMillis() / 1000 + lifetime
+            val claims = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("""{"exp":$expiry,"session_id":"$sid","sub":"$id"}""".toByteArray())
+            return "header.$claims.signature"
+        }
+    }
+
+    private class Identity : com.rtiqa.core.network.api.IdentityApi {
+        override suspend fun resetPassword(data: Map<String, String>) = Response.success(Unit)
+        override suspend fun completeRecovery(data: Map<String, String>) = Response.success(204, Unit)
+        override suspend fun logout() = Response.success(Unit)
+        var refreshes = 0
+        var userId = "u1"
+        var offline = false
+        var name = "Alex"
+        var revoked = false
+        override suspend fun me() = Response.success(mapOf("user_id" to userId))
+        override suspend fun confirm(data: Map<String, String>) = Response.success(204, Unit)
+        override suspend fun resend(data: Map<String, String>) = Response.success(Unit)
+        override suspend fun updateName(data: Map<String, String>): Response<Unit> {
+            name = data.getValue("name")
+            return Response.success(Unit)
+        }
+        override suspend fun logoutEverywhere(): Response<Unit> {
+            revoked = true
+            return Response.success(Unit)
+        }
+        override suspend fun refresh(data: Map<String, String>): Response<AuthResponseDto> {
+            if (offline) throw java.io.IOException()
+            refreshes++
+            val user = NetworkUserDto(userId, "alex@rtiqa.com", name, 5, 200)
+            return Response.success(AuthResponseDto(token(userId), user, refresh_token = "rotated"))
+        }
+    }
+
     private class DynamicFakeApiService : RtiqaApiService {
         var shouldFailLogin = false
         var shouldFailRegister = false
@@ -47,7 +86,7 @@ class AuthRepositoryImplTest {
                 return Response.error(errorStatusCode, ResponseBody.create(null, "Error"))
             }
             val user = NetworkUserDto("u1", request.email, "Alex", 5, 200)
-            return Response.success(AuthResponseDto("fake_jwt_token", user))
+            return Response.success(AuthResponseDto(token(), user, refresh_token = "refresh"))
         }
 
         override suspend fun register(request: RegisterRequestDto): Response<AuthResponseDto> {
@@ -55,8 +94,7 @@ class AuthRepositoryImplTest {
             if (shouldFailRegister) {
                 return Response.error(409, ResponseBody.create(null, "Conflict"))
             }
-            val user = NetworkUserDto("u2", request.email, request.name, 0, 0)
-            return Response.success(AuthResponseDto("fake_jwt_token_2", user))
+            return Response.success(202, AuthResponseDto(confirmationRequired = true))
         }
 
         override suspend fun getUserProfile(): Response<NetworkUserDto> {
@@ -122,7 +160,89 @@ class AuthRepositoryImplTest {
         override suspend fun getAcademicClasses(): Response<List<AcademicClassDto>> {
             throw NotImplementedError()
         }
+        override suspend fun updateChildSafety(dto: com.rtiqa.core.network.api.NetworkChildSafetyDto): Response<com.rtiqa.core.network.api.NetworkChildSafetyDto> =
+            error("Unexpected API call: updateChildSafety")
+
+        override suspend fun exportUserData(): Response<com.rtiqa.core.network.api.NetworkUserDataExportDto> =
+            error("Unexpected API call: exportUserData")
+
+        override suspend fun deleteUserAccount(): Response<com.rtiqa.core.network.api.NetworkDeleteAccountResponseDto> =
+            error("Unexpected API call: deleteUserAccount")
+
+        override suspend fun generateAiGuidance(request: com.rtiqa.core.network.api.NetworkAiGenerateRequest): Response<com.rtiqa.core.network.api.NetworkAiGenerateResponse> =
+            error("Unexpected API call: generateAiGuidance")
+
+        override suspend fun getTournaments(scope: String?, category: String?, status: String?): Response<List<com.rtiqa.core.network.api.NetworkTournamentDto>> =
+            error("Unexpected API call: getTournaments")
+
+        override suspend fun getTournament(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentDto> =
+            error("Unexpected API call: getTournament")
+
+        override suspend fun getTournamentQuestions(tournamentId: String): Response<List<com.rtiqa.core.network.api.NetworkTournamentQuestionDto>> =
+            error("Unexpected API call: getTournamentQuestions")
+
+        override suspend fun registerForTournament(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentRegisterResponseDto> =
+            error("Unexpected API call: registerForTournament")
+
+        override suspend fun submitTournamentAnswers(tournamentId: String, request: com.rtiqa.core.network.api.NetworkTournamentSubmitRequestDto): Response<com.rtiqa.core.network.api.NetworkTournamentSubmitResponseDto> =
+            error("Unexpected API call: submitTournamentAnswers")
+
+        override suspend fun getTournamentLeaderboard(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentLeaderboardDto> =
+            error("Unexpected API call: getTournamentLeaderboard")
+
+        override suspend fun getTournamentCertificate(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentCertificateDto> =
+            error("Unexpected API call: getTournamentCertificate")
+
+        override suspend fun getTournamentStages(tournamentId: String): Response<List<com.rtiqa.core.network.api.NetworkTournamentStageDto>> =
+            Response.success(emptyList())
+
+        override suspend fun registerTeam(tournamentId: String, request: com.rtiqa.core.network.api.NetworkTeamRegistrationRequestDto): Response<com.rtiqa.core.network.api.NetworkTeamRegistrationResponseDto> =
+            Response.success(com.rtiqa.core.network.api.NetworkTeamRegistrationResponseDto(true, "team-1", request.teamName, "Registered"))
+
+        override suspend fun getLearningPaths(discipline: String?): Response<List<com.rtiqa.core.network.api.NetworkLearningPathDto>> =
+            Response.success(emptyList())
+
+        override suspend fun getSmartRecommendations(): Response<List<com.rtiqa.core.network.api.NetworkLearningRecommendationDto>> =
+            Response.success(emptyList())
+
+        override suspend fun getUserSkillsMastery(): Response<List<com.rtiqa.core.network.api.NetworkSkillMasteryDto>> =
+            Response.success(emptyList())
+
+        override suspend fun toggleCourseBookmark(courseId: String): Response<com.rtiqa.core.network.api.NetworkBookmarkActionResponseDto> =
+            Response.success(com.rtiqa.core.network.api.NetworkBookmarkActionResponseDto(true, courseId, true, "Success"))
+
+        override suspend fun saveLearningResume(courseId: String, request: com.rtiqa.core.network.api.NetworkSaveResumeRequestDto): Response<Map<String, Boolean>> =
+            Response.success(mapOf("success" to true))
+
+        override suspend fun getLearningResume(courseId: String): Response<com.rtiqa.core.network.api.NetworkLearningResumeDto> =
+            Response.success(com.rtiqa.core.network.api.NetworkLearningResumeDto(courseId, "Course", "lesson-1", "Lesson 1", 0, 0f, 0L))
+
+        override suspend fun syncGameRecords(request: com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto): Response<com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto> =
+            Response.success(
+                com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto(
+                    success = true,
+                    results = emptyList(),
+                    totalXp = 0,
+                    totalCoins = 0,
+                    todayGameXp = 0,
+                    syncedAt = 0L
+                )
+            )
+
+        override suspend fun getGameRecords(limit: Int): Response<com.rtiqa.core.network.api.NetworkGameHistoryResponseDto> =
+            Response.success(
+                com.rtiqa.core.network.api.NetworkGameHistoryResponseDto(
+                    totalXp = 0,
+                    totalCoins = 0,
+                    todayGameXp = 0,
+                    totalRounds = 0,
+                    streakDays = 0,
+                    statsByGame = emptyList(),
+                    records = emptyList()
+                )
+            )
     }
+
 
     private class DynamicFakeUserProfileDao : UserProfileDao {
         val stateFlow = MutableStateFlow<UserProfileEntity?>(null)
@@ -154,23 +274,99 @@ class AuthRepositoryImplTest {
         apiService: DynamicFakeApiService,
         userProfileDao: DynamicFakeUserProfileDao,
         securityManager: FakeSecurityManager,
-        dataStore: FakeDataStore
+        dataStore: FakeDataStore,
+        identity: Identity = Identity()
     ) = AuthRepositoryImpl(
         database = object : com.rtiqa.core.database.RtiqaDatabase() { override fun createOpenHelper(config: androidx.room.DatabaseConfiguration): androidx.sqlite.db.SupportSQLiteOpenHelper { throw NotImplementedError() } override fun createInvalidationTracker(): androidx.room.InvalidationTracker { throw NotImplementedError() } override fun clearAllTables() {} override fun userProfileDao(): com.rtiqa.core.database.dao.UserProfileDao { throw NotImplementedError() } override fun courseDao(): com.rtiqa.core.database.dao.CourseDao { throw NotImplementedError() } override fun lessonDao(): com.rtiqa.core.database.dao.LessonDao { throw NotImplementedError() } override fun aiInsightDao(): com.rtiqa.core.database.dao.AiInsightDao { throw NotImplementedError() } override fun syncDao(): com.rtiqa.core.database.dao.SyncDao { throw NotImplementedError() } override fun enterpriseDao(): com.rtiqa.core.database.dao.EnterpriseDao { throw NotImplementedError() } override fun schoolClassDao(): com.rtiqa.core.database.dao.SchoolClassDao { throw NotImplementedError() } override fun academicDao(): com.rtiqa.core.database.dao.AcademicDao { throw NotImplementedError() } override fun schoolManagementCoreDao(): com.rtiqa.core.database.dao.SchoolManagementCoreDao { throw NotImplementedError() } override fun clearSensitiveData() { } },
         apiService = apiService,
         userProfileDao = userProfileDao,
         preferencesDataStore = dataStore,
         securityManager = securityManager,
-        authRemoteDataSource = object : com.rtiqa.core.domain.repository.AuthRemoteDataSource {
-        override suspend fun login(email: String, pass: String) = com.rtiqa.core.domain.result.RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.AuthError("Not used in test fallback"))
-        override suspend fun register(name: String, email: String, pass: String) = com.rtiqa.core.domain.result.RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.AuthError("Not used"))
-        override suspend fun resetPassword(email: String) = com.rtiqa.core.domain.result.RtiqaResult.Success(Unit)
-        override suspend fun logout() = com.rtiqa.core.domain.result.RtiqaResult.Success(Unit)
-        override suspend fun getCurrentUserId(): String? = null
-    },
         sessionStore = com.rtiqa.core.network.session.RestSessionStoreImpl(securityManager),
-        syncMutex = kotlinx.coroutines.sync.Mutex()
+        syncMutex = kotlinx.coroutines.sync.Mutex(),
+        identity = identity
     )
+
+    @Test fun concurrentRotationConsumesOneGrantAndKeepsItsOwner() = runTest {
+        val identity = Identity()
+        val sec = FakeSecurityManager()
+        val repo = createRepository(DynamicFakeApiService(), DynamicFakeUserProfileDao(), sec,
+            FakeDataStore(ApplicationProvider.getApplicationContext()), identity)
+        repo.login("alex@rtiqa.com", "password123")
+        sec.putEncryptedString("rtiqa_rest_auth_token", token(lifetime = -10))
+        assertNull(repo.observeUserSession().first())
+        kotlinx.coroutines.coroutineScope {
+            val tasks = List(5) { async { repo.maintainSession() } }
+            tasks.forEach { assertTrue(it.await()) }
+        }
+        assertEquals(1, identity.refreshes)
+        assertEquals("rotated", sec.getEncryptedString("rtiqa_refresh_token"))
+        assertEquals("u1", repo.observeUserSession().first()?.id)
+    }
+
+    @Test fun expiredOfflineSessionStaysLockedUntilRefresh() = runTest {
+        val identity = Identity()
+        val sec = FakeSecurityManager()
+        val repo = createRepository(DynamicFakeApiService(), DynamicFakeUserProfileDao(), sec,
+            FakeDataStore(ApplicationProvider.getApplicationContext()), identity)
+        repo.login("alex@rtiqa.com", "password123")
+        sec.putEncryptedString("rtiqa_rest_auth_token", token(lifetime = -10))
+        identity.offline = true
+        assertEquals(false, repo.maintainSession())
+        assertNull(repo.getCurrentUserId())
+        assertNull(repo.observeUserSession().first())
+        identity.offline = false
+        assertTrue(repo.maintainSession())
+        assertEquals("u1", repo.getCurrentUserId())
+    }
+
+    @Test fun refreshForAnotherUserCannotReplaceThisAccount() = runTest {
+        val identity = Identity()
+        val sec = FakeSecurityManager()
+        val dao = DynamicFakeUserProfileDao()
+        val repo = createRepository(DynamicFakeApiService(), dao, sec,
+            FakeDataStore(ApplicationProvider.getApplicationContext()), identity)
+        repo.login("alex@rtiqa.com", "password123")
+        sec.putEncryptedString("rtiqa_rest_auth_token", token(lifetime = 5))
+        identity.userId = "u2"
+        assertEquals(false, repo.maintainSession())
+        assertNull(repo.getCurrentUserId())
+        assertNull(dao.stateFlow.value)
+        assertNull(sec.getEncryptedString("rtiqa_refresh_token"))
+    }
+
+    @Test fun changedSubjectOrRejectedSessionClearsAllAccess() = runTest {
+        val identity = Identity()
+        val sec = FakeSecurityManager()
+        val repo = createRepository(DynamicFakeApiService(), DynamicFakeUserProfileDao(), sec,
+            FakeDataStore(ApplicationProvider.getApplicationContext()), identity)
+        repo.login("alex@rtiqa.com", "password123")
+        sec.putEncryptedString("user_id", "u2")
+        assertNull(repo.getCurrentUserId())
+        assertEquals(false, repo.maintainSession(validate = true))
+        assertEquals(0, identity.refreshes)
+        repo.login("alex@rtiqa.com", "password123")
+        identity.userId = "other"
+        assertEquals(false, repo.maintainSession(validate = true))
+        assertNull(sec.getEncryptedString("rtiqa_rest_auth_token"))
+        assertNull(sec.getEncryptedString("rtiqa_refresh_token"))
+    }
+
+    @Test fun profileRequiresSameSessionAndGlobalLogoutClearsLocalState() = runTest {
+        val identity = Identity()
+        val sec = FakeSecurityManager()
+        val repo = createRepository(DynamicFakeApiService(), DynamicFakeUserProfileDao(), sec,
+            FakeDataStore(ApplicationProvider.getApplicationContext()), identity)
+        repo.login("alex@rtiqa.com", "password123")
+        assertTrue(repo.rename("wrong", "Other") is RtiqaResult.Error)
+        assertEquals("Alex", identity.name)
+        assertTrue(repo.rename(sid, "الاسم الجديد") is RtiqaResult.Success)
+        assertEquals("الاسم الجديد", repo.observeUserSession().first()?.name)
+        assertTrue(repo.endSession(true) is RtiqaResult.Success)
+        assertTrue(identity.revoked)
+        assertNull(repo.observeUserSession().first())
+        assertNull(sec.getEncryptedString("rtiqa_refresh_token"))
+    }
 
     // Test 1: Correct login
     @Test
@@ -183,7 +379,8 @@ class AuthRepositoryImplTest {
 
         val result = repo.login("alex@rtiqa.com", "password123")
         assertTrue(result is RtiqaResult.Success)
-        assertEquals("fake_jwt_token", sec.getEncryptedString("rtiqa_rest_auth_token"))
+        assertEquals(sid, sec.getEncryptedString("rtiqa_rest_session_id"))
+        assertEquals("refresh", sec.getEncryptedString("rtiqa_refresh_token"))
         assertEquals("u1", ds.activeUserId)
     }
 
@@ -231,13 +428,15 @@ class AuthRepositoryImplTest {
 
         val result = repo.register("Sara", "sara@rtiqa.com", "pass123")
         assertTrue(result is RtiqaResult.Success)
-        assertEquals("Sara", (result as RtiqaResult.Success).data.name)
-        assertEquals("u2", ds.activeUserId)
+        assertNull(ds.activeUserId)
+        assertNull(repo.observeUserSession().first())
+        assertNull(sec.getEncryptedString("rtiqa_rest_auth_token"))
+        assertNull(dao.stateFlow.value)
     }
 
-    // Test 5: Account already exists offline fallback
+    // Test 5: Registration rejected
     @Test
-    fun register_apiFailure_fallbackCreatesLocalProfile() = runTest {
+    fun register_apiFailure_doesNotCreateLocalProfile() = runTest {
         val apiService = DynamicFakeApiService().apply { shouldFailRegister = true }
         val dao = DynamicFakeUserProfileDao()
         val sec = FakeSecurityManager()
@@ -245,8 +444,9 @@ class AuthRepositoryImplTest {
         val repo = createRepository(apiService, dao, sec, ds)
 
         val result = repo.register("Existing User", "exist@rtiqa.com", "pass")
-        assertTrue(result is RtiqaResult.Success)
-        assertEquals("Existing User", (result as RtiqaResult.Success).data.name)
+        assertTrue(result is RtiqaResult.Error)
+        assertNull(ds.activeUserId)
+        assertNull(sec.getEncryptedString("rtiqa_rest_auth_token"))
     }
 
     // Test 6: Forgot password
@@ -287,7 +487,11 @@ class AuthRepositoryImplTest {
         val repo = createRepository(
             DynamicFakeApiService(),
             dao,
-            FakeSecurityManager(),
+            FakeSecurityManager().apply {
+                putEncryptedString("user_id", "u1")
+                putEncryptedString("rtiqa_rest_session_id", sid)
+                putEncryptedString("rtiqa_rest_auth_token", token())
+            },
             FakeDataStore(ApplicationProvider.getApplicationContext())
         )
 
@@ -313,7 +517,7 @@ class AuthRepositoryImplTest {
 
     // Test 10: Offline mode login with cached profile
     @Test
-    fun login_offlineWithCachedProfile_succeeds() = runTest {
+    fun login_offlineWithCachedProfile_rejectsLogin() = runTest {
         val apiService = DynamicFakeApiService().apply { isNetworkDown = true }
         val dao = DynamicFakeUserProfileDao().apply {
             insertOrUpdateProfile(UserProfileEntity("u1", "Alex", "alex@rtiqa.com", null, 100, 5))
@@ -322,9 +526,11 @@ class AuthRepositoryImplTest {
         val ds = FakeDataStore(ApplicationProvider.getApplicationContext())
         val repo = createRepository(apiService, dao, sec, ds)
 
+        assertNull(repo.observeUserSession().first())
         val result = repo.login("alex@rtiqa.com", "anypass")
-        assertTrue(result is RtiqaResult.Success)
-        assertEquals("Alex", (result as RtiqaResult.Success).data.name)
+        assertTrue(result is RtiqaResult.Error)
+        assertNull(ds.activeUserId)
+        assertNull(sec.getEncryptedString("rtiqa_rest_auth_token"))
     }
 }
 

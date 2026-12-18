@@ -10,7 +10,8 @@ import com.rtiqa.core.domain.result.RtiqaResult
  */
 interface AuthRemoteDataSource {
     suspend fun login(email: String, pass: String): RtiqaResult<RemoteAuthUser>
-    suspend fun register(name: String, email: String, pass: String): RtiqaResult<RemoteAuthUser>
+    /** An accepted signup awaiting confirmation has no authenticated user. */
+    suspend fun register(name: String, email: String, pass: String): RtiqaResult<RemoteAuthUser?>
     suspend fun resetPassword(email: String): RtiqaResult<Unit>
     suspend fun logout(): RtiqaResult<Unit>
     suspend fun getCurrentUserId(): String?

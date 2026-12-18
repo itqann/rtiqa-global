@@ -44,8 +44,37 @@ sourceSets {
     }
 }
 
+// Package only the approved schema. Adding a candidate SQL file cannot change a release.
+val releaseFiles = providers.fileContents(layout.projectDirectory.file("src/main/resources/db/release.txt"))
+    .asText.get().trim().lines()
+check(releaseFiles.size in 14..15 && releaseFiles.withIndex().all { (index, name) ->
+    name.matches(Regex("V${index + 1}__[a-z0-9_]+[.]sql")) &&
+        file("src/main/resources/db/migration/$name").isFile
+}) { "Invalid database release manifest" }
+
+tasks.processResources {
+    val approved = releaseFiles.toSet()
+    inputs.property("releaseFiles", approved)
+    filesMatching("db/migration/*.sql") {
+        if (name !in approved) exclude()
+    }
+}
+
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform { excludeTags("postgres-integration") }
+}
+
+// Deliberately separate: regular JVM tests need no external database.
+// CI always runs this additional suite against an isolated PostgreSQL service.
+tasks.register<Test>("postgresIntegrationTest") {
+    description = "Apply real migrations and test tournaments on disposable PostgreSQL"
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("postgres-integration") }
+    shouldRunAfter(tasks.test)
+    // A real database must be checked on every invocation, even if sources are unchanged.
+    outputs.upToDateWhen { false }
 }
 
 application {

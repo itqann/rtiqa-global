@@ -21,7 +21,9 @@ data class UserPreferences(
     val isOfflineModeEnabled: Boolean,
     val activeUserId: String?,
     val lastSyncTimestamp: Long,
-    val activeSchoolId: String? = null
+    val activeSchoolId: String? = null,
+    val language: String = "ar",
+    val gameAgeGroup: String = "JUNIORS"
 )
 
 /**
@@ -47,9 +49,23 @@ open class RtiqaPreferencesDataStore(
                     isOfflineModeEnabled = preferences[KEY_OFFLINE_MODE] ?: false,
                     activeUserId = preferences[KEY_ACTIVE_USER_ID],
                     lastSyncTimestamp = preferences[KEY_LAST_SYNC_TIMESTAMP] ?: 0L,
-                    activeSchoolId = preferences[KEY_ACTIVE_SCHOOL_ID]?.takeIf { it.isNotBlank() }
+                    activeSchoolId = preferences[KEY_ACTIVE_SCHOOL_ID]?.takeIf { it.isNotBlank() },
+                    language = preferences[KEY_LANGUAGE] ?: "ar",
+                    gameAgeGroup = preferences[KEY_GAME_AGE_GROUP] ?: "JUNIORS"
                 )
             }
+
+    open suspend fun setLanguage(language: String) {
+        dataStore.edit { preferences ->
+            preferences[KEY_LANGUAGE] = language
+        }
+    }
+
+    open suspend fun setGameAgeGroup(ageGroup: String) {
+        dataStore.edit { preferences ->
+            preferences[KEY_GAME_AGE_GROUP] = ageGroup
+        }
+    }
 
     open suspend fun setActiveSchoolId(schoolId: String?) {
         dataStore.edit { preferences ->
@@ -75,6 +91,11 @@ open class RtiqaPreferencesDataStore(
 
     open suspend fun setActiveUserId(userId: String?) {
         dataStore.edit { preferences ->
+            if (userId == null || preferences[KEY_ACTIVE_USER_ID] != userId) {
+                preferences.remove(KEY_ACTIVE_SCHOOL_ID)
+                preferences.remove(KEY_LAST_SYNC_TIMESTAMP)
+                preferences.remove(KEY_GAME_AGE_GROUP)
+            }
             if (userId != null) {
                 preferences[KEY_ACTIVE_USER_ID] = userId
             } else {
@@ -95,5 +116,7 @@ open class RtiqaPreferencesDataStore(
         private val KEY_ACTIVE_USER_ID = stringPreferencesKey("key_active_user_id")
         private val KEY_LAST_SYNC_TIMESTAMP = longPreferencesKey("key_last_sync_timestamp")
         private val KEY_ACTIVE_SCHOOL_ID = stringPreferencesKey("key_active_school_id")
+        private val KEY_LANGUAGE = stringPreferencesKey("key_language")
+        private val KEY_GAME_AGE_GROUP = stringPreferencesKey("key_game_age_group")
     }
 }

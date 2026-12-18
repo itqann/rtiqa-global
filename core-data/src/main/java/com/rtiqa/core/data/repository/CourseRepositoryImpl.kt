@@ -18,6 +18,7 @@ import com.rtiqa.core.data.mapper.toEntity
 import com.rtiqa.core.database.entity.CourseEntity
 import com.rtiqa.core.database.entity.LessonEntity
 import com.rtiqa.core.network.api.LessonProgressRequestDto
+import com.rtiqa.core.data.sync.QueuedLesson
 import com.rtiqa.core.network.api.NetworkCourseDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +48,7 @@ class CourseRepositoryImpl(
                 isDownloaded = existing?.isDownloaded ?: false,
                 progressPercent = dto.progressPercent,
                 isEnrolled = existing?.isEnrolled ?: false,
-                isBookmarked = existing?.isBookmarked ?: false,
+                isBookmarked = dto.isBookmarked,
                 schoolId = existing?.schoolId
             )
         }
@@ -335,6 +336,9 @@ class CourseRepositoryImpl(
         progressPercent: Float
     ): RtiqaResult<Unit> {
         return try {
+            if (progressPercent !in 0f..100f) return RtiqaResult.Error(
+                com.rtiqa.core.domain.error.RtiqaError.ValidationError(listOf("Invalid lesson progress"))
+            )
             val normalizedProgress = if (progressPercent > 1f) {
                 (progressPercent / 100f).coerceIn(0f, 1f)
             } else {
@@ -349,13 +353,19 @@ class CourseRepositoryImpl(
                 try {
                     val requestDto = LessonProgressRequestDto(
                         completed = shouldBeCompleted,
-                        score = score
+                        score = score,
+                        fraction = if (shouldBeCompleted) 1.0 else normalizedProgress.toDouble()
                     )
                     val response = apiService.updateLessonProgress(
                         courseId = courseId,
                         lessonId = lessonId,
                         request = requestDto
                     )
+                    if (response.code() in 400..499 && response.code() !in listOf(408,429)) {
+                        return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError(
+                            "Progress rejected", statusCode = response.code()
+                        ))
+                    }
                     if (response.isSuccessful) {
                         val completion = response.body()
                         if (completion != null) {
@@ -389,7 +399,9 @@ class CourseRepositoryImpl(
                             remoteSuccess = true
                         }
                     }
-                } catch (e: Exception) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
                     // Network failure: fallback to local Room update and offline action queue
                 }
             }
@@ -422,13 +434,18 @@ class CourseRepositoryImpl(
                 val finalProgress = maxOf(existingCourse?.progressPercent ?: 0f, calculatedProgress)
                 courseDao.updateCourseProgress(courseId, finalProgress)
 
-                offlineSyncManager?.enqueueOfflineAction(
+                val queued = offlineSyncManager?.enqueueOfflineAction(
                     actionType = "LESSON_PROGRESS_UPDATE",
-                    payloadJson = "{\"lessonId\":\"$lessonId\",\"courseId\":\"$courseId\",\"progress\":$progressPercent}"
+                    payloadJson = QueuedLesson.adapter.toJson(
+                        QueuedLesson(lessonId, courseId, if (shouldBeCompleted) 1.0 else normalizedProgress.toDouble())
+                    )
                 )
+                if (queued is RtiqaResult.Error) return queued
             }
 
             RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.DatabaseError("Failed to update lesson progress", e))
         }
@@ -483,7 +500,23 @@ class CourseRepositoryImpl(
     override suspend fun toggleBookmark(courseId: String, isBookmarked: Boolean): RtiqaResult<Unit> {
         return try {
             courseDao.updateBookmarkStatus(courseId, isBookmarked)
+            val service = apiService
+            if (service != null) {
+                try {
+                    val response = service.toggleCourseBookmark(courseId)
+                    if (response.isSuccessful) {
+                        val serverBookmarked = response.body()?.isBookmarked ?: isBookmarked
+                        courseDao.updateBookmarkStatus(courseId, serverBookmarked)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    // Offline fallback preserves local Room bookmark toggle
+                }
+            }
             RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.DatabaseError("Failed to update bookmark", e))
         }
@@ -517,5 +550,136 @@ class CourseRepositoryImpl(
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Failed to sync courses with cloud", e))
         }
+    }
+
+    override fun getLearningPaths(discipline: String?): Flow<List<com.rtiqa.core.domain.model.LearningPath>> = kotlinx.coroutines.flow.flow {
+        val service = apiService
+        if (service != null) {
+            try {
+                val res = service.getLearningPaths(discipline)
+                if (res.isSuccessful) {
+                    val dtos = res.body().orEmpty()
+                    val paths = dtos.map { dto ->
+                        com.rtiqa.core.domain.model.LearningPath(
+                            id = dto.id,
+                            orgId = dto.organizationId,
+                            title = dto.titleAr,
+                            description = dto.descriptionAr,
+                            category = dto.targetDiscipline,
+                            courseIds = dto.courses.map { it.id },
+                            titleEn = dto.titleEn,
+                            descriptionEn = dto.descriptionEn,
+                            targetDiscipline = dto.targetDiscipline,
+                            targetLevel = dto.targetLevel,
+                            targetAgeGroup = dto.targetAgeGroup,
+                            totalCourses = dto.totalCourses,
+                            estimatedTotalHours = dto.estimatedTotalHours,
+                            iconName = dto.iconName,
+                            status = dto.status
+                        )
+                    }
+                    emit(paths)
+                    return@flow
+                }
+            } catch (e: Exception) {
+                // Fall through to fallback
+            }
+        }
+        emit(emptyList())
+    }
+
+    override suspend fun getSmartRecommendations(): List<com.rtiqa.core.domain.model.SmartRecommendation> {
+        val service = apiService
+        if (service != null) {
+            try {
+                val res = service.getSmartRecommendations()
+                if (res.isSuccessful) {
+                    return res.body().orEmpty().map {
+                        com.rtiqa.core.domain.model.SmartRecommendation(
+                            id = "rec_${it.courseId}",
+                            studentId = "current_student",
+                            courseId = it.courseId,
+                            courseTitle = it.titleAr,
+                            reasonText = it.reasonAr,
+                            confidenceScore = it.matchScore / 100f,
+                            titleAr = it.titleAr,
+                            titleEn = it.titleEn,
+                            reasonAr = it.reasonAr,
+                            reasonEn = it.reasonEn,
+                            level = it.level
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                // Fallback
+            }
+        }
+        return emptyList()
+    }
+
+    override suspend fun getUserSkillsMastery(): List<com.rtiqa.core.domain.model.SkillMastery> {
+        val service = apiService
+        if (service != null) {
+            try {
+                val res = service.getUserSkillsMastery()
+                if (res.isSuccessful) {
+                    return res.body().orEmpty().map {
+                        com.rtiqa.core.domain.model.SkillMastery(
+                            skillCode = it.skillCode,
+                            skillNameAr = it.skillNameAr,
+                            skillNameEn = it.skillNameEn,
+                            discipline = it.discipline,
+                            masteryScore = it.masteryScore
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                // Fallback
+            }
+        }
+        return emptyList()
+    }
+
+    override suspend fun saveLearningResume(courseId: String, lessonId: String, positionSeconds: Int): RtiqaResult<Unit> {
+        val service = apiService
+        if (service != null) {
+            try {
+                val response = service.saveLearningResume(courseId, com.rtiqa.core.network.api.NetworkSaveResumeRequestDto(lessonId, positionSeconds))
+                if (response.isSuccessful && response.body()?.get("success") == true) {
+                    return RtiqaResult.Success(Unit)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Resume not saved", e))
+            }
+        }
+        return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Resume not saved"))
+    }
+
+    override suspend fun getLearningResume(courseId: String): com.rtiqa.core.domain.model.LearningResume? {
+        val service = apiService
+        if (service != null) {
+            try {
+                val res = service.getLearningResume(courseId)
+                if (res.isSuccessful) {
+                    val dto = res.body()
+                    if (dto != null) {
+                        return com.rtiqa.core.domain.model.LearningResume(
+                            courseId = dto.courseId,
+                            courseTitle = dto.courseTitle,
+                            lastLessonId = dto.lastLessonId,
+                            lastLessonTitle = dto.lastLessonTitle,
+                            lastPositionSeconds = dto.lastPositionSeconds,
+                            progressPercent = dto.progressPercent,
+                            updatedAt = dto.updatedAt
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                // Fallback
+            }
+        }
+        return null
     }
 }

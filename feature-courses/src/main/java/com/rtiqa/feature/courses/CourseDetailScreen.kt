@@ -106,7 +106,7 @@ fun CourseDetailScreen(
             uiState.course != null -> {
                 val course = uiState.course!!
                 val isCourseCompleted = course.isFullyCompleted() || (uiState.lessons.isNotEmpty() && uiState.lessons.all { it.isCompleted })
-                val displayProgress = if (isCourseCompleted) 1.0f else course.progressPercent
+                val displayProgress = if (isCourseCompleted) 1.0f else course.normalizedProgress()
 
                 LazyColumn(
                     modifier = Modifier

@@ -40,6 +40,23 @@ class RtiqaApiServiceContractTest {
             .create(RtiqaApiService::class.java)
     }
 
+    @Test fun authUsesPasswordVerbatimAndDecodesPendingAndRotatingGrants() = runTest {
+        mockWebServer.enqueue(MockResponse().setResponseCode(202).setBody("""{"confirmationRequired":true}"""))
+        val password = " SpacePass123 "
+        val registration = apiService.register(RegisterRequestDto("Alex", "a@example.invalid", password))
+        assertTrue(registration.body()!!.confirmationRequired)
+        assertNull(registration.body()!!.user)
+        val request = mockWebServer.takeRequest()
+        assertEquals("/api/v1/auth/register", request.path)
+        assertTrue(request.body.readUtf8().contains(""""password":"$password""""))
+        mockWebServer.enqueue(MockResponse().setBody("""{"token":"access","refresh_token":"rotate","user":{
+          "id":"a","name":"Alex","email":"a@example.invalid","totalXp":0,"streakCount":0}}"""))
+        val login = apiService.login(LoginRequestDto("a@example.invalid", password))
+        assertEquals("rotate", login.body()!!.refresh_token)
+        assertTrue(mockWebServer.takeRequest().body.readUtf8().contains(""""password":"$password""""))
+        assertEquals("AuthResponseDto(redacted)", login.body().toString())
+    }
+
     @After
     fun tearDown() {
         mockWebServer.shutdown()
@@ -409,5 +426,141 @@ class RtiqaApiServiceContractTest {
         val classes = response.body()
         assertNotNull(classes)
         assertTrue(classes?.isEmpty() == true)
+    }
+
+    @Test
+    fun syncGameRecords_sendsMetricsOnlyAndDeserializesAuthoritativeRewards() = runTest {
+        val syncResponseJson = """
+            {
+              "success": true,
+              "results": [
+                {
+                  "sessionId": "round-sync-001",
+                  "gameType": "MATH_SPEED",
+                  "difficulty": "MEDIUM",
+                  "ageGroup": "JUNIORS",
+                  "newlyRecorded": true,
+                  "score": 815,
+                  "maxScore": 1000,
+                  "correctCount": 7,
+                  "totalCount": 8,
+                  "mistakesCount": 1,
+                  "durationSeconds": 35,
+                  "comboPeak": 4,
+                  "accuracyPercent": 78,
+                  "xpEarned": 144,
+                  "coinsEarned": 5,
+                  "capReachedToday": false,
+                  "diminishedRewardApplied": false,
+                  "dayKeyUtc": "2026-12-17",
+                  "playedAt": 1770000000000
+                }
+              ],
+              "totalXp": 1144,
+              "totalCoins": 55,
+              "todayGameXp": 144,
+              "dailyXpCap": 600,
+              "syncedAt": 1770000005000
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(syncResponseJson)
+                .addHeader("Content-Type", "application/json")
+        )
+
+        val req = NetworkGameSyncBatchRequestDto(
+            rounds = listOf(
+                NetworkGameSessionSyncItemDto(
+                    sessionId = "round-sync-001",
+                    gameType = "MATH_SPEED",
+                    difficulty = "MEDIUM",
+                    ageGroup = "JUNIORS",
+                    correctCount = 7,
+                    totalCount = 8,
+                    mistakesCount = 1,
+                    durationSeconds = 35,
+                    comboPeak = 4,
+                    playedAt = 1770000000000L
+                )
+            )
+        )
+        val response = apiService.syncGameRecords(req)
+        val recordedRequest = mockWebServer.takeRequest()
+
+        assertEquals("POST", recordedRequest.method)
+        assertEquals("/api/v1/games/records/sync", recordedRequest.path)
+        val bodyStr = recordedRequest.body.readUtf8()
+        assertTrue(bodyStr.contains("round-sync-001"))
+        assertTrue(!bodyStr.contains("xpEarned"))
+        assertTrue(!bodyStr.contains("coinsEarned"))
+
+        assertTrue(response.isSuccessful)
+        val body = response.body()!!
+        assertTrue(body.success)
+        assertEquals(1144, body.totalXp)
+        assertEquals(55, body.totalCoins)
+        assertEquals(1, body.results.size)
+        assertEquals(815, body.results[0].score)
+        assertEquals(144, body.results[0].xpEarned)
+    }
+
+    @Test
+    fun getGameRecords_sendsLimitQueryAndDeserializesHistory() = runTest {
+        val historyJson = """
+            {
+              "totalXp": 1500,
+              "totalCoins": 72,
+              "todayGameXp": 210,
+              "dailyXpCap": 600,
+              "totalRounds": 3,
+              "streakDays": 2,
+              "statsByGame": [
+                { "gameType": "LOGIC_PUZZLE", "bestScore": 910, "gamesPlayed": 3 }
+              ],
+              "records": [
+                {
+                  "sessionId": "round-hist-1",
+                  "gameType": "LOGIC_PUZZLE",
+                  "difficulty": "HARD",
+                  "ageGroup": "TEENS_ADULTS",
+                  "score": 910,
+                  "maxScore": 1000,
+                  "correctCount": 5,
+                  "totalCount": 5,
+                  "mistakesCount": 0,
+                  "accuracyPercent": 100,
+                  "xpEarned": 210,
+                  "coinsEarned": 8,
+                  "durationSeconds": 40,
+                  "comboPeak": 5,
+                  "playedAt": 1770000100000,
+                  "dayKeyUtc": "2026-12-17"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(historyJson)
+                .addHeader("Content-Type", "application/json")
+        )
+
+        val response = apiService.getGameRecords(limit = 30)
+        val recordedRequest = mockWebServer.takeRequest()
+
+        assertEquals("GET", recordedRequest.method)
+        assertEquals("/api/v1/games/records?limit=30", recordedRequest.path)
+        assertTrue(response.isSuccessful)
+        val body = response.body()!!
+        assertEquals(1500, body.totalXp)
+        assertEquals(72, body.totalCoins)
+        assertEquals(2, body.streakDays)
+        assertEquals(1, body.records.size)
+        assertEquals("LOGIC_PUZZLE", body.records[0].gameType)
     }
 }

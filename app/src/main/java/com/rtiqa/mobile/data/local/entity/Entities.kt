@@ -67,3 +67,33 @@ data class SyncQueueEntity(
     val timestamp: Long,
     val status: String
 )
+
+@Entity(
+    tableName = "game_records",
+    indices = [
+        androidx.room.Index(value = ["ownerUserId", "dayKeyUtc"]),
+        androidx.room.Index(value = ["ownerUserId", "playedAt"])
+    ]
+)
+data class GameRecordEntity(
+    @PrimaryKey val sessionId: String,
+    val ownerUserId: String,
+    val gameType: String,
+    val difficulty: String,
+    val ageGroup: String,
+    val score: Int,
+    val maxScore: Int,
+    val correctCount: Int,
+    val totalCount: Int,
+    val accuracyPercent: Int,
+    val xpEarned: Int,
+    val coinsEarned: Int,
+    val durationSeconds: Int,
+    val comboPeak: Int,
+    val playedAt: Long,
+    val dayKeyUtc: String,
+    val syncStatus: String,
+    val isVerified: Boolean = false,
+    val recordType: String = "TRAINING"
+)
+

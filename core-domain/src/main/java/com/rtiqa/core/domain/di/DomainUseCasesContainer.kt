@@ -162,6 +162,9 @@ class DomainUseCasesContainer(
     val getLessonDetailUseCase by lazy { com.rtiqa.core.domain.usecase.GetLessonDetailUseCase(courseRepository) }
     val getNextLessonUseCase by lazy { com.rtiqa.core.domain.usecase.GetNextLessonUseCase(courseRepository) }
     val saveLessonProgressUseCase by lazy { com.rtiqa.core.domain.usecase.SaveLessonProgressUseCase(courseRepository) }
+    val getUserSkillsMasteryUseCase by lazy { com.rtiqa.core.domain.usecase.GetUserSkillsMasteryUseCase(courseRepository) }
+    val saveLearningResumeUseCase by lazy { com.rtiqa.core.domain.usecase.SaveLearningResumeUseCase(courseRepository) }
+    val getLearningResumeUseCase by lazy { com.rtiqa.core.domain.usecase.GetLearningResumeUseCase(courseRepository) }
 
     val getQuizzesForCourseUseCase by lazy { com.rtiqa.core.domain.usecase.GetQuizzesForCourseUseCase(quizRepository) }
     val getQuizForCourseUseCase by lazy { GetQuizForCourseUseCase(quizRepository) }

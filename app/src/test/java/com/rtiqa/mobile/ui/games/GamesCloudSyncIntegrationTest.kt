@@ -1,0 +1,531 @@
+package com.rtiqa.mobile.ui.games
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.rtiqa.core.data.sync.OfflineSyncManager
+import com.rtiqa.core.database.dao.CourseDao
+import com.rtiqa.core.database.dao.SyncDao
+import com.rtiqa.core.database.entity.CourseEntity
+import com.rtiqa.core.database.entity.SyncQueueEntity
+import com.rtiqa.core.domain.repository.AuthRemoteDataSource
+import com.rtiqa.core.domain.repository.RemoteAuthUser
+import com.rtiqa.core.domain.repository.RemoteSyncDataSource
+import com.rtiqa.core.domain.result.RtiqaResult
+import com.rtiqa.core.logging.RtiqaLog
+import com.rtiqa.core.logging.RtiqaLogger
+import com.rtiqa.core.network.api.AcademicClassDto
+import com.rtiqa.core.network.api.AuthResponseDto
+import com.rtiqa.core.network.api.ClassGradebookDto
+import com.rtiqa.core.network.api.LessonCompletionResponseDto
+import com.rtiqa.core.network.api.LessonProgressRequestDto
+import com.rtiqa.core.network.api.LessonProgressResponseDto
+import com.rtiqa.core.network.api.LoginRequestDto
+import com.rtiqa.core.network.api.NetworkAiGenerateRequest
+import com.rtiqa.core.network.api.NetworkAiGenerateResponse
+import com.rtiqa.core.network.api.NetworkBookmarkActionResponseDto
+import com.rtiqa.core.network.api.NetworkChildSafetyDto
+import com.rtiqa.core.network.api.NetworkCourseDto
+import com.rtiqa.core.network.api.NetworkDeleteAccountResponseDto
+import com.rtiqa.core.network.api.NetworkGameBestScoreSummaryDto
+import com.rtiqa.core.network.api.NetworkGameHistoryRecordDto
+import com.rtiqa.core.network.api.NetworkGameHistoryResponseDto
+import com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto
+import com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto
+import com.rtiqa.core.network.api.NetworkGameSyncedSessionResultDto
+import com.rtiqa.core.network.api.NetworkLearningPathDto
+import com.rtiqa.core.network.api.NetworkLearningRecommendationDto
+import com.rtiqa.core.network.api.NetworkLearningResumeDto
+import com.rtiqa.core.network.api.NetworkLessonDto
+import com.rtiqa.core.network.api.NetworkSaveResumeRequestDto
+import com.rtiqa.core.network.api.NetworkSkillMasteryDto
+import com.rtiqa.core.network.api.NetworkSyncPayloadDto
+import com.rtiqa.core.network.api.NetworkSyncResponseDto
+import com.rtiqa.core.network.api.NetworkTeamRegistrationRequestDto
+import com.rtiqa.core.network.api.NetworkTeamRegistrationResponseDto
+import com.rtiqa.core.network.api.NetworkTournamentCertificateDto
+import com.rtiqa.core.network.api.NetworkTournamentDto
+import com.rtiqa.core.network.api.NetworkTournamentLeaderboardDto
+import com.rtiqa.core.network.api.NetworkTournamentQuestionDto
+import com.rtiqa.core.network.api.NetworkTournamentRegisterResponseDto
+import com.rtiqa.core.network.api.NetworkTournamentStageDto
+import com.rtiqa.core.network.api.NetworkTournamentSubmitRequestDto
+import com.rtiqa.core.network.api.NetworkTournamentSubmitResponseDto
+import com.rtiqa.core.network.api.NetworkUserDataExportDto
+import com.rtiqa.core.network.api.NetworkUserDto
+import com.rtiqa.core.network.api.RegisterRequestDto
+import com.rtiqa.core.network.api.RtiqaApiService
+import com.rtiqa.core.network.session.RestSessionStore
+import com.rtiqa.core.security.SecurityManager
+import com.rtiqa.mobile.data.local.RtiqaDatabase
+import com.rtiqa.mobile.data.repository.UserRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import retrofit2.Response
+import java.io.IOException
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class GamesCloudSyncIntegrationTest {
+
+    private lateinit var db: RtiqaDatabase
+    private lateinit var syncDao: InMemorySyncDao
+    private lateinit var sessionStore: MutableSessionStore
+    private lateinit var securityManager: MutableSecurityManager
+
+    @Before
+    fun setUp() {
+        RtiqaLog.initialize(object : RtiqaLogger {
+            override fun d(tag: String, message: String) {}
+            override fun i(tag: String, message: String) {}
+            override fun w(tag: String, message: String, throwable: Throwable?) {}
+            override fun e(tag: String, message: String, throwable: Throwable?) {}
+        })
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, RtiqaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        syncDao = InMemorySyncDao()
+        sessionStore = MutableSessionStore("user_a", "sess_a", "jwt_a")
+        securityManager = MutableSecurityManager("user_a")
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `offline game round queues without client rewards, reconciles server outcome on reconnect, and isolates switched accounts`() = runBlocking {
+        var offline = true
+        val api = object : StubRtiqaApiService() {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> {
+                if (offline) throw IOException("No network")
+                // Authoritative server returns different XP/coins than client optimistic calculation
+                // (e.g., server enforced prior same-day rounds cap -> XP 30 instead of 150, coins 2).
+                val results = request.rounds.map { r ->
+                    NetworkGameSyncedSessionResultDto(
+                        sessionId = r.sessionId,
+                        gameType = r.gameType,
+                        difficulty = r.difficulty,
+                        ageGroup = r.ageGroup,
+                        newlyRecorded = true,
+                        score = 840,
+                        maxScore = 1000,
+                        correctCount = r.correctCount,
+                        totalCount = r.totalCount,
+                        mistakesCount = r.mistakesCount,
+                        durationSeconds = r.durationSeconds,
+                        comboPeak = r.comboPeak,
+                        accuracyPercent = 88,
+                        xpEarned = 30,
+                        coinsEarned = 2,
+                        capReachedToday = false,
+                        diminishedRewardApplied = true,
+                        dayKeyUtc = "2026-12-17",
+                        playedAt = 1_770_000_000_000L
+                    )
+                }
+                return Response.success(
+                    NetworkGameSyncBatchResponseDto(
+                        success = true,
+                        results = results,
+                        totalXp = 330,
+                        totalCoins = 12,
+                        todayGameXp = 30,
+                        syncedAt = 1_770_000_005_000L
+                    )
+                )
+            }
+
+            override suspend fun getGameRecords(limit: Int): Response<NetworkGameHistoryResponseDto> {
+                if (offline) throw IOException("No network")
+                val owner = securityManager.userId
+                return if (owner == "user_a") {
+                    Response.success(
+                        NetworkGameHistoryResponseDto(
+                            totalXp = 330,
+                            totalCoins = 12,
+                            todayGameXp = 30,
+                            totalRounds = 1,
+                            streakDays = 1,
+                            statsByGame = listOf(NetworkGameBestScoreSummaryDto("MATH_SPEED", 840, 1)),
+                            records = listOf(
+                                NetworkGameHistoryRecordDto(
+                                    sessionId = "round_offline_a1",
+                                    gameType = "MATH_SPEED",
+                                    difficulty = "MEDIUM",
+                                    ageGroup = "JUNIORS",
+                                    score = 840,
+                                    maxScore = 1000,
+                                    correctCount = 7,
+                                    totalCount = 8,
+                                    mistakesCount = 1,
+                                    accuracyPercent = 88,
+                                    xpEarned = 30,
+                                    coinsEarned = 2,
+                                    durationSeconds = 35,
+                                    comboPeak = 4,
+                                    playedAt = 1_770_000_000_000L,
+                                    dayKeyUtc = "2026-12-17"
+                                )
+                            )
+                        )
+                    )
+                } else {
+                    Response.success(
+                        NetworkGameHistoryResponseDto(
+                            totalXp = 900,
+                            totalCoins = 44,
+                            todayGameXp = 95,
+                            totalRounds = 1,
+                            streakDays = 4,
+                            statsByGame = listOf(NetworkGameBestScoreSummaryDto("LOGIC_PUZZLE", 950, 1)),
+                            records = listOf(
+                                NetworkGameHistoryRecordDto(
+                                    sessionId = "round_cloud_b1",
+                                    gameType = "LOGIC_PUZZLE",
+                                    difficulty = "HARD",
+                                    ageGroup = "TEENS_ADULTS",
+                                    score = 950,
+                                    maxScore = 1000,
+                                    correctCount = 5,
+                                    totalCount = 5,
+                                    mistakesCount = 0,
+                                    accuracyPercent = 100,
+                                    xpEarned = 95,
+                                    coinsEarned = 8,
+                                    durationSeconds = 45,
+                                    comboPeak = 5,
+                                    playedAt = 1_770_000_100_000L,
+                                    dayKeyUtc = "2026-12-17"
+                                )
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
+        val offlineSyncManager = OfflineSyncManager(
+            apiService = api,
+            courseDao = NoopCourseDao(),
+            syncDao = syncDao,
+            syncMutex = Mutex(),
+            sessionStore = sessionStore,
+            securityManager = securityManager
+        )
+        val userRepo = UserRepository(
+            userProfileDao = db.userProfileDao(),
+            authDataSource = object : AuthRemoteDataSource {
+                override suspend fun login(email: String, pass: String): RtiqaResult<RemoteAuthUser> = error("unused")
+                override suspend fun register(name: String, email: String, pass: String): RtiqaResult<RemoteAuthUser> = error("unused")
+                override suspend fun resetPassword(email: String): RtiqaResult<Unit> = RtiqaResult.Success(Unit)
+                override suspend fun logout(): RtiqaResult<Unit> = RtiqaResult.Success(Unit)
+                override suspend fun getCurrentUserId(): String = securityManager.userId
+            },
+            syncDataSource = object : RemoteSyncDataSource {
+                override fun isAvailable() = true
+                override suspend fun syncUserProfileToCloud(profile: com.rtiqa.core.domain.model.UserProfile) = RtiqaResult.Success(Unit)
+                override suspend fun fetchUserProfileFromCloud(userId: String) = RtiqaResult.Success(null)
+                override suspend fun syncCourseProgressToCloud(userId: String, courseId: String, progressPercent: Float, completedLessonsCount: Int) = RtiqaResult.Success(Unit)
+                override suspend fun syncQuizResultToCloud(userId: String, quizId: String, score: Int, totalQuestions: Int) = RtiqaResult.Success(Unit)
+                override suspend fun syncUserSettingsToCloud(userId: String, darkTheme: Boolean, notificationsEnabled: Boolean, offlineMode: Boolean) = RtiqaResult.Success(Unit)
+                override suspend fun pushSyncPayload(collection: String, documentId: String, payload: Map<String, Any>) = RtiqaResult.Success(Unit)
+            }
+        )
+        val gameRepo = GameProgressRepository(
+            gameRecordDao = db.gameRecordDao(),
+            offlineSyncManager = offlineSyncManager,
+            apiService = api,
+            currentTimeMillisProvider = { 1_770_000_000_000L }
+        )
+
+        offlineSyncManager.setGameSyncReconciler { ownerId, response ->
+            gameRepo.reconcileServerSyncBatch(ownerId, response)
+            userRepo.applyAuthoritativeRewards(ownerId, response.totalXp, response.totalCoins)
+        }
+
+        // 1. User A plays while offline
+        val localResult = gameRepo.submitCompletedRound(
+            ownerUserId = "user_a",
+            isAuthenticated = true,
+            submission = GameRoundSubmission(
+                sessionId = "round_offline_a1",
+                gameType = GameType.MATH_SPEED,
+                difficulty = GameDifficulty.MEDIUM,
+                ageGroup = AgeGroup.JUNIORS,
+                correctCount = 7,
+                totalCount = 8,
+                mistakesCount = 1,
+                durationSeconds = 35,
+                comboPeak = 4
+            )
+        )
+        assertTrue(localResult.isNewlyRecorded)
+        assertEquals(GameSyncStatus.QUEUED_FOR_SYNC, localResult.record.syncStatus)
+        assertEquals(1, syncDao.items.size)
+        // Optimistic UI adds local XP/coins; payload queued to server strips xpEarned/coinsEarned
+        val queuedPayload = syncDao.items[0].payloadJson
+        assertTrue(!queuedPayload.contains("xpEarned"))
+        assertTrue(!queuedPayload.contains("coinsEarned"))
+        userRepo.syncAuthoritativeProfile("user_a", "User A", "a@rtiqa.com", totalXp = 300, totalCoins = 10, streakDays = 1)
+        userRepo.addRewards(localResult.record.xpEarned, localResult.record.coinsEarned)
+
+        // Attempt sync while disconnected: stays queued cleanly
+        assertTrue(gameRepo.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        assertEquals(1, gameRepo.observePendingSyncCount("user_a").first())
+
+        // 2. Network reconnects: sync flushes queue and reconciles server-authoritative values
+        offline = false
+        val syncOutcome = gameRepo.syncWithServer("user_a")
+        assertTrue(syncOutcome is RtiqaResult.Success)
+        assertEquals(0, syncDao.items.size)
+        assertEquals(0, gameRepo.observePendingSyncCount("user_a").first())
+
+        val userARecords = gameRepo.observeRecentRecords("user_a").first()
+        assertEquals(1, userARecords.size)
+        assertEquals(GameSyncStatus.SYNCED, userARecords[0].syncStatus)
+        assertEquals(840, userARecords[0].score)
+        assertEquals(30, userARecords[0].xpEarned)
+        assertEquals(2, userARecords[0].coinsEarned)
+
+        // Local profile matches exact authoritative server totals (330 XP, 12 coins), NOT optimistic drift
+        val profileA = userRepo.userProfile.first()
+        assertEquals("user_a", profileA.id)
+        assertEquals(330, profileA.xp)
+        assertEquals(12, profileA.coins)
+
+        // 3. Switch account to User B: zero cross-account record or profile coin leakage
+        syncDao.clearAll()
+        sessionStore.switch("user_b", "sess_b", "jwt_b")
+        securityManager.userId = "user_b"
+        val userBSync = gameRepo.syncWithServer("user_b")
+        assertTrue(userBSync is RtiqaResult.Success)
+        val (bXp, bCoins) = (userBSync as RtiqaResult.Success).data
+        userRepo.syncAuthoritativeProfile("user_b", "User B", "b@rtiqa.com", bXp, bCoins, streakDays = 4)
+
+        val userBRecords = gameRepo.observeRecentRecords("user_b").first()
+        assertEquals(1, userBRecords.size)
+        assertEquals("round_cloud_b1", userBRecords[0].sessionId)
+        assertEquals(GameType.LOGIC_PUZZLE, userBRecords[0].gameType)
+
+        val profileB = userRepo.userProfile.first()
+        assertEquals("user_b", profileB.id)
+        assertEquals(900, profileB.xp)
+        assertEquals(44, profileB.coins)
+
+        // 4. Logout to guest must clear User B's profile row
+        securityManager.userId = ""
+        userRepo.clearAuthenticatedProfiles()
+        val guestProfile = userRepo.userProfile.first()
+        assertEquals("", guestProfile.id)
+        assertEquals(0, guestProfile.coins)
+    }
+
+    @Test
+    fun `reconciliation failure protects sync queue from premature deletion and failed enqueues are self-healed`() = runBlocking {
+        var failReconciliation = true
+        val api = object : StubRtiqaApiService() {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> {
+                val results = request.rounds.map { r ->
+                    NetworkGameSyncedSessionResultDto(
+                        sessionId = r.sessionId,
+                        gameType = r.gameType,
+                        difficulty = r.difficulty,
+                        ageGroup = r.ageGroup,
+                        newlyRecorded = true,
+                        score = 800,
+                        maxScore = 1000,
+                        correctCount = r.correctCount,
+                        totalCount = r.totalCount,
+                        mistakesCount = r.mistakesCount,
+                        durationSeconds = r.durationSeconds,
+                        comboPeak = r.comboPeak,
+                        accuracyPercent = 80,
+                        xpEarned = 25,
+                        coinsEarned = 2,
+                        capReachedToday = false,
+                        diminishedRewardApplied = false,
+                        dayKeyUtc = "2026-12-17",
+                        playedAt = 1_770_000_000_000L,
+                        isVerified = (r.recordType == "VERIFIED_ACHIEVEMENT"),
+                        recordType = r.recordType
+                    )
+                }
+                return Response.success(
+                    NetworkGameSyncBatchResponseDto(
+                        success = true,
+                        results = results,
+                        totalXp = 25,
+                        totalCoins = 2,
+                        todayGameXp = 25,
+                        syncedAt = 1_770_000_005_000L
+                    )
+                )
+            }
+
+            override suspend fun getGameRecords(limit: Int): Response<NetworkGameHistoryResponseDto> =
+                Response.success(
+                    NetworkGameHistoryResponseDto(
+                        totalXp = 25,
+                        totalCoins = 2,
+                        todayGameXp = 25,
+                        totalRounds = 1,
+                        streakDays = 1,
+                        statsByGame = emptyList(),
+                        records = emptyList()
+                    )
+                )
+        }
+
+        val offlineSyncManager = OfflineSyncManager(
+            apiService = api,
+            courseDao = NoopCourseDao(),
+            syncDao = syncDao,
+            syncMutex = Mutex(),
+            sessionStore = sessionStore,
+            securityManager = securityManager
+        )
+        val gameRepo = GameProgressRepository(
+            gameRecordDao = db.gameRecordDao(),
+            offlineSyncManager = offlineSyncManager,
+            apiService = api,
+            currentTimeMillisProvider = { 1_770_000_000_000L }
+        )
+
+        offlineSyncManager.setGameSyncReconciler { ownerId, response ->
+            if (failReconciliation) {
+                throw IllegalStateException("Simulated local database write error during reconciliation")
+            }
+            gameRepo.reconcileServerSyncBatch(ownerId, response)
+        }
+
+        // 1. Submit a verified round
+        val submission = GameRoundSubmission(
+            sessionId = "round_reconcile_guard_1",
+            gameType = GameType.MATH_SPEED,
+            difficulty = GameDifficulty.MEDIUM,
+            ageGroup = AgeGroup.JUNIORS,
+            correctCount = 5,
+            totalCount = 5,
+            mistakesCount = 0,
+            durationSeconds = 20,
+            comboPeak = 5,
+            recordType = "VERIFIED_ACHIEVEMENT",
+            items = listOf(GameItemTelemetry("5 + 5 = ?", "10", true, 2000L))
+        )
+        gameRepo.submitCompletedRound("user_a", true, submission)
+        assertEquals(1, syncDao.items.size)
+
+        // 2. Trigger sync while failReconciliation = true
+        // The sync MUST fail due to local reconciliation error, and the item MUST NOT be deleted from syncDao!
+        val failedSync = gameRepo.syncWithServer("user_a")
+        assertTrue(failedSync is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size) // Preserved in sync queue!
+
+        // 3. Now let local reconciliation succeed
+        failReconciliation = false
+        val successSync = gameRepo.syncWithServer("user_a")
+        assertTrue(successSync is RtiqaResult.Success)
+        assertEquals(0, syncDao.items.size) // Deleted only AFTER successful reconciliation!
+    }
+
+    private class InMemorySyncDao : SyncDao {
+        val items = mutableListOf<SyncQueueEntity>()
+        override fun getAllPendingSyncItems(userId: String, sessionId: String): Flow<List<SyncQueueEntity>> =
+            flowOf(items.filter { it.ownerUserId == userId && it.ownerSessionId == sessionId })
+        override suspend fun getPendingSyncItemsList(userId: String, sessionId: String): List<SyncQueueEntity> =
+            items.filter { it.ownerUserId == userId && it.ownerSessionId == sessionId }
+        override suspend fun insertSyncItem(item: SyncQueueEntity) { items.add(item) }
+        override suspend fun deleteSyncItem(id: String) { items.removeAll { it.id == id } }
+        override suspend fun clearAll() { items.clear() }
+    }
+
+    private class MutableSessionStore(
+        private var uid: String,
+        private var sid: String,
+        private var jwt: String
+    ) : RestSessionStore {
+        fun switch(userId: String, sessionId: String, token: String) {
+            uid = userId; sid = sessionId; jwt = token
+        }
+        override fun saveSession(token: String, organizationId: String?) { jwt = token }
+        override fun getSessionToken(): String = jwt
+        override fun getActiveOrganizationId(): String? = null
+        override fun updateActiveOrganizationId(organizationId: String?) {}
+        override fun generateAndSaveSessionId(): String = sid
+        override fun getSessionId(): String = sid
+        override fun clearSession() {}
+    }
+
+    private class MutableSecurityManager(var userId: String) : SecurityManager {
+        override fun putEncryptedString(key: String, value: String) {}
+        override fun getEncryptedString(key: String, defaultValue: String?): String? =
+            if (key == "user_id") userId else defaultValue
+        override fun removeKey(key: String) {}
+        override fun clearAll() {}
+    }
+
+    private class NoopCourseDao : CourseDao {
+        override fun getAllCourses(): Flow<List<CourseEntity>> = flowOf(emptyList())
+        override fun getCoursesForSchool(schoolId: String): Flow<List<CourseEntity>> = flowOf(emptyList())
+        override suspend fun getAllCoursesList(): List<CourseEntity> = emptyList()
+        override fun getCourseById(id: String): Flow<CourseEntity?> = flowOf(null)
+        override suspend fun insertCourse(course: CourseEntity) {}
+        override suspend fun insertCourses(courses: List<CourseEntity>) {}
+        override suspend fun deleteCourseById(id: String) {}
+        override suspend fun updateEnrollmentStatus(id: String, isEnrolled: Boolean) {}
+        override suspend fun updateBookmarkStatus(id: String, isBookmarked: Boolean) {}
+        override suspend fun updateDownloadStatus(id: String, isDownloaded: Boolean) {}
+        override suspend fun updateCourseProgress(id: String, progressPercent: Float) {}
+    }
+
+    private open class StubRtiqaApiService : RtiqaApiService {
+        override suspend fun login(request: LoginRequestDto): Response<AuthResponseDto> = error("unused")
+        override suspend fun register(request: RegisterRequestDto): Response<AuthResponseDto> = error("unused")
+        override suspend fun getUserProfile(): Response<NetworkUserDto> = error("unused")
+        override suspend fun getCourses(category: String?): Response<List<NetworkCourseDto>> = Response.success(emptyList())
+        override suspend fun getCourse(courseId: String): Response<NetworkCourseDto> = error("unused")
+        override suspend fun getCourseLessons(courseId: String): Response<List<NetworkLessonDto>> = Response.success(emptyList())
+        override suspend fun getLesson(courseId: String, lessonId: String): Response<NetworkLessonDto> = error("unused")
+        override suspend fun completeLesson(courseId: String, lessonId: String): Response<LessonCompletionResponseDto> = error("unused")
+        override suspend fun updateLessonProgress(courseId: String, lessonId: String, request: LessonProgressRequestDto): Response<LessonProgressResponseDto> = error("unused")
+        override suspend fun syncOfflineData(payload: NetworkSyncPayloadDto): Response<NetworkSyncResponseDto> = error("unused")
+        override suspend fun updateChildSafety(dto: NetworkChildSafetyDto): Response<NetworkChildSafetyDto> = error("unused")
+        override suspend fun exportUserData(): Response<NetworkUserDataExportDto> = error("unused")
+        override suspend fun deleteUserAccount(): Response<NetworkDeleteAccountResponseDto> = error("unused")
+        override suspend fun generateAiGuidance(request: NetworkAiGenerateRequest): Response<NetworkAiGenerateResponse> = error("unused")
+        override suspend fun getClassGradebook(classId: String): Response<ClassGradebookDto> = error("unused")
+        override suspend fun getAcademicClasses(): Response<List<AcademicClassDto>> = error("unused")
+        override suspend fun getTournaments(scope: String?, category: String?, status: String?): Response<List<NetworkTournamentDto>> = error("unused")
+        override suspend fun getTournament(tournamentId: String): Response<NetworkTournamentDto> = error("unused")
+        override suspend fun getTournamentQuestions(tournamentId: String): Response<List<NetworkTournamentQuestionDto>> = error("unused")
+        override suspend fun registerForTournament(tournamentId: String): Response<NetworkTournamentRegisterResponseDto> = error("unused")
+        override suspend fun submitTournamentAnswers(tournamentId: String, request: NetworkTournamentSubmitRequestDto): Response<NetworkTournamentSubmitResponseDto> = error("unused")
+        override suspend fun getTournamentLeaderboard(tournamentId: String): Response<NetworkTournamentLeaderboardDto> = error("unused")
+        override suspend fun getTournamentCertificate(tournamentId: String): Response<NetworkTournamentCertificateDto> = error("unused")
+        override suspend fun getTournamentStages(tournamentId: String): Response<List<NetworkTournamentStageDto>> = error("unused")
+        override suspend fun registerTeam(tournamentId: String, request: NetworkTeamRegistrationRequestDto): Response<NetworkTeamRegistrationResponseDto> = error("unused")
+        override suspend fun getLearningPaths(discipline: String?): Response<List<NetworkLearningPathDto>> = error("unused")
+        override suspend fun getSmartRecommendations(): Response<List<NetworkLearningRecommendationDto>> = error("unused")
+        override suspend fun getUserSkillsMastery(): Response<List<NetworkSkillMasteryDto>> = error("unused")
+        override suspend fun toggleCourseBookmark(courseId: String): Response<NetworkBookmarkActionResponseDto> = error("unused")
+        override suspend fun saveLearningResume(courseId: String, request: NetworkSaveResumeRequestDto): Response<Map<String, Boolean>> = error("unused")
+        override suspend fun getLearningResume(courseId: String): Response<NetworkLearningResumeDto> = error("unused")
+        override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> = error("unused")
+        override suspend fun getGameRecords(limit: Int): Response<NetworkGameHistoryResponseDto> = error("unused")
+    }
+}

@@ -1,5 +1,9 @@
 steps:
-  # STEP 1: Build the Docker image
+  - id: test-and-package
+    name: 'eclipse-temurin:21-jdk'
+    entrypoint: bash
+    args: ['gradlew', '-p', 'deploy/ktor-starter', 'test', 'installDist', '--no-daemon']
+
   - name: 'gcr.io/cloud-builders/docker'
     args:
       - 'build'
@@ -7,7 +11,7 @@ steps:
       - 'asia-south1-docker.pkg.dev/gen-lang-client-0307115404/rtiqa/rtiqa-ktor-api:$COMMIT_SHA'
       - '-f'
       - 'deploy/ktor-starter/Dockerfile'
-      - '.'
+      - 'deploy/ktor-starter/build/install/ktor-starter'
 
   # STEP 2: Push the Docker image to Artifact Registry
   - name: 'gcr.io/cloud-builders/docker'
@@ -23,9 +27,19 @@ steps:
       - 'deploy'
       - 'rtiqa-ktor-api'
       - '--image=asia-south1-docker.pkg.dev/gen-lang-client-0307115404/rtiqa/rtiqa-ktor-api:$COMMIT_SHA'
+      - '--project=gen-lang-client-0307115404'
       - '--region=asia-south1'
-      - '--service-account=rtiqa-cloud-run-runtime@gen-lang-client-0307115404.iam.gserviceaccount.com'
-      - '--set-secrets=SUPABASE_URL=SUPABASE_URL:1,SUPABASE_PUBLISHABLE_KEY=SUPABASE_PUBLISHABLE_KEY:1,DATABASE_URL=DATABASE_URL:1,DATABASE_USER=DATABASE_USER:1,DATABASE_PASSWORD=DATABASE_PASSWORD:2'
+      - '--no-traffic'
+      - '--concurrency=8'
+      - '--timeout=30s'
+      - '--labels=component=global-android,commit=$SHORT_SHA'
+      - '--service-account=rtiqa-android-runtime@gen-lang-client-0307115404.iam.gserviceaccount.com'
+      - '--port=8080'
+      - '--min-instances=0'
+      - '--max-instances=3'
+      - '--set-env-vars=KTOR_ENV=production,DB_MAX_POOL_SIZE=2,DB_MIN_IDLE=0,DB_CONNECTION_TIMEOUT_MS=4000'
+      - '--startup-probe=httpGet.path=/health,httpGet.port=8080,initialDelaySeconds=0,timeoutSeconds=6,periodSeconds=10,failureThreshold=12'
+      - '--set-secrets=SUPABASE_URL=RTIQA_ANDROID_SUPABASE_URL:1,SUPABASE_PUBLISHABLE_KEY=RTIQA_ANDROID_SUPABASE_PUBLISHABLE_KEY:1,DATABASE_URL=RTIQA_ANDROID_DATABASE_URL:1,DATABASE_USER=RTIQA_ANDROID_DATABASE_USER:1,DATABASE_PASSWORD=RTIQA_ANDROID_DATABASE_PASSWORD:1'
 
 options:
   logging: CLOUD_LOGGING_ONLY

@@ -8,13 +8,15 @@ import com.rtiqa.backend.gradebook.gradebookRoutes
 import com.rtiqa.backend.config.DatabaseConfig
 import com.rtiqa.backend.config.SupabaseConfig
 import com.rtiqa.backend.database.DatabaseFactory
+import com.rtiqa.backend.sync.userSyncRoutes
+import com.rtiqa.backend.tournaments.tournamentRoutes
+import com.rtiqa.backend.games.gameSyncRoutes
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.plugins.contentnegotiation.*
-import io.ktor.server.plugins.cors.routing.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.http.*
 import kotlinx.serialization.Serializable
@@ -51,23 +53,23 @@ fun Application.module() {
     
     install(ContentNegotiation) {
         json(Json {
-            prettyPrint = true
-            isLenient = true
+            prettyPrint = false
+            isLenient = false
             ignoreUnknownKeys = true
+            encodeDefaults = true
         })
     }
     
-    install(CORS) {
-        anyHost()
-    }
-    
-    configureSecurity(supabaseConfig)
+
+    val verifier = configureSecurity(supabaseConfig)
+    environment.monitor.subscribe(ApplicationStopped) { authClient.close() }
     
     val environmentName = System.getenv("KTOR_ENV") ?: "development"
     val authProvider = System.getenv("AUTH_PROVIDER_NAME") ?: "Supabase Auth"
-    val dbProvider = System.getenv("DB_PROVIDER_NAME") ?: "Supabase PostgreSQL 15 + pgvector"
+    val dbProvider = System.getenv("DB_PROVIDER_NAME") ?: "PostgreSQL"
 
     routing {
+        get("/live") { call.respondText("OK") }
         get("/health") {
             val dbHealthy = DatabaseFactory.checkHealth()
             val statusStr = if (dbHealthy) "UP" else "DEGRADED"
@@ -93,8 +95,11 @@ fun Application.module() {
             ))
         }
         
-        authRoutes(authClient)
-        courseRoutes()
+        authRoutes(authClient, DatabaseFactory::startSession) { com.rtiqa.backend.auth.validateSessionGrant(verifier, it) }
+        courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
+        userSyncRoutes()
+        gameSyncRoutes()
+        tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
     }
 }

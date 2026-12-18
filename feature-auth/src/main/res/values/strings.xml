@@ -16,7 +16,25 @@
     <string name="confirm_password">Confirm Password</string>
     <string name="already_have_account">Already have an account?</string>
     <string name="reset_password">Reset Password</string>
-    <string name="reset_password_instruction">Enter your email and we will send you a password reset link</string>
-    <string name="send_reset_link">Send Reset Link</string>
     <string name="back">Back</string>
+    <string name="reset_password_instruction">Request an email code, then enter it and a new password of 12 or more characters.</string>
+    <string name="send_reset_link">Send code</string>
+    <string name="recovery_code">Email code</string>
+    <string name="recovery_confirm">Change password</string>
+    <string name="recovery_failed">Check the code and password or request a new code.</string>
+    <string name="recovery_sent">If the account exists, check your email for a code.</string>
+    <string name="confirm_title">Confirm your email</string>
+    <string name="confirm_hint">Open the link in your email, then return here to sign in. If you received a code instead, enter it below.</string>
+    <string name="resend">Resend confirmation</string>
+    <string name="resend_info">If this address needs confirmation, check your inbox and spam folder.</string>
+    <string name="invalid_code">Check your email address and code or request a new code.</string>
+    <string name="confirmed">Email confirmed. Sign in with your password.</string>
+    <string name="auth_invalid">Check the details you entered.</string>
+    <string name="auth_credentials">Check your email and password. If you just registered, confirm your email first.</string>
+    <string name="auth_pending">Confirm your email before signing in.</string>
+    <string name="auth_wait">Too many attempts. Please wait before trying again.</string>
+    <string name="auth_down">Could not reach the service. Try again later.</string>
+    <string name="password_policy">Use at least 12 characters with letters and numbers, up to 72 UTF-8 bytes.</string>
+    <string name="mismatch">Passwords do not match.</string>
+    <string name="recovery_done">Password changed. Sign in again.</string>
 </resources>

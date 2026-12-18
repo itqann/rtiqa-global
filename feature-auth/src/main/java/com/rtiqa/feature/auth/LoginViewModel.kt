@@ -3,14 +3,11 @@ package com.rtiqa.feature.auth
 import androidx.lifecycle.viewModelScope
 import com.rtiqa.core.domain.result.RtiqaResult
 import com.rtiqa.core.domain.usecase.LoginUseCase
-import com.rtiqa.core.domain.usecase.ObserveUserSessionUseCase
 import com.rtiqa.core.domain.usecase.ResetPasswordUseCase
 import com.rtiqa.core.ui.base.BaseViewModel
 import com.rtiqa.core.ui.base.ViewUiAction
 import com.rtiqa.core.ui.base.ViewUiEvent
 import com.rtiqa.core.ui.base.ViewUiState
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 data class LoginUiState(
@@ -21,11 +18,15 @@ data class LoginUiState(
     val emailError: String? = null,
     val passwordError: String? = null,
     val isOfflineMode: Boolean = false
-) : ViewUiState
+) : ViewUiState {
+    override fun toString() = "LoginUiState(redacted)"
+}
 
 sealed interface LoginUiAction : ViewUiAction {
     data class EmailChanged(val email: String) : LoginUiAction
-    data class PasswordChanged(val password: String) : LoginUiAction
+    data class PasswordChanged(val password: String) : LoginUiAction {
+        override fun toString() = "PasswordChanged(redacted)"
+    }
     object SubmitLogin : LoginUiAction
     object RequestPasswordReset : LoginUiAction
     object ClearError : LoginUiAction
@@ -38,21 +39,11 @@ sealed interface LoginUiEvent : ViewUiEvent {
 
 class LoginViewModel(
     private val loginUseCase: LoginUseCase,
-    private val observeUserSessionUseCase: ObserveUserSessionUseCase,
     private val resetPasswordUseCase: ResetPasswordUseCase? = null
 ) : BaseViewModel<LoginUiState, LoginUiAction, LoginUiEvent>(LoginUiState()) {
 
-    init {
-        observeUserSessionUseCase()
-            .onEach { profile ->
-                if (profile != null) {
-                    sendEvent(LoginUiEvent.NavigateToHome)
-                }
-            }
-            .launchIn(viewModelScope)
-    }
-
     override fun onAction(action: LoginUiAction) {
+        if (currentState.isLoading) return
         when (action) {
             is LoginUiAction.EmailChanged -> {
                 setState { copy(email = action.email, emailError = null, errorMessage = null) }
@@ -75,14 +66,12 @@ class LoginViewModel(
         viewModelScope.launch {
             when (val result = loginUseCase(currentState.email, currentState.password)) {
                 is RtiqaResult.Success -> {
-                    setState { copy(isLoading = false) }
-                    sendEvent(LoginUiEvent.ShowMessage("مرحباً بك مجدداً، ${result.data.name}!"))
+                    setState { copy(isLoading = false, password = "") }
                     sendEvent(LoginUiEvent.NavigateToHome)
                 }
                 is RtiqaResult.Error -> {
                     val msg = result.error.message
                     setState { copy(isLoading = false, errorMessage = msg) }
-                    sendEvent(LoginUiEvent.ShowMessage(msg))
                 }
                 is RtiqaResult.Loading -> {
                     setState { copy(isLoading = true) }
@@ -92,6 +81,7 @@ class LoginViewModel(
     }
 
     private fun requestPasswordReset() {
+        if (currentState.isLoading) return
         if (currentState.email.isBlank()) {
             setState { copy(emailError = "يرجى إدخال البريد الإلكتروني لإعادة تعيين كلمة المرور.") }
             return
@@ -104,12 +94,11 @@ class LoginViewModel(
                 when (val result = useCase(currentState.email)) {
                     is RtiqaResult.Success -> {
                         setState { copy(isLoading = false) }
-                        sendEvent(LoginUiEvent.ShowMessage("تم إرسال رابط إعادة تعيين كلمة المرور إلى ${currentState.email}"))
+                        sendEvent(LoginUiEvent.ShowMessage("RECOVERY_REQUESTED"))
                     }
                     is RtiqaResult.Error -> {
                         val msg = result.error.message
                         setState { copy(isLoading = false, errorMessage = msg) }
-                        sendEvent(LoginUiEvent.ShowMessage(msg))
                     }
                     is RtiqaResult.Loading -> {
                         setState { copy(isLoading = true) }
@@ -117,7 +106,7 @@ class LoginViewModel(
                 }
             } else {
                 setState { copy(isLoading = false) }
-                sendEvent(LoginUiEvent.ShowMessage("تم تقديم طلب إعادة تعيين كلمة المرور لـ ${currentState.email}"))
+                sendEvent(LoginUiEvent.ShowMessage("RECOVERY_UNAVAILABLE"))
             }
         }
     }

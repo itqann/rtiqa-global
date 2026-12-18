@@ -68,7 +68,11 @@ class CourseNetworkIntegrationTest {
             courseStateFlow.value = courseStateFlow.value.filter { it.id != id }
         }
         override suspend fun updateEnrollmentStatus(id: String, isEnrolled: Boolean) {}
-        override suspend fun updateBookmarkStatus(id: String, isBookmarked: Boolean) {}
+        override suspend fun updateBookmarkStatus(id: String, isBookmarked: Boolean) {
+            courseStateFlow.value = courseStateFlow.value.map {
+                if (it.id == id) it.copy(isBookmarked = isBookmarked) else it
+            }
+        }
         override suspend fun updateDownloadStatus(id: String, isDownloaded: Boolean) {}
         override suspend fun updateCourseProgress(id: String, progressPercent: Float) {
             courseStateFlow.value = courseStateFlow.value.map {
@@ -759,6 +763,18 @@ class CourseNetworkIntegrationTest {
     }
 
     @Test
+    fun updateLessonProgress_rejectedPartialDoesNotCompleteOrQueue() = runTest {
+        mockWebServer.enqueue(MockResponse().setResponseCode(403))
+        val repository = CourseRepositoryImpl(courseDao = fakeCourseDao, lessonDao = fakeLessonDao, apiService = apiService)
+        val result = repository.updateLessonProgress("denied", "course", 25f)
+        val body = mockWebServer.takeRequest().body.readUtf8()
+        assertTrue(body.contains(""""fraction":0.25"""))
+        assertTrue(body.contains(""""completed":false"""))
+        assertTrue(result is com.rtiqa.core.domain.result.RtiqaResult.Error)
+        assertTrue(fakeLessonDao.getLessonById("denied") == null)
+    }
+
+    @Test
     fun updateLessonProgress_callsEndpoint_withCompletedAndScore_andUpdatesRoom() = runTest {
         fakeCourseDao.insertCourse(
             CourseEntity(
@@ -1341,5 +1357,44 @@ class CourseNetworkIntegrationTest {
         assertNotNull(stored)
         assertEquals("school_al_noor_999", stored?.schoolId)
         assertEquals("https://example.com/audio/al_noor_intro.mp3", stored?.audioUrl)
+    }
+
+    @Test
+    fun toggleBookmark_syncsWithBackendAndUpdatesRoom() = runTest {
+        fakeCourseDao.insertCourse(
+            CourseEntity(
+                id = "c_bm_1",
+                title = "Course Bookmark Test",
+                description = "Desc",
+                category = "AI",
+                totalLessons = 3,
+                durationMinutes = 30,
+                iconUrl = null,
+                isDownloaded = false,
+                progressPercent = 0f,
+                isBookmarked = false
+            )
+        )
+
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"success":true,"courseId":"c_bm_1","isBookmarked":true,"message":"Bookmarked"}""")
+                .addHeader("Content-Type", "application/json")
+        )
+
+        val repository = CourseRepositoryImpl(
+            courseDao = fakeCourseDao,
+            lessonDao = fakeLessonDao,
+            apiService = apiService
+        )
+
+        val result = repository.toggleBookmark("c_bm_1", true)
+        assertTrue(result is com.rtiqa.core.domain.result.RtiqaResult.Success)
+
+        val req = mockWebServer.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/courses/c_bm_1/bookmark", req.path)
+        assertEquals(true, fakeCourseDao.courseStateFlow.value.find { it.id == "c_bm_1" }?.isBookmarked)
     }
 }

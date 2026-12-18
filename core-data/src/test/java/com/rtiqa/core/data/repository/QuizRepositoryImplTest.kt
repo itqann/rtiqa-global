@@ -138,7 +138,89 @@ class FakeRtiqaApiService : RtiqaApiService {
     override suspend fun syncOfflineData(payload: NetworkSyncPayloadDto): Response<NetworkSyncResponseDto> = throw NotImplementedError()
     override suspend fun getClassGradebook(classId: String): Response<ClassGradebookDto> = throw NotImplementedError()
     override suspend fun getAcademicClasses(): Response<List<AcademicClassDto>> = throw NotImplementedError()
+    override suspend fun updateChildSafety(dto: com.rtiqa.core.network.api.NetworkChildSafetyDto): Response<com.rtiqa.core.network.api.NetworkChildSafetyDto> =
+        error("Unexpected API call: updateChildSafety")
+
+    override suspend fun exportUserData(): Response<com.rtiqa.core.network.api.NetworkUserDataExportDto> =
+        error("Unexpected API call: exportUserData")
+
+    override suspend fun deleteUserAccount(): Response<com.rtiqa.core.network.api.NetworkDeleteAccountResponseDto> =
+        error("Unexpected API call: deleteUserAccount")
+
+    override suspend fun generateAiGuidance(request: com.rtiqa.core.network.api.NetworkAiGenerateRequest): Response<com.rtiqa.core.network.api.NetworkAiGenerateResponse> =
+        error("Unexpected API call: generateAiGuidance")
+
+    override suspend fun getTournaments(scope: String?, category: String?, status: String?): Response<List<com.rtiqa.core.network.api.NetworkTournamentDto>> =
+        error("Unexpected API call: getTournaments")
+
+    override suspend fun getTournament(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentDto> =
+        error("Unexpected API call: getTournament")
+
+    override suspend fun getTournamentQuestions(tournamentId: String): Response<List<com.rtiqa.core.network.api.NetworkTournamentQuestionDto>> =
+        error("Unexpected API call: getTournamentQuestions")
+
+    override suspend fun registerForTournament(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentRegisterResponseDto> =
+        error("Unexpected API call: registerForTournament")
+
+    override suspend fun submitTournamentAnswers(tournamentId: String, request: com.rtiqa.core.network.api.NetworkTournamentSubmitRequestDto): Response<com.rtiqa.core.network.api.NetworkTournamentSubmitResponseDto> =
+        error("Unexpected API call: submitTournamentAnswers")
+
+    override suspend fun getTournamentLeaderboard(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentLeaderboardDto> =
+        error("Unexpected API call: getTournamentLeaderboard")
+
+    override suspend fun getTournamentCertificate(tournamentId: String): Response<com.rtiqa.core.network.api.NetworkTournamentCertificateDto> =
+        error("Unexpected API call: getTournamentCertificate")
+
+    override suspend fun getTournamentStages(tournamentId: String): Response<List<com.rtiqa.core.network.api.NetworkTournamentStageDto>> =
+        Response.success(emptyList())
+
+    override suspend fun registerTeam(tournamentId: String, request: com.rtiqa.core.network.api.NetworkTeamRegistrationRequestDto): Response<com.rtiqa.core.network.api.NetworkTeamRegistrationResponseDto> =
+        Response.success(com.rtiqa.core.network.api.NetworkTeamRegistrationResponseDto(true, "team-1", request.teamName, "Registered"))
+
+    override suspend fun getLearningPaths(discipline: String?): Response<List<com.rtiqa.core.network.api.NetworkLearningPathDto>> =
+        Response.success(emptyList())
+
+    override suspend fun getSmartRecommendations(): Response<List<com.rtiqa.core.network.api.NetworkLearningRecommendationDto>> =
+        Response.success(emptyList())
+
+    override suspend fun getUserSkillsMastery(): Response<List<com.rtiqa.core.network.api.NetworkSkillMasteryDto>> =
+        Response.success(emptyList())
+
+    override suspend fun toggleCourseBookmark(courseId: String): Response<com.rtiqa.core.network.api.NetworkBookmarkActionResponseDto> =
+        Response.success(com.rtiqa.core.network.api.NetworkBookmarkActionResponseDto(true, courseId, true, "Success"))
+
+    override suspend fun saveLearningResume(courseId: String, request: com.rtiqa.core.network.api.NetworkSaveResumeRequestDto): Response<Map<String, Boolean>> =
+        Response.success(mapOf("success" to true))
+
+    override suspend fun getLearningResume(courseId: String): Response<com.rtiqa.core.network.api.NetworkLearningResumeDto> =
+        Response.success(com.rtiqa.core.network.api.NetworkLearningResumeDto(courseId, "Course", "lesson-1", "Lesson 1", 0, 0f, 0L))
+
+    override suspend fun syncGameRecords(request: com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto): Response<com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto> =
+        Response.success(
+            com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto(
+                success = true,
+                results = emptyList(),
+                totalXp = 0,
+                totalCoins = 0,
+                todayGameXp = 0,
+                syncedAt = 0L
+            )
+        )
+
+    override suspend fun getGameRecords(limit: Int): Response<com.rtiqa.core.network.api.NetworkGameHistoryResponseDto> =
+        Response.success(
+            com.rtiqa.core.network.api.NetworkGameHistoryResponseDto(
+                totalXp = 0,
+                totalCoins = 0,
+                todayGameXp = 0,
+                totalRounds = 0,
+                streakDays = 0,
+                statsByGame = emptyList(),
+                records = emptyList()
+            )
+        )
 }
+
 
 class QuizRepositoryImplTest {
 

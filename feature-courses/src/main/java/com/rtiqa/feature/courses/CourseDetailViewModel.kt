@@ -72,9 +72,9 @@ class CourseDetailViewModel(
             val computedProgress = if (course != null && lessons.isNotEmpty()) {
                 val completedCount = lessons.count { it.isCompleted }
                 val calculated = completedCount.toFloat() / lessons.size.toFloat()
-                maxOf(course.progressPercent, calculated)
+                maxOf(course.normalizedProgress(), calculated)
             } else {
-                course?.progressPercent ?: 0f
+                course?.normalizedProgress() ?: 0f
             }
             val effectiveCourse = course?.copy(progressPercent = computedProgress)
             setState {

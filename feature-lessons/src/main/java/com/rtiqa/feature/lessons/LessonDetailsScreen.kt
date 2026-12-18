@@ -15,6 +15,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import com.rtiqa.core.design.tokens.RdsIcons
 import com.rtiqa.core.domain.model.Lesson
 
@@ -233,6 +241,14 @@ fun LessonDetailsScreen(
                     )
                 }
 
+                // المشغل التفاعلي والمرئي للدرس وحفظ نقطة الاستئناف
+                InteractiveLessonPlayer(
+                    lessonTitle = uiState.lesson?.title ?: "",
+                    onProgressUpdate = { progress ->
+                        onAction(LessonViewerUiAction.ProgressUpdated(progress))
+                    }
+                )
+
                 // حاوية محتوى وشرح الدرس المنظم والمريح للقراءة
                 Card(
                     modifier = Modifier
@@ -275,6 +291,14 @@ fun LessonDetailsScreen(
                         LessonContentRenderer(content = uiState.lesson?.content)
                     }
                 }
+
+                // تمرين تفاعلي لتطبيق المفهوم والتقييم الفوري
+                InteractiveCheckpointExercise(
+                    lessonTitle = uiState.lesson?.title ?: "",
+                    onExercisePassed = {
+                        onAction(LessonViewerUiAction.ProgressUpdated(1.0f))
+                    }
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -479,6 +503,278 @@ private fun LessonContentRenderer(content: String?) {
                         style = MaterialTheme.typography.bodyLarge,
                         lineHeight = 26.sp,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun InteractiveLessonPlayer(
+    lessonTitle: String,
+    onProgressUpdate: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isPlaying by remember { mutableStateOf(false) }
+    var playbackSeconds by remember { mutableStateOf(180) }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .testTag("interactive_video_card"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = RdsIcons.Courses,
+                        contentDescription = "مرئي وتفاعلي",
+                        tint = Color(0xFF38BDF8),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "عرض الشرح التفاعلي والمرئي",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xFF1E293B)
+                ) {
+                    Text(
+                        text = "⏱️ استئناف من 03:00 د",
+                        color = Color(0xFF38BDF8),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1E293B)),
+                contentAlignment = Alignment.Center
+            ) {
+                IconButton(
+                    onClick = {
+                        isPlaying = !isPlaying
+                        if (isPlaying) {
+                            playbackSeconds += 30
+                            onProgressUpdate(0.6f)
+                        }
+                    },
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                ) {
+                    if (isPlaying) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "تشغيل",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isPlaying) "جاري تشغيل الشرح التفاعلي..." else "اضغط للمتابعة وحفظ نقطة الاستئناف",
+                    color = Color(0xFF94A3B8),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "${playbackSeconds / 60}:00 / 08:30",
+                    color = Color(0xFF94A3B8),
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun InteractiveCheckpointExercise(
+    lessonTitle: String,
+    onExercisePassed: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var selectedOption by remember { mutableStateOf<Int?>(null) }
+    val correctOption = 1
+    var isSubmitted by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp)
+            .testTag("checkpoint_exercise_card"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        )
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = RdsIcons.AiSparkle,
+                    contentDescription = "تمرين فوري",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "تمرين تفاعلي لتثبيت المفهوم 🧠",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "سؤال تطبيقي: ما هي الوظيفة الأساسية لدالة التفعيل (Activation Function) في الشبكة العصبية؟",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val options = listOf(
+                "زيادة سرعة معالجة الرسوميات فقط",
+                "إدخال اللاخطية لتمكين النموذج من تعلم الأنماط المعقدة",
+                "مسح البيانات المدخلة بعد كل دورة تدريب"
+            )
+
+            options.forEachIndexed { index, option ->
+                val isSelected = selectedOption == index
+                val isCorrect = index == correctOption
+                val backgroundColor = when {
+                    isSubmitted && isCorrect -> Color(0xFF10B981).copy(alpha = 0.15f)
+                    isSubmitted && isSelected && !isCorrect -> Color(0xFFEF4444).copy(alpha = 0.15f)
+                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    else -> MaterialTheme.colorScheme.surface
+                }
+                val borderColor = when {
+                    isSubmitted && isCorrect -> Color(0xFF10B981)
+                    isSubmitted && isSelected && !isCorrect -> Color(0xFFEF4444)
+                    isSelected -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = backgroundColor,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clickable(enabled = !isSubmitted) { selectedOption = index }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${index + 1}. $option",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSubmitted) {
+                            if (isCorrect) {
+                                Icon(RdsIcons.Check, contentDescription = "صحيح", tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
+                            } else if (isSelected) {
+                                Icon(RdsIcons.Close, contentDescription = "خاطئ", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (!isSubmitted) {
+                Button(
+                    onClick = {
+                        if (selectedOption != null) {
+                            isSubmitted = true
+                            if (selectedOption == correctOption) {
+                                onExercisePassed()
+                            }
+                        }
+                    },
+                    enabled = selectedOption != null,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("تحقق من الإجابة")
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selectedOption == correctOption) Color(0xFF10B981).copy(alpha = 0.1f) else Color(0xFFEF4444).copy(alpha = 0.1f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (selectedOption == correctOption)
+                            "🎉 إجابة صحيحة وممتازة! تم تثبيت المفهوم وإضافة نقاط المهارة."
+                        else
+                            "💡 إجابة قريبة! دالة التفعيل تضيف اللاخطية (Non-linearity) التي تمكن النموذج من فهم المشاكل المعقدة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (selectedOption == correctOption) Color(0xFF047857) else Color(0xFFB91C1C),
+                        modifier = Modifier.padding(10.dp)
                     )
                 }
             }

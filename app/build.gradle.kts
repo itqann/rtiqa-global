@@ -5,30 +5,37 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
-  alias(libs.plugins.secrets)
   
 }
 
 android {
   namespace = "com.rtiqa.mobile"
+  if (providers.gradleProperty("phoneTest").orNull == "true") testBuildType = "staging"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
     applicationId = "com.aistudio.rtiqa.edu"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = System.getenv("RTIQA_VERSION_CODE")?.toInt()?.also { require(it in 1..2100000000) } ?: 1
+    versionName = System.getenv("RTIQA_VERSION_NAME")?.removePrefix("v") ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   signingConfigs {
+    getByName("debug") {
+      // Preserve existing local debug installations; clean CI uses AGP's default key.
+      val localDebugKeystore = rootProject.file("debug.keystore")
+      if (localDebugKeystore.isFile) {
+        storeFile = localDebugKeystore
+      }
+    }
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
   }
@@ -42,6 +49,7 @@ android {
     }
     create("staging") {
       initWith(getByName("debug"))
+      isDebuggable = false
       applicationIdSuffix = ".staging"
       versionNameSuffix = "-staging"
       matchingFallbacks.add("debug")
@@ -57,15 +65,6 @@ android {
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
-
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-}
-
-
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

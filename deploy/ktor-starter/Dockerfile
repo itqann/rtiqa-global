@@ -1,27 +1,14 @@
-# Stage 1: Build the application
-FROM gradle:8.10.2-jdk21 AS builder
-USER root
+# Context: Gradle installDist. src/dist/certs is part of this distribution.
+FROM eclipse-temurin:21-jre
 WORKDIR /app
-
-# Copy the deploy/ktor-starter project files
-COPY deploy/ktor-starter/settings.gradle.kts ./
-COPY deploy/ktor-starter/build.gradle.kts ./
-COPY deploy/ktor-starter/src ./src
-
-# Build the application
-RUN gradle installDist -x test --no-daemon
-
-# Stage 2: Create the runtime image
-FROM eclipse-temurin:21-jre AS runtime
-WORKDIR /app
-
-# Create a non-root user
-RUN useradd -m appuser && chown -R appuser /app
-USER appuser
-
-# Copy the installed application
-COPY --from=builder /app/build/install/ktor-starter ./
-
-# Cloud Run provides the PORT environment variable
-# ApplicationKt prefers PORT over KTOR_PORT
+COPY certs/supabase-roots.crt ./certs/
+# Keep private roots local to pgJDBC. Never extend JVM trust for Auth or other HTTPS clients.
+RUN echo "6ecd239038a7db063a6619b71742372ecfe06c0b0ec12a9993fee4445bf0d4d6  certs/supabase-roots.crt" | sha256sum -c - \
+    && test -s /etc/ssl/certs/ca-certificates.crt \
+    && cat /etc/ssl/certs/ca-certificates.crt certs/supabase-roots.crt > certs/postgresql.crt \
+    && chmod 0555 certs && chmod 0444 certs/*.crt
+COPY lib/ ./lib/
+COPY bin/ ./bin/
+RUN chmod -R a+rX lib bin && chmod 755 bin/ktor-starter
+USER 10001:10001
 ENTRYPOINT ["./bin/ktor-starter"]

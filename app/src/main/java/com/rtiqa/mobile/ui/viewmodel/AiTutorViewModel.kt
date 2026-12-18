@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 data class ChatMessage(
     val id: String,
@@ -21,15 +22,18 @@ class AiTutorViewModel(
     private val aiRepository: AiRepository = AiRepository()
 ) : ViewModel() {
 
-    private val _messages = MutableStateFlow<List<ChatMessage>>(
-        listOf(
-            ChatMessage(
-                id = "1",
-                sender = ChatMessage.Sender.AI,
-                text = "مرحباً بك في المعلم الذكي لمنصة رتقاء! 👋\n\nأنا هنا لمساعدتك في تبسيط مفاهيم الذكاء الاصطناعي، والفيزياء، والرياضيات، وهندسة البرمجيات، وإعداد خطط الدراسة، والإجابة عن تساؤلاتك أوفلاين أو أونلاين. كيف يمكنني مساعدتك في رحلتك التعليمية اليوم؟"
-            )
-        )
-    )
+    private var request: kotlinx.coroutines.Job? = null
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+
+    fun resetConversation(arabic: Boolean) {
+        request?.cancel()
+        _inputText.value = ""
+        _isLoading.value = false
+        _errorMessage.value = null
+        val greeting = if (arabic) "مرحبًا! تتوفر إرشادات محلية. تتطلب الإجابات السحابية تفويضًا من الخادم."
+            else "Welcome! Local study guidance is available. Online answers require server authorization."
+        _messages.value = listOf(ChatMessage("1", ChatMessage.Sender.AI, greeting, if (arabic) "الآن" else "Now"))
+    }
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
     private val _inputText = MutableStateFlow("")
@@ -50,22 +54,22 @@ class AiTutorViewModel(
     }
 
     fun sendMessage(prompt: String = _inputText.value, isArabic: Boolean = true) {
-        if (prompt.isBlank()) return
+        if (prompt.isBlank() || _isLoading.value) return
 
         val userMsg = ChatMessage(
             id = System.currentTimeMillis().toString(),
             sender = ChatMessage.Sender.USER,
-            text = prompt
+            text = prompt, timestamp = if (isArabic) "الآن" else "Now"
         )
         _messages.value = _messages.value + userMsg
         _inputText.value = ""
         _isLoading.value = true
         _errorMessage.value = null
 
-        viewModelScope.launch {
+        request = viewModelScope.launch {
             try {
                 val result = aiRepository.askAiTutor(prompt, isArabic)
-                
+                if (!isActive) return@launch
                 if (result.error != null) {
                     _errorMessage.value = if (isArabic) "فشل الاتصال السحابي. تم تفعيل المحرك المحلي." else "Cloud connection failed. Local engine activated."
                 }
@@ -79,13 +83,15 @@ class AiTutorViewModel(
                 val aiMsg = ChatMessage(
                     id = (System.currentTimeMillis() + 1).toString(),
                     sender = ChatMessage.Sender.AI,
-                    text = finalReply
+                    text = finalReply, timestamp = if (isArabic) "الآن" else "Now"
                 )
                 _messages.value = _messages.value + aiMsg
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _errorMessage.value = if (isArabic) "عذراً، حدث خطأ غير متوقع." else "Sorry, an unexpected error occurred."
             } finally {
-                _isLoading.value = false
+                if (isActive) _isLoading.value = false
             }
         }
     }

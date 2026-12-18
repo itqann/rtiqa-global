@@ -47,17 +47,16 @@ RTIQA uses fast JVM-based local testing for ViewModels, Repositories, DAOs, and 
 
 ## 🔑 Environment Variables & API Keys
 
-RTIQA uses `.env` files and `BuildConfig` injection for API keys (such as Gemini API key).
-
-1. Copy `.env.example` to `.env` in the project root:
-   ```bash
-   cp .env.example .env
-   ```
-2. Open `.env` and set your API key:
-   ```env
-   GEMINI_API_KEY=your_gemini_api_key_here
-   ```
-3. Rebuild the app to update `BuildConfig.GEMINI_API_KEY`.
+Use an installed JDK 17 and the checked-in Gradle wrapper. The build does not provision Java toolchains.
+The Android client uses the reviewed HTTPS origin in `core-network/api-origin.txt`.
+Gradle rejects conflicting `RTIQA_API_ORIGIN` settings. Keep provider credentials on the server.
+Run `python3 -IB deploy/ktor-starter/ops/check_api.py` for a read-only service check.
+The Android connected APK workflow installs a separately identified, non-debuggable staging build on API 35.
+Its instrumentation test checks database readiness and the anonymous 401 via the Android client.
+Download the seven-day artifact and compare the APK SHA-256 with the artifact name. Extract the ZIP
+and install `app-staging.apk`. A new CI signing key may require removing an older staging install,
+which clears local staging data. Keep Play signing material out of this workflow.
+Android does not consume the backend .env file. Local guidance remains available without provider access.
 
 ---
 

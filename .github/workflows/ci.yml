@@ -25,6 +25,10 @@ jobs:
       - name: Validate Gradle Wrapper & Environment
         run: chmod +x gradlew scripts/bootstrap.sh && ./scripts/bootstrap.sh
 
+      - name: Generate Debug Keystore
+        run: |
+          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Run JVM Unit Tests
         run: bash ./gradlew testDebugUnitTest --stacktrace
 
@@ -40,10 +44,11 @@ jobs:
           name: rtiqa-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
+          if-no-files-found: error
 
   backend-build:
     name: Build Ktor Backend Service
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout Code Repository
@@ -56,5 +61,28 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Build Ktor Microservice Gateway
-        run: bash ./gradlew -p deploy/ktor-starter build --stacktrace
+      - name: Check operator safeguards without credentials
+        run: python3 -B deploy/ktor-starter/ops/test_cloud.py
+
+      - name: Ensure native PostgreSQL 17 is available
+        env:
+          CI_RUNNER_KIND: ${{ runner.environment }}
+        run: bash deploy/ktor-starter/ops/install-ci-pg17.sh
+
+      - name: Build Ktor and verify integration, migration, isolation and encrypted recovery
+        run: |
+          bash deploy/ktor-starter/ops/ci-postgres.sh \
+            bash ./gradlew -p deploy/ktor-starter build installDist postgresIntegrationTest --stacktrace
+
+      - name: Verify the production container offline as the application user
+        run: |
+          set -euo pipefail
+          server=deploy/ktor-starter
+          docker build --network=none -t global-ktor:ci -f "$server/Dockerfile" "$server/build/install/ktor-starter"
+          docker run --rm --network=none --entrypoint sh global-ktor:ci -ec '
+            test "$(id -u)" = 10001
+            test -x ./bin/ktor-starter && test -r certs/postgresql.crt
+            test ! -w certs/postgresql.crt
+            test "$(cat /etc/ssl/certs/ca-certificates.crt certs/supabase-roots.crt | sha256sum)" = "$(sha256sum < certs/postgresql.crt)"
+            keytool -printcert -file certs/supabase-roots.crt | grep -F "Supabase Root 2021 CA"
+          '

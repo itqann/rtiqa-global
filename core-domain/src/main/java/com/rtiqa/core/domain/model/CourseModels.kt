@@ -19,12 +19,24 @@ data class Course(
     val level: String = "مبتدئ",
     val titleAr: String? = null,
     val descriptionAr: String? = null,
-    val schoolId: String? = null
+    val schoolId: String? = null,
+    val titleEn: String? = null,
+    val descriptionEn: String? = null,
+    val targetAgeGroup: String = "ALL",
+    val discipline: String = "MATH",
+    val isOfflineDownloadable: Boolean = true
 ) {
+    /**
+     * Normalizes progressPercent across both 0..1 (local) and 0..100 (backend API) scales into 0f..1f.
+     */
+    fun normalizedProgress(): Float =
+        if (progressPercent > 1.0f) (progressPercent / 100f).coerceIn(0f, 1f)
+        else progressPercent.coerceIn(0f, 1f)
+
     /**
      * Business rule: Checks whether the course is 100% completed.
      */
-    fun isFullyCompleted(): Boolean = progressPercent >= 1.0f
+    fun isFullyCompleted(): Boolean = normalizedProgress() >= 1.0f
 
     /**
      * Business rule: Returns formatted display string for estimated duration.
@@ -47,7 +59,38 @@ data class Lesson(
     val order: Int,
     val isCompleted: Boolean = false,
     val audioUrl: String? = null,
-    val schoolId: String? = null
+    val schoolId: String? = null,
+    val titleEn: String? = null,
+    val contentEn: String? = null,
+    val lessonType: String = "INTERACTIVE",
+    val videoUrl: String? = null,
+    val interactivePayloadJson: String? = null,
+    val skillsGained: String? = null,
+    val estimatedMinutes: Int = 15
+)
+
+/**
+ * Domain entity representing the user's resumed learning location.
+ */
+data class LearningResume(
+    val courseId: String,
+    val courseTitle: String,
+    val lastLessonId: String,
+    val lastLessonTitle: String,
+    val lastPositionSeconds: Int,
+    val progressPercent: Float,
+    val updatedAt: Long
+)
+
+/**
+ * Domain entity representing skill and competency mastery progress.
+ */
+data class SkillMastery(
+    val skillCode: String,
+    val skillNameAr: String,
+    val skillNameEn: String,
+    val discipline: String,
+    val masteryScore: Int
 )
 
 /**

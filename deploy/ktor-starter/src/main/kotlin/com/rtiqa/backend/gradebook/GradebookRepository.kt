@@ -37,7 +37,7 @@ class GradebookRepository {
                 p.name AS display_name,
                 cs.student_number AS student_number
             FROM class_students cs
-            JOIN profiles p ON p.id = cs.student_id
+            JOIN roster_names p ON p.id = cs.student_id
             WHERE cs.class_id = ?
             ORDER BY p.name ASC, p.id ASC
         """.trimIndent()

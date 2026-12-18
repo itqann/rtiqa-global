@@ -69,6 +69,9 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Verify direct distribution safeguards without credentials
+        run: python3 -B -m unittest discover -s scripts -p test_direct_release.py
+
       - name: Check operator safeguards without credentials
         run: python3 -B deploy/ktor-starter/ops/test_cloud.py
 

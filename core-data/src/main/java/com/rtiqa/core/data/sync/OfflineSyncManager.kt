@@ -352,9 +352,9 @@ class OfflineSyncManager(
                         }
                     }
                     // Retire exact legacy duplicates only after the same math session was acknowledged.
-                    gamePairs.filter { (_, game) -> game.gameType == "MATH_SPEED" &&
+                    gamePairs.filter { (queuedEntity, game) -> game.gameType == "MATH_SPEED" &&
                         game.sessionId in expectedMathIds && game.sessionId in ackedSessionIds &&
-                        batch.none { (entity, _) -> entity.id == it.first.id }
+                        batch.none { (batchEntity, _) -> batchEntity.id == queuedEntity.id }
                     }.forEach { (entity, _) -> syncDao.deleteSyncItem(entity.id) }
                     preferences?.updateLastSyncTimestamp(System.currentTimeMillis())
                     RtiqaResult.Success(Unit)

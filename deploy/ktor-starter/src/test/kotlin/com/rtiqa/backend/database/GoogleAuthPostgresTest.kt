@@ -1,6 +1,7 @@
 package com.rtiqa.backend.database
 
 import java.sql.Connection
+import java.sql.SQLException
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Tag
@@ -67,9 +68,39 @@ class GoogleAuthPostgresTest {
                 """.trimIndent())
                 conn.sql(checkNotNull(javaClass.getResourceAsStream("/db/google-auth/V1__google_auth_boundary.sql"))
                     .bufferedReader().use { it.readText() })
+                // Execute the real migration, then assert the complete catalog, not text fragments.
+                assertTrue(conn.bool("""
+                    SELECT array_agg(relname::text ORDER BY relname) =
+                        ARRAY['challenges','configuration','permits','sessions']
+                    AND bool_and(relrowsecurity)
+                    FROM pg_class WHERE relnamespace='rtiqa_google_auth'::regnamespace AND relkind='r'
+                """.trimIndent()))
+                assertTrue(conn.bool("""
+                    SELECT array_agg(proname::text ORDER BY proname) =
+                        ARRAY['access_token_hook','consume_challenge','discard_exchange','issue_challenge',
+                              'prepare_exchange','ready_configuration']
+                    FROM pg_proc WHERE pronamespace='rtiqa_google_auth'::regnamespace
+                """.trimIndent()))
                 assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
                 assertFalse(conn.bool("SELECT has_table_privilege('rtiqa_runtime','rtiqa_google_auth.configuration','INSERT')"))
                 assertFalse(conn.bool("SELECT has_column_privilege('supabase_auth_admin','rtiqa_google_auth.configuration','web_client_id','UPDATE')"))
+                val badClientArrays = listOf(
+                    "ARRAY[]::text[]",
+                    "ARRAY['1234-web.apps.googleusercontent.com']",
+                    "ARRAY['1234-android.apps.googleusercontent.com',NULL]",
+                    "ARRAY['invalid-client']",
+                    "ARRAY['1234-one.apps.googleusercontent.com,1234-two.apps.googleusercontent.com']"
+                )
+                for (array in badClientArrays) {
+                    val savepoint = conn.setSavepoint()
+                    try {
+                        val error = assertThrows(SQLException::class.java) {
+                            conn.sql("INSERT INTO rtiqa_google_auth.configuration(web_client_id,android_client_ids) " +
+                                "VALUES('1234-web.apps.googleusercontent.com',$array)")
+                        }
+                        assertEquals("23514", error.sqlState, array)
+                    } finally { conn.rollback(savepoint); conn.releaseSavepoint(savepoint) }
+                }
                 conn.sql("""
                     INSERT INTO rtiqa_google_auth.configuration(web_client_id,android_client_ids)
                     VALUES('1234-web.apps.googleusercontent.com',ARRAY['1234-android.apps.googleusercontent.com'])
@@ -104,6 +135,21 @@ class GoogleAuthPostgresTest {
                     assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
                 }
                 conn.sql("REVOKE USAGE ON SCHEMA rtiqa_google_auth FROM authenticated")
+                conn.sql("ALTER TABLE rtiqa_google_auth.configuration DISABLE ROW LEVEL SECURITY")
+                conn.asRole("rtiqa_runtime") {
+                    assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
+                }
+                conn.sql("ALTER TABLE rtiqa_google_auth.configuration ENABLE ROW LEVEL SECURITY")
+                conn.sql("REVOKE EXECUTE ON FUNCTION rtiqa_google_auth.access_token_hook(jsonb) FROM supabase_auth_admin")
+                conn.asRole("rtiqa_runtime") {
+                    assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
+                }
+                conn.sql("GRANT EXECUTE ON FUNCTION rtiqa_google_auth.access_token_hook(jsonb) TO supabase_auth_admin")
+                conn.sql("REVOKE UPDATE(hook_observed_at) ON rtiqa_google_auth.configuration FROM supabase_auth_admin")
+                conn.asRole("rtiqa_runtime") {
+                    assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
+                }
+                conn.sql("GRANT UPDATE(hook_observed_at) ON rtiqa_google_auth.configuration TO supabase_auth_admin")
                 conn.sql("UPDATE rtiqa_google_auth.configuration SET hook_observed_at=NULL")
                 conn.asRole("rtiqa_runtime") {
                     assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))

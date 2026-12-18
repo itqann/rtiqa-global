@@ -65,12 +65,13 @@ object LogicAndMemoryBank {
         random: Random = Random.Default
     ): List<MemoryConceptPair> {
         val needed = memoryPairCount(difficulty)
-        val pool = when (ageGroup) {
-            AgeGroup.KIDS -> kidsMemoryConcepts
-            AgeGroup.JUNIORS -> juniorsMemoryConcepts
-            AgeGroup.TEENS_ADULTS -> teensAdultsMemoryConcepts
-        }
-        return pool.shuffled(random).take(needed)
+        return memoryConcepts(ageGroup).shuffled(random).take(needed)
+    }
+
+    fun memoryConcepts(ageGroup: AgeGroup): List<MemoryConceptPair> = when (ageGroup) {
+        AgeGroup.KIDS -> kidsMemoryConcepts
+        AgeGroup.JUNIORS -> juniorsMemoryConcepts
+        AgeGroup.TEENS_ADULTS -> teensAdultsMemoryConcepts
     }
 
     fun getLogicRound(
@@ -113,10 +114,16 @@ object LogicAndMemoryBank {
         MemoryConceptPair("water", "💧", "الماء", "Water", "الماء يغطي نحو 71% من سطح الأرض.", "Water covers about 71% of Earth's surface."),
         MemoryConceptPair("bee", "🐝", "النحلة", "Bee", "النحل يساعد في تلقيح الأزهار والنباتات.", "Bees help pollinate flowers and plants."),
         MemoryConceptPair("book", "📚", "الكتاب", "Book", "القراءة اليومية تنمي المفردات والخيال.", "Daily reading builds vocabulary and imagination."),
-        MemoryConceptPair("compass", "🧭", "البوصلة", "Compass", "إبرة البوصلة تشير دائمًا نحو الشمال المغناطيسي.", "A compass needle points toward magnetic north."),
+        MemoryConceptPair("compass", "🧭", "البوصلة", "Compass", "تتجه إبرة البوصلة نحو الشمال المغناطيسي تقريبًا بعيدًا عن مصادر التشويش.", "Away from magnetic interference, a compass needle points approximately toward magnetic north."),
         MemoryConceptPair("rocket", "🚀", "الصاروخ", "Rocket", "تُطلق الصواريخ الأقمار الصناعية إلى الفضاء.", "Rockets launch satellites into space."),
         MemoryConceptPair("triangle", "🔺", "مثلث", "Triangle", "المثلث شكل هندسي له 3 أضلاع و3 زوايا.", "A triangle has 3 sides and 3 angles."),
-        MemoryConceptPair("light", "💡", "الطاقة", "Light Bulb", "الطاقة الكهربائية تتحول إلى ضوء داخل المصباح.", "Electrical energy turns into light inside a bulb.")
+        MemoryConceptPair("light", "💡", "الطاقة", "Light Bulb", "الطاقة الكهربائية تتحول إلى ضوء داخل المصباح.", "Electrical energy turns into light inside a bulb."),
+        MemoryConceptPair("moon", "🌙", "القمر", "Moon", "القمر تابع طبيعي للأرض.", "The Moon is Earth's natural satellite."),
+        MemoryConceptPair("fish", "🐟", "السمكة", "Fish", "تتنفس معظم الأسماك بواسطة الخياشيم.", "Most fish breathe using gills."),
+        MemoryConceptPair("seed", "🌱", "البذرة", "Seed", "يمكن للبذرة أن تنمو إلى نبات عند توفر ظروف مناسبة.", "A seed can grow into a plant under suitable conditions."),
+        MemoryConceptPair("clock", "🕒", "الساعة", "Clock", "تتكون الساعة الواحدة من ستين دقيقة.", "One hour contains sixty minutes."),
+        MemoryConceptPair("snow", "❄️", "الثلج", "Snow", "يتكون الثلج من بلورات جليد.", "Snow consists of ice crystals."),
+        MemoryConceptPair("ear", "👂", "الأذن", "Ear", "تساعدنا الأذن على السمع والتوازن.", "The ear helps us hear and maintain balance.")
     )
 
     private val juniorsMemoryConcepts = listOf(
@@ -129,7 +136,13 @@ object LogicAndMemoryBank {
         MemoryConceptPair("gear", "⚙️", "الخوارزمية", "Algorithm", "الخوارزمية مجموعة خطوات منظمة لحل مشكلة.", "An algorithm is an ordered set of steps to solve a problem."),
         MemoryConceptPair("globe", "🌐", "الشبكة", "Network", "الإنترنت شبكة عالمية تصل ملايين الحواسيب.", "The Internet is a global network connecting computers."),
         MemoryConceptPair("prism", "🌈", "الطيف", "Spectrum", "المنشور الزجاجي يحلل الضوء الأبيض إلى ألوان الطيف.", "A prism splits white light into spectrum colors."),
-        MemoryConceptPair("balance", "⚖️", "الاتزان", "Balance", "التساوي بين طرفي المعادلة أساس حل المسائل الجبرية.", "Balance across both sides is the core of solving equations.")
+        MemoryConceptPair("balance", "⚖️", "الاتزان", "Balance", "التساوي بين طرفي المعادلة أساس حل المسائل الجبرية.", "Balance across both sides is the core of solving equations."),
+        MemoryConceptPair("volcano", "🌋", "البركان", "Volcano", "قد تخرج الحمم والغازات من فتحات بركانية.", "Lava and gases can emerge from volcanic vents."),
+        MemoryConceptPair("heart", "🫀", "القلب", "Heart", "يضخ القلب الدم عبر الأوعية الدموية.", "The heart pumps blood through blood vessels."),
+        MemoryConceptPair("thermometer", "🌡️", "مقياس الحرارة", "Thermometer", "يقيس مقياس الحرارة درجة الحرارة.", "A thermometer measures temperature."),
+        MemoryConceptPair("wave", "🌊", "الموجة", "Wave", "تنقل الموجات الطاقة دون نقل دائم للمادة.", "Waves transfer energy without permanent transport of matter."),
+        MemoryConceptPair("ruler", "📏", "المسطرة", "Ruler", "تُستخدم المسطرة لقياس الأطوال.", "A ruler is used to measure lengths."),
+        MemoryConceptPair("seedling", "🪴", "البناء الضوئي", "Photosynthesis", "تستخدم النباتات الضوء لصنع السكريات من الماء وثاني أكسيد الكربون.", "Plants use light to make sugars from water and carbon dioxide.")
     )
 
     private val teensAdultsMemoryConcepts = listOf(
@@ -142,7 +155,13 @@ object LogicAndMemoryBank {
         MemoryConceptPair("pi", "π", "باي π", "Pi (π)", "النسبة التقريبية π تساوي محيط الدائرة مقسومًا على قطرها.", "Pi (π) is the ratio of a circle's circumference to its diameter."),
         MemoryConceptPair("binary", "01", "النظام الثنائي", "Binary", "تعتمد الحواسيب الحديثة على البتّات 0 و 1 في تمثيل البيانات.", "Digital computers represent data using binary 0s and 1s."),
         MemoryConceptPair("sat", "🛰️", "الاستشعار", "Telemetry", "الأقمار الصناعية تقيس المناخ والملاحة بدقة عالية.", "Satellites power precision climate sensing and navigation."),
-        MemoryConceptPair("infinity", "∞", "اللانهاية ∞", "Infinity", "الرمز ∞ يعبّر عن كمية غير محدودة في التحليل الرياضي.", "The symbol ∞ represents an unbounded mathematical quantity.")
+        MemoryConceptPair("infinity", "∞", "اللانهاية ∞", "Infinity", "الرمز ∞ يعبّر عن كمية غير محدودة في التحليل الرياضي.", "The symbol ∞ represents an unbounded mathematical quantity."),
+        MemoryConceptPair("vector", "↗️", "المتجه", "Vector", "للمتجه مقدار واتجاه.", "A vector has magnitude and direction."),
+        MemoryConceptPair("probability", "🎲", "الاحتمال", "Probability", "يقع احتمال أي حدث بين صفر وواحد.", "The probability of an event lies between zero and one."),
+        MemoryConceptPair("database", "🗄️", "قاعدة البيانات", "Database", "تنظم قواعد البيانات المعلومات لتسهيل تخزينها واسترجاعها.", "Databases organize information for storage and retrieval."),
+        MemoryConceptPair("frequency", "🎵", "التردد", "Frequency", "يقيس التردد عدد الدورات في وحدة الزمن.", "Frequency measures cycles per unit of time."),
+        MemoryConceptPair("circuit", "🔌", "الدائرة", "Circuit", "تحتاج الدائرة الكهربائية البسيطة إلى مسار مغلق لمرور التيار.", "A simple electric circuit needs a closed path for current."),
+        MemoryConceptPair("ecosystem", "🌿", "النظام البيئي", "Ecosystem", "يشمل النظام البيئي الكائنات الحية وبيئتها وتفاعلاتها.", "An ecosystem includes living organisms, their environment and interactions.")
     )
 
     internal val logicPuzzles = listOf(

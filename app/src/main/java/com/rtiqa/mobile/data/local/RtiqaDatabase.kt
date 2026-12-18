@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
         SyncQueueEntity::class,
         GameRecordEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class RtiqaDatabase : RoomDatabase() {
@@ -77,8 +77,20 @@ abstract class RtiqaDatabase : RoomDatabase() {
 
         val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `isVerified` INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `recordType` TEXT NOT NULL DEFAULT 'TRAINING'")
+                // Fresh 1 -> 2 upgrades already contain these columns.
+                val columns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(game_records)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndexOrThrow("name")
+                    while (cursor.moveToNext()) columns.add(cursor.getString(nameIndex))
+                }
+                if ("isVerified" !in columns) db.execSQL("ALTER TABLE `game_records` ADD COLUMN `isVerified` INTEGER NOT NULL DEFAULT 0")
+                if ("recordType" !in columns) db.execSQL("ALTER TABLE `game_records` ADD COLUMN `recordType` TEXT NOT NULL DEFAULT 'TRAINING'")
+            }
+        }
+
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `pendingPayloadJson` TEXT")
             }
         }
 
@@ -89,7 +101,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
                     RtiqaDatabase::class.java,
                     "rtiqa_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .addCallback(DatabaseCallback(context))
                 .build()

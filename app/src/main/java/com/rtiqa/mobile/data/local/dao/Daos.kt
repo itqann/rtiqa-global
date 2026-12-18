@@ -163,7 +163,10 @@ interface GameRecordDao {
     @Query("SELECT DISTINCT dayKeyUtc FROM game_records WHERE ownerUserId = :ownerUserId ORDER BY dayKeyUtc DESC LIMIT 30")
     fun observeActiveDaysDesc(ownerUserId: String): Flow<List<String>>
 
-    @Query("UPDATE game_records SET syncStatus = :status WHERE sessionId = :sessionId")
+    @Query("SELECT * FROM game_records WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId LIMIT 1")
+    suspend fun getRecord(sessionId: String, ownerUserId: String): com.rtiqa.mobile.data.local.entity.GameRecordEntity?
+
+    @Query("UPDATE game_records SET syncStatus = :status WHERE sessionId = :sessionId AND syncStatus != 'SYNCED'")
     suspend fun updateSyncStatus(sessionId: String, status: String)
 
     @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus IN ('QUEUED_FOR_SYNC', 'QUEUED_PENDING_INSERT')")
@@ -172,7 +175,7 @@ interface GameRecordDao {
     @Query("SELECT sessionId FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus IN ('QUEUED_FOR_SYNC', 'QUEUED_PENDING_INSERT')")
     suspend fun getQueuedSessionIds(ownerUserId: String): List<String>
 
-    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus = 'QUEUED_PENDING_INSERT'")
+    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId AND (syncStatus = 'QUEUED_PENDING_INSERT' OR (gameType = 'MEMORY_MATRIX' AND syncStatus = 'QUEUED_FOR_SYNC' AND pendingPayloadJson IS NOT NULL))")
     suspend fun getPendingInsertRecords(ownerUserId: String): List<com.rtiqa.mobile.data.local.entity.GameRecordEntity>
 
     @Query(
@@ -187,6 +190,7 @@ interface GameRecordDao {
             dayKeyUtc = :dayKeyUtc,
             isVerified = :isVerified,
             recordType = :recordType,
+            pendingPayloadJson = NULL,
             syncStatus = 'SYNCED'
         WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId
         """

@@ -94,6 +94,7 @@ data class GameRecordEntity(
     val dayKeyUtc: String,
     val syncStatus: String,
     val isVerified: Boolean = false,
-    val recordType: String = "TRAINING"
+    val recordType: String = "TRAINING",
+    val pendingPayloadJson: String? = null
 )
 

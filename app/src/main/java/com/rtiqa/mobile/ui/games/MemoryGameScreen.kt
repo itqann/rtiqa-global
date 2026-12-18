@@ -1,59 +1,34 @@
 package com.rtiqa.mobile.ui.games
 
-import androidx.compose.animation.AnimatedVisibility
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import java.util.UUID
-
-data class MemoryCard(
-    val id: Int,
-    val concept: MemoryConceptPair,
-    val isFlipped: Boolean = false,
-    val isMatched: Boolean = false
-)
 
 @Composable
 fun MemoryGameScreen(
@@ -62,271 +37,176 @@ fun MemoryGameScreen(
     isArabic: Boolean,
     submissionResult: GameSubmissionResult? = null,
     onBack: () -> Unit,
-    onSubmitRound: (GameRoundSubmission) -> Unit
+    onSubmitRound: (GameRoundSubmission) -> Unit,
+    ownerKey: String? = null
 ) {
-    val scope = rememberCoroutineScope()
-    var roundKey by remember { mutableIntStateOf(0) }
-    var sessionId by remember(roundKey) { mutableStateOf(UUID.randomUUID().toString()) }
-
-    val pairs = remember(difficulty, ageGroup, roundKey) {
-        LogicAndMemoryBank.getMemoryPairs(difficulty, ageGroup)
-    }
-    val columns = LogicAndMemoryBank.memoryGridColumns(difficulty)
-    val previewSeconds = when (difficulty) {
-        GameDifficulty.EASY -> 3
-        GameDifficulty.MEDIUM -> 3
-        GameDifficulty.HARD -> 4
-        GameDifficulty.EXPERT -> 4
-    }
-
-    var cards by remember(roundKey, pairs) {
-        mutableStateOf(
-            (pairs + pairs)
-                .shuffled()
-                .mapIndexed { index, pair -> MemoryCard(id = index, concept = pair) }
+    val saver = remember(ownerKey) {
+        listSaver<MemoryRoundState, String>(
+            save = { listOf(ownerKey.orEmpty()) + it.snapshot() },
+            restore = { if (it.firstOrNull() == ownerKey.orEmpty()) MemoryRoundState.restore(it.drop(1)) else null }
         )
     }
+    var round by rememberSaveable(difficulty, ageGroup, ownerKey, stateSaver = saver) {
+        mutableStateOf(MemoryRoundState.create(difficulty, ageGroup))
+    }
+    var confirmExit by rememberSaveable { mutableStateOf(false) }
+    var retry by remember(round.sessionId) { mutableIntStateOf(0) }
+    var waitingTooLong by remember(round.sessionId, retry) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val submit by rememberUpdatedState(onSubmitRound)
+    val latestResult = submissionResult?.takeIf { it.record.sessionId == round.sessionId }
+    val requestExit: () -> Unit = { if (round.finished && latestResult != null) onBack() else confirmExit = true }
+    BackHandler { requestExit() }
 
-    var isPreviewPhase by remember(roundKey) { mutableStateOf(true) }
-    var previewRemaining by remember(roundKey) { mutableIntStateOf(previewSeconds) }
-    var firstSelectedCardIndex by remember(roundKey) { mutableStateOf<Int?>(null) }
-    var moves by remember(roundKey) { mutableIntStateOf(0) }
-    var mistakes by remember(roundKey) { mutableIntStateOf(0) }
-    var matchedPairs by remember(roundKey) { mutableIntStateOf(0) }
-    var currentStreak by remember(roundKey) { mutableIntStateOf(0) }
-    var comboPeak by remember(roundKey) { mutableIntStateOf(0) }
-    var isChecking by remember(roundKey) { mutableStateOf(false) }
-    var isWon by remember(roundKey) { mutableStateOf(false) }
-    var elapsedSeconds by remember(roundKey) { mutableIntStateOf(0) }
-    var latestFact by remember(roundKey) { mutableStateOf<String?>(null) }
-    var submittedSessionId by remember(roundKey) { mutableStateOf<String?>(null) }
-
-    // Brief preview peek countdown before hiding cards.
-    LaunchedEffect(roundKey, isPreviewPhase) {
-        while (isPreviewPhase && previewRemaining > 0) {
-            delay(1000L)
-            previewRemaining -= 1
-            if (previewRemaining <= 0) {
-                isPreviewPhase = false
+    // Only count time when the game is foregrounded; no orphaned mismatch jobs or background peeking.
+    LaunchedEffect(lifecycle, round.sessionId, round.finished, confirmExit) {
+        if (!round.finished && !confirmExit) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                var previous = SystemClock.elapsedRealtime()
+                while (!round.finished) {
+                    delay(100)
+                    val now = SystemClock.elapsedRealtime()
+                    round = round.advance(now - previous)
+                    previous = now
+                }
             }
         }
     }
-
-    // Active play timer after preview ends.
-    LaunchedEffect(roundKey, isPreviewPhase, isWon) {
-        while (!isPreviewPhase && !isWon) {
-            delay(1000L)
-            elapsedSeconds += 1
+    // A restored round may be submitted again; the existing session ID is the idempotency key.
+    LaunchedEffect(round.sessionId, round.finished, retry, latestResult != null) {
+        if (round.finished && latestResult == null) {
+            submit(round.submission(ownerKey))
+            delay(8000)
+            waitingTooLong = true
         }
     }
 
-    LaunchedEffect(matchedPairs, pairs.size) {
-        if (matchedPairs == pairs.size && pairs.isNotEmpty()) {
-            isWon = true
+    Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = requestExit, modifier = Modifier.testTag("game_back_button")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (isArabic) "رجوع" else "Back")
+            }
+            Text(if (isArabic) "ذاكرة المفاهيم والتركيز" else "Memory & Focus Matrix",
+                modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
-    }
-
-    LaunchedEffect(isWon, sessionId) {
-        if (isWon && submittedSessionId != sessionId) {
-            submittedSessionId = sessionId
-            onSubmitRound(
-                GameRoundSubmission(
-                    sessionId = sessionId,
-                    gameType = GameType.MEMORY_MATRIX,
-                    difficulty = difficulty,
-                    ageGroup = ageGroup,
-                    correctCount = matchedPairs,
-                    totalCount = pairs.size,
-                    mistakesCount = mistakes,
-                    durationSeconds = elapsedSeconds.coerceAtLeast(1),
-                    comboPeak = comboPeak,
-                    isCompletedNormally = true
-                )
-            )
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        GamePlayTopBar(
-            title = if (isArabic) "ذاكرة المفاهيم والتركيز" else "Memory & Focus Matrix",
-            difficulty = difficulty,
-            ageGroup = ageGroup,
-            isArabic = isArabic,
-            streak = currentStreak,
-            timerText = if (isPreviewPhase) "👀 ${previewRemaining}s" else "${elapsedSeconds}s",
-            onBack = onBack
+        Text(
+            if (isArabic) "${difficulty.displayNameAr} • ${ageGroup.displayNameAr} (${ageGroup.ageRangeLabel})"
+            else "${difficulty.displayNameEn} • ${ageGroup.displayNameEn} (${ageGroup.ageRangeLabel})",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(Modifier.height(10.dp))
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (isWon) {
+        if (round.finished) {
+            Text(
+                if (isArabic) "الأزواج: ${round.correct}/${round.pairCount} • المحاولات: ${round.attempts.size} • الأخطاء: ${round.mistakes}"
+                else "Pairs: ${round.correct}/${round.pairCount} • Attempts: ${round.attempts.size} • Mistakes: ${round.mistakes}",
+                modifier = Modifier.testTag("memory_round_summary"), textAlign = TextAlign.Center
+            )
+            if (!round.completed) Text(
+                if (isArabic) "انتهت حدود الجولة. حُفظت النتيجة كتدريب."
+                else "Round limit reached. The result is recorded as practice.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (latestResult == null && waitingTooLong) {
+                Text(if (isArabic) "تعذر تأكيد الحفظ حتى الآن." else "Saving has not been confirmed yet.")
+                TextButton(onClick = { retry++ }) {
+                    Text(if (isArabic) "إعادة محاولة الحفظ" else "Retry saving")
+                }
+            }
             GameVerifiedResultCard(
-                submissionResult = submissionResult?.takeIf { it.record.sessionId == sessionId },
+                submissionResult = latestResult,
                 isArabic = isArabic,
                 gameType = GameType.MEMORY_MATRIX,
-                onPlayAgain = { roundKey++ },
+                onPlayAgain = { round = MemoryRoundState.create(difficulty, ageGroup) },
                 onReturnToHub = onBack
             )
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = if (isPreviewPhase) {
-                        if (isArabic) "احفظ مواقع المفاهيم خلال ${previewRemaining}ث..." else "Memorize card positions (${previewRemaining}s)..."
-                    } else {
-                        if (isArabic) "الأزواج: $matchedPairs/${pairs.size} • المحاولات: $moves"
-                        else "Pairs: $matchedPairs/${pairs.size} • Moves: $moves"
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (round.previewMs > 0) {
+                        val seconds = (round.previewMs + 999) / 1000
+                        if (isArabic) "الحفظ: ${seconds} ث" else "Preview: ${seconds}s"
+                    } else if (isArabic) "الزمن: ${round.elapsedMs / 1000} ث" else "Time: ${round.elapsedMs / 1000}s",
+                    modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold
                 )
-                if (isPreviewPhase) {
-                    TextButton(onClick = { isPreviewPhase = false }) {
-                        Text(if (isArabic) "ابدأ الآن" else "Start Now", fontWeight = FontWeight.Bold)
-                    }
+                Text(
+                    if (isArabic) "الأزواج ${round.correct}/${round.pairCount}"
+                    else "Pairs ${round.correct}/${round.pairCount}",
+                    fontWeight = FontWeight.Bold, modifier = Modifier.testTag("memory_pairs")
+                )
+            }
+            if (round.previewMs > 0) {
+                Text(
+                    if (isArabic) "احفظ مواقع البطاقات، ثم طابق كل مفهوم مع بطاقته الأخرى."
+                    else "Memorize the card positions, then match each concept with its other card.",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(onClick = { round = round.start() }) {
+                    Text(if (isArabic) "ابدأ الآن" else "Start Now")
+                }
+            } else {
+                Text(
+                    if (isArabic) "المحاولات: ${round.attempts.size} • الأخطاء: ${round.mistakes} • التتابع: ${round.streak}"
+                    else "Attempts: ${round.attempts.size} • Mistakes: ${round.mistakes} • Streak: ${round.streak}",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth()
+                )
+            }
+            LinearProgressIndicator(progress = { round.correct.toFloat() / round.pairCount },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).height(6.dp).clip(RoundedCornerShape(3.dp)))
+            round.latestConcept?.let { concept ->
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Text(if (isArabic) concept.factAr else concept.factEn,
+                        modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            LinearProgressIndicator(
-                progress = { matchedPairs.toFloat() / pairs.size.coerceAtLeast(1) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-            )
-
-            AnimatedVisibility(visible = latestFact != null) {
-                latestFact?.let { fact ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF10B981).copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = "💡 $fact",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                itemsIndexed(cards, key = { _, item -> item.id }) { index, card ->
-                    val faceVisible = isPreviewPhase || card.isFlipped || card.isMatched
-                    val cardLabel = if (isArabic) card.concept.labelAr else card.concept.labelEn
-                    val cardDescription = if (faceVisible) cardLabel else (if (isArabic) "بطاقة مخفية" else "Hidden card")
-
-                    Card(
-                        modifier = Modifier
-                            .aspectRatio(0.92f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .semantics { contentDescription = cardDescription }
-                            .testTag("memory_card_$index")
-                            .clickable(
-                                enabled = !isPreviewPhase && !card.isFlipped && !card.isMatched && !isChecking
-                            ) {
-                                cards = cards.toMutableList().also {
-                                    it[index] = card.copy(isFlipped = true)
-                                }
-                                val firstIdx = firstSelectedCardIndex
-                                if (firstIdx == null) {
-                                    firstSelectedCardIndex = index
-                                } else {
-                                    moves += 1
-                                    isChecking = true
-                                    val firstCard = cards[firstIdx]
-                                    if (firstCard.concept.pairId == card.concept.pairId) {
-                                        cards = cards.toMutableList().also {
-                                            it[firstIdx] = firstCard.copy(isFlipped = true, isMatched = true)
-                                            it[index] = card.copy(isFlipped = true, isMatched = true)
-                                        }
-                                        matchedPairs += 1
-                                        currentStreak += 1
-                                        if (currentStreak > comboPeak) comboPeak = currentStreak
-                                        latestFact = if (isArabic) card.concept.factAr else card.concept.factEn
-                                        firstSelectedCardIndex = null
-                                        isChecking = false
-                                    } else {
-                                        mistakes += 1
-                                        currentStreak = 0
-                                        scope.launch {
-                                            delay(650L)
-                                            cards = cards.toMutableList().also {
-                                                it[firstIdx] = firstCard.copy(isFlipped = false)
-                                                it[index] = card.copy(isFlipped = false)
-                                            }
-                                            firstSelectedCardIndex = null
-                                            isChecking = false
-                                        }
-                                    }
-                                }
-                            },
-                        colors = CardDefaults.cardColors(
-                            containerColor = when {
-                                card.isMatched -> Color(0xFF10B981).copy(alpha = 0.22f)
-                                faceVisible -> MaterialTheme.colorScheme.primaryContainer
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val normalColumns = LogicAndMemoryBank.memoryGridColumns(difficulty)
+                val columns = if (fontScale > 1.3f || maxWidth < 280.dp) minOf(2, normalColumns)
+                    else if (maxWidth < 320.dp || fontScale > 1.15f) minOf(3, normalColumns) else normalColumns
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier.fillMaxSize().testTag("memory_grid"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(round.deck, key = { index, _ -> index }) { index, concept ->
+                        val visible = round.faceVisible(index)
+                        val matched = index in round.matched
+                        val label = if (isArabic) concept.labelAr else concept.labelEn
+                        val description = if (visible) {
+                            if (matched) (if (isArabic) "تمت المطابقة: " else "Matched: ") + label else label
+                        } else if (isArabic) "بطاقة مخفية ${index + 1}" else "Hidden card ${index + 1}"
+                        Card(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .semantics { contentDescription = description }
+                                .testTag("memory_card_$index")
+                                .clickable(enabled = round.canTap(index), role = Role.Button) {
+                                    round = round.tap(index)
+                                },
+                            colors = CardDefaults.cardColors(containerColor = when {
+                                matched -> MaterialTheme.colorScheme.secondaryContainer
+                                round.mismatchMs > 0 && (index == round.first || index == round.second) ->
+                                    MaterialTheme.colorScheme.errorContainer
+                                visible -> MaterialTheme.colorScheme.primaryContainer
                                 else -> MaterialTheme.colorScheme.surfaceVariant
-                            }
-                        )
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(6.dp),
-                            contentAlignment = Alignment.Center
+                            })
                         ) {
-                            if (faceVisible) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = card.concept.symbol,
-                                        fontSize = if (columns >= 4) 24.sp else 28.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = cardLabel,
-                                        fontSize = if (columns >= 4) 10.sp else 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        lineHeight = 13.sp
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = "✦",
-                                    fontSize = 26.sp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                if (visible) {
+                                    Text(if (matched) "✓ ${concept.symbol}" else concept.symbol,
+                                        style = MaterialTheme.typography.titleLarge)
+                                    Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold)
+                                } else Text("✦", style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -334,4 +214,12 @@ fun MemoryGameScreen(
             }
         }
     }
+    if (confirmExit) AlertDialog(
+        onDismissRequest = { confirmExit = false },
+        title = { Text(if (isArabic) "مغادرة الجولة؟" else "Leave round?") },
+        text = { Text(if (isArabic) "لن تُحفظ الجولة غير المكتملة أو النتيجة التي لم يتأكد حفظها."
+            else "An unfinished round or a result not confirmed saved may be lost.") },
+        confirmButton = { TextButton(onClick = onBack) { Text(if (isArabic) "مغادرة" else "Leave") } },
+        dismissButton = { TextButton(onClick = { confirmExit = false }) { Text(if (isArabic) "متابعة" else "Continue") } }
+    )
 }

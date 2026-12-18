@@ -82,9 +82,37 @@ class GameProgressRepository(
         val durationSafe = submission.durationSeconds.coerceAtLeast(0)
         val comboSafe = submission.comboPeak.coerceIn(0, correctSafe)
 
-        val initialSyncStatus = if (isAuthenticated) GameSyncStatus.QUEUED_FOR_SYNC else GameSyncStatus.LOCAL_ONLY
-        val initialRecordType = submission.recordType
-        val initialIsVerified = evaluated.isVerified
+        val memory = submission.gameType == GameType.MEMORY_MATRIX
+        val initialSyncStatus = when {
+            !isAuthenticated -> GameSyncStatus.LOCAL_ONLY
+            memory -> GameSyncStatus.QUEUED_PENDING_INSERT
+            else -> GameSyncStatus.QUEUED_FOR_SYNC
+        }
+        val initialRecordType = if (memory) evaluated.recordType else submission.recordType
+        val initialIsVerified = evaluated.isVerified && !memory
+        val itemsArray = JSONArray()
+        for (item in submission.items) {
+            itemsArray.put(JSONObject().apply {
+                put("itemId", item.itemId)
+                put("selectedAnswer", item.selectedAnswer)
+                put("isCorrect", item.isCorrect)
+                put("responseTimeMs", item.responseTimeMs)
+            })
+        }
+        val payloadJson = JSONObject().apply {
+            put("sessionId", submission.sessionId)
+            put("gameType", submission.gameType.name)
+            put("difficulty", submission.difficulty.name)
+            put("ageGroup", submission.ageGroup.name)
+            put("correctCount", correctSafe)
+            put("totalCount", totalSafe)
+            put("mistakesCount", mistakesSafe)
+            put("durationSeconds", durationSafe)
+            put("comboPeak", comboSafe)
+            put("playedAt", now)
+            put("recordType", initialRecordType)
+            put("items", itemsArray)
+        }.toString()
 
         val entity = GameRecordEntity(
             sessionId = submission.sessionId,
@@ -105,7 +133,8 @@ class GameProgressRepository(
             dayKeyUtc = dayKey,
             syncStatus = initialSyncStatus.code,
             isVerified = initialIsVerified,
-            recordType = initialRecordType
+            recordType = initialRecordType,
+            pendingPayloadJson = if (memory && isAuthenticated) payloadJson else null
         )
 
         // Atomic primary-key deduplication: rowId == -1L means this sessionId was already recorded.
@@ -114,37 +143,17 @@ class GameProgressRepository(
 
         val syncMgr = offlineSyncManager
         if (isNew && isAuthenticated && syncMgr != null) {
-            // Build verifiable telemetry payload
-            val itemsArray = JSONArray()
-            for (item in submission.items) {
-                itemsArray.put(
-                    JSONObject().apply {
-                        put("itemId", item.itemId)
-                        put("selectedAnswer", item.selectedAnswer)
-                        put("isCorrect", item.isCorrect)
-                        put("responseTimeMs", item.responseTimeMs)
-                    }
-                )
+            val enqueueResult = try {
+                if (memory) syncMgr.enqueueGameSessionForOwner(ownerUserId, payloadJson)
+                else syncMgr.enqueueOfflineAction("GAME_SESSION_RECORD", payloadJson)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                RtiqaResult.Error(RtiqaError.DatabaseError("Enqueue threw exception", e))
             }
-
-            val payloadJson = JSONObject().apply {
-                put("sessionId", entity.sessionId)
-                put("gameType", entity.gameType)
-                put("difficulty", entity.difficulty)
-                put("ageGroup", entity.ageGroup)
-                put("correctCount", entity.correctCount)
-                put("totalCount", entity.totalCount)
-                put("mistakesCount", mistakesSafe)
-                put("durationSeconds", entity.durationSeconds)
-                put("comboPeak", entity.comboPeak)
-                put("playedAt", entity.playedAt)
-                put("recordType", entity.recordType)
-                put("items", itemsArray)
-            }.toString()
-
-            val enqueueResult = runCatching {
-                syncMgr.enqueueOfflineAction("GAME_SESSION_RECORD", payloadJson)
-            }.getOrElse { RtiqaResult.Error(RtiqaError.DatabaseError("Enqueue threw exception", it)) }
+            if (memory && enqueueResult is RtiqaResult.Success) {
+                gameRecordDao.updateSyncStatus(entity.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
+            }
 
             if (enqueueResult is RtiqaResult.Error) {
                 // Initial enqueue failed: mark as QUEUED_PENDING_INSERT so syncWithServer knows it is NOT yet in syncDao and will re-enqueue it.
@@ -153,9 +162,11 @@ class GameProgressRepository(
             }
         }
 
+        val persisted = gameRecordDao.getRecord(entity.sessionId, ownerUserId)
+            ?: error("Game record could not be read for the active owner")
         return GameSubmissionResult(
             isNewlyRecorded = isNew,
-            record = entity.toDomain(),
+            record = persisted.toDomain(),
             capReachedToday = evaluated.capReachedToday,
             diminishedRewardApplied = evaluated.diminishedRewardApplied
         )
@@ -191,7 +202,7 @@ class GameProgressRepository(
         val syncMgr = offlineSyncManager ?: return
         val pendingRecords = runCatching { gameRecordDao.getPendingInsertRecords(ownerUserId) }.getOrDefault(emptyList())
         for (rec in pendingRecords) {
-            val payloadJson = JSONObject().apply {
+            val payloadJson = rec.pendingPayloadJson ?: JSONObject().apply {
                 put("sessionId", rec.sessionId)
                 put("gameType", rec.gameType)
                 put("difficulty", rec.difficulty)
@@ -205,7 +216,9 @@ class GameProgressRepository(
                 put("recordType", rec.recordType)
                 put("items", JSONArray())
             }.toString()
-            val enqRes = syncMgr.enqueueOfflineAction("GAME_SESSION_RECORD", payloadJson)
+            val enqRes = if (rec.gameType == GameType.MEMORY_MATRIX.name)
+                syncMgr.enqueueGameSessionForOwner(ownerUserId, payloadJson)
+            else syncMgr.enqueueOfflineAction("GAME_SESSION_RECORD", payloadJson)
             if (enqRes is RtiqaResult.Success) {
                 gameRecordDao.updateSyncStatus(rec.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
             }

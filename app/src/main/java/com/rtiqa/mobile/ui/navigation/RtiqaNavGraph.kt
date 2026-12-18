@@ -987,7 +987,8 @@ fun RtiqaApp(
                             isArabic = isArabic,
                             submissionResult = gamesUiState.lastSubmissionResult,
                             onBack = onExitGame,
-                            onSubmitRound = onSubmitRound
+                            onSubmitRound = onSubmitRound,
+                            ownerKey = gamesUiState.ownerKey
                         )
                     }
                     com.rtiqa.mobile.ui.games.GameType.LOGIC_PUZZLE -> {

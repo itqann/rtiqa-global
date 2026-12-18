@@ -106,6 +106,9 @@ object GameScoringPolicy {
             )
         }
 
+        // Memory sends every attempt (including mismatches), not just successful answers.
+        if (item.gameType == "MEMORY_MATRIX") return verifyMemoryRound(item)
+
         // For VERIFIED_ACHIEVEMENT, telemetry item count must match totalCount
         if (item.items.size != item.totalCount) {
             return VerificationResult(
@@ -172,6 +175,70 @@ object GameScoringPolicy {
             verifiedComboPeak = peakStreak,
             verifiedDurationSeconds = item.durationSeconds
         )
+    }
+
+    /**
+     * Check an ordered, position-bound transcript. This proves internal consistency,
+     * not that an untrusted offline client was operated by a human.
+     */
+    private fun verifyMemoryRound(item: GameSessionSyncItemDto): VerificationResult {
+        fun training() = VerificationResult(false, "TRAINING", item.correctCount.coerceIn(0, item.totalCount),
+            item.totalCount, item.mistakesCount, item.comboPeak, item.durationSeconds)
+        val expectedPairs = when (item.difficulty) {
+            "EASY" -> 4
+            "MEDIUM" -> 6
+            "HARD" -> 8
+            "EXPERT" -> 10
+            else -> return training()
+        }
+        val allowed = AuthoritativeGameCatalog.MEMORY_CONCEPT_IDS_BY_AGE[item.ageGroup] ?: return training()
+        if (item.totalCount != expectedPairs || item.correctCount != expectedPairs ||
+            item.items.size != item.correctCount + item.mistakesCount || item.items.size !in expectedPairs..100 ||
+            item.durationSeconds < MIN_PLAUSIBLE_DURATION_SECONDS ||
+            item.durationSeconds * 1000L < item.items.size * 200L) return training()
+        val board = mutableMapOf<Int, String>()
+        val matched = mutableSetOf<Int>()
+        val pattern = Regex("^memory-v1:([0-9]{1,2}):([a-z][a-z0-9_]{0,31})$")
+        fun position(raw: String): Int? {
+            val match = pattern.matchEntire(raw) ?: return null
+            val index = match.groupValues[1].toInt()
+            val concept = match.groupValues[2]
+            if (index !in 0 until expectedPairs * 2 || concept !in allowed) return null
+            val old = board[index]
+            if (old != null && old != concept) return null
+            if (old == null && board.values.count { it == concept } >= 2) return null
+            board[index] = concept
+            return index
+        }
+        var correct = 0
+        var mistakes = 0
+        var streak = 0
+        var peak = 0
+        var elapsed = 0L
+        val durationMs = item.durationSeconds * 1000L
+        for (attempt in item.items) {
+            val a = position(attempt.itemId) ?: return training()
+            val b = position(attempt.selectedAnswer) ?: return training()
+            if (a == b || a in matched || b in matched ||
+                attempt.responseTimeMs !in 0..durationMs) return training()
+            elapsed += attempt.responseTimeMs
+            if (elapsed > durationMs) return training()
+            val match = board[a] == board[b]
+            if (attempt.isCorrect != match) return training()
+            if (match) {
+                matched.add(a); matched.add(b)
+                correct++
+                streak++
+                peak = maxOf(peak, streak)
+            } else {
+                mistakes++
+                streak = 0
+            }
+        }
+        if (board.size != expectedPairs * 2 || matched.size != board.size ||
+            correct != item.correctCount || mistakes != item.mistakesCount || peak != item.comboPeak ||
+            elapsed < durationMs - 1000L || elapsed < 3000 || elapsed < item.items.size * 200L) return training()
+        return VerificationResult(true, "VERIFIED_ACHIEVEMENT", correct, expectedPairs, mistakes, peak, item.durationSeconds)
     }
 
     fun verifyItemAnswer(gameType: String, item: GameItemTelemetryDto): Boolean {

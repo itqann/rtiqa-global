@@ -98,7 +98,13 @@ class OfflineSyncManager(
         }
     }
 
-    override suspend fun enqueueOfflineAction(actionType: String, payloadJson: String): RtiqaResult<Unit> {
+    override suspend fun enqueueOfflineAction(actionType: String, payloadJson: String): RtiqaResult<Unit> =
+        enqueueForOwner(actionType, payloadJson, null)
+
+    suspend fun enqueueGameSessionForOwner(ownerUserId: String, payloadJson: String): RtiqaResult<Unit> =
+        enqueueForOwner("GAME_SESSION_RECORD", payloadJson, ownerUserId)
+
+    private suspend fun enqueueForOwner(actionType: String, payloadJson: String, expectedOwner: String?): RtiqaResult<Unit> {
         return syncMutex.withLock {
             val sessionId = sessionStore.getSessionId()
             if (sessionId.isNullOrBlank()) {
@@ -109,6 +115,9 @@ class OfflineSyncManager(
             if (userId.isNullOrBlank()) {
                 RtiqaLog.w(tag, "Refusing to enqueue offline action: No authenticated user ID")
                 return@withLock RtiqaResult.Error(RtiqaError.AuthError("No authenticated user ID"))
+            }
+            if (expectedOwner != null && expectedOwner != userId) {
+                return@withLock RtiqaResult.Error(RtiqaError.AuthError("Game owner changed"))
             }
             try {
                 var finalPayload = payloadJson
@@ -127,6 +136,17 @@ class OfflineSyncManager(
                         require(game.mistakesCount >= 0 && game.durationSeconds >= 0 && game.comboPeak in 0..game.correctCount)
                         // Strip any untrusted fields and store only server-verifiable gameplay metrics.
                         finalPayload = QueuedGameSession.adapter.toJson(game)
+                        // A crash can leave a saved record and its already-enqueued action.
+                        if (expectedOwner != null) {
+                            val existing = syncDao.getPendingSyncItemsList(userId, sessionId)
+                                .filter { it.actionType == "GAME_SESSION_RECORD" }
+                                .firstOrNull { runCatching { QueuedGameSession.adapter.fromJson(it.payloadJson)?.sessionId }.getOrNull() == game.sessionId }
+                            if (existing != null) {
+                                return@withLock if (QueuedGameSession.adapter.fromJson(existing.payloadJson) == game)
+                                    RtiqaResult.Success(Unit)
+                                else RtiqaResult.Error(RtiqaError.DatabaseError("Conflicting queued game session"))
+                            }
+                        }
                     }
                     else -> {
                         if (!orgId.isNullOrBlank()) {

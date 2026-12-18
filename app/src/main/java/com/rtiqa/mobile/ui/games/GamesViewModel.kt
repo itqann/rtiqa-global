@@ -37,7 +37,8 @@ data class GamesUiState(
     val isAuthenticated: Boolean = false,
     val lastSubmissionResult: GameSubmissionResult? = null,
     val isSyncing: Boolean = false,
-    val lastSyncFailed: Boolean = false
+    val lastSyncFailed: Boolean = false,
+    val ownerKey: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -154,7 +155,8 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
             isAuthenticated = snapshot.isAuthenticated,
             lastSubmissionResult = lastResult,
             isSyncing = isSyncing,
-            lastSyncFailed = lastSyncFailed
+            lastSyncFailed = lastSyncFailed,
+            ownerKey = snapshot.ownerKey
         )
     }.stateIn(
         scope = viewModelScope,
@@ -238,12 +240,24 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
                 val activeUserId = diContainer.authRepository.getCurrentUserId()
                 val ownerKey = activeUserId?.takeIf { it.isNotBlank() } ?: GUEST_OWNER_ID
                 val isAuth = !activeUserId.isNullOrBlank()
+                if (submission.expectedOwnerKey != null && submission.expectedOwnerKey != ownerKey) {
+                    return@withLock
+                }
 
-                val result = progressRepository.submitCompletedRound(
-                    ownerUserId = ownerKey,
-                    isAuthenticated = isAuth,
-                    submission = submission
-                )
+                val result = try {
+                    progressRepository.submitCompletedRound(
+                        ownerUserId = ownerKey,
+                        isAuthenticated = isAuth,
+                        submission = submission
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (submission.gameType != GameType.MEMORY_MATRIX) throw e
+                    com.rtiqa.core.logging.RtiqaLog.e("GamesViewModel", "Memory round save failed", e)
+                    return@withLock
+                }
+                if (diContainer.authRepository.getCurrentUserId() != activeUserId) return@withLock
                 _lastSubmissionResult.value = result
                 if (result.isNewlyRecorded && (result.record.xpEarned > 0 || result.record.coinsEarned > 0)) {
                     onRewardsEarned(result.record.xpEarned, result.record.coinsEarned)

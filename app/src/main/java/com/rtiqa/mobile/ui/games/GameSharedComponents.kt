@@ -261,12 +261,33 @@ fun GameVerifiedResultCard(
                                     accent = MaterialTheme.colorScheme.secondary
                                 )
                                 ResultMetricTile(
-                                    label = if (isArabic) "الإجابات" else "Solved",
+                                    label = if (gameType == GameType.MEMORY_MATRIX) {
+                                        if (isArabic) "الأزواج" else "Pairs"
+                                    } else if (isArabic) "الإجابات" else "Solved",
                                     value = "${rec.correctCount}/${rec.totalCount}",
                                     accent = MaterialTheme.colorScheme.tertiary
                                 )
                             }
 
+                            if (gameType == GameType.MEMORY_MATRIX) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    if (isArabic) "الدقة تقيس الأزواج الصحيحة مقارنة بالمحاولات؛ أما عدد الأزواج فيقيس اكتمال الجولة."
+                                    else "Accuracy reflects successful matches relative to attempts; pairs show round completion.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (!rec.isVerified) Text(
+                                    if (rec.syncStatus == GameSyncStatus.SYNCED || rec.recordType == "TRAINING") {
+                                        if (isArabic) "نتيجة تدريبية؛ ليست إنجازًا معتمدًا." else "Practice result; not a verified achievement."
+                                    } else {
+                                        if (isArabic) "المكافأة محلية وتقديرية حتى اعتماد الخادم."
+                                        else "Local estimated rewards until server validation."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Spacer(modifier = Modifier.height(16.dp))
 
                             Surface(

@@ -73,6 +73,14 @@ open class SupabaseAuthClient(private val config: SupabaseConfig) {
         }.body()
     }
 
+    /** Public provider settings: no service-role credential or Auth management token is needed. */
+    internal suspend fun googleProviderEnabled(): Boolean = exchange {
+        val response = send("settings") { method = HttpMethod.Get }
+        val settings = response.body<kotlinx.serialization.json.JsonObject>()
+        val external = settings["external"] as? kotlinx.serialization.json.JsonObject
+        external?.get("google") == kotlinx.serialization.json.JsonPrimitive(true)
+    }.getOrDefault(false)
+
     /** Native Google ID token and raw nonce; Supabase independently validates the grant. */
     open suspend fun loginWithGoogle(idToken: String, nonce: String): Result<SupabaseTokenResponse> = exchange {
         send("token?grant_type=id_token") {

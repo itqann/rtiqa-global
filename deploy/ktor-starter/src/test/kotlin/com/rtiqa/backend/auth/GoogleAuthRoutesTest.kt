@@ -39,7 +39,7 @@ class GoogleAuthRoutesTest {
         override suspend fun discard(digest: String) { discarded++ }
     }
 
-    private fun ApplicationTestBuilder.setup(provider: SupabaseAuthClient, service: GoogleSignInService?,
+    private fun ApplicationTestBuilder.setup(provider: SupabaseAuthClient, service: GoogleSignInResolver?,
         validate: Boolean = true, started: () -> Unit = {}) {
         application {
             install(ContentNegotiation) { json() }
@@ -139,6 +139,60 @@ class GoogleAuthRoutesTest {
         }
         assertEquals(3, revoked)
         assertEquals(0, started)
+    }
+
+    @Test fun capabilityFollowsApprovedConfigurationAndProviderWithoutRestart() = testApplication {
+        val provider = object : SupabaseAuthClient(config) {
+            override suspend fun login(request: LoginRequest) = Result.success(grant(email = request.email))
+        }
+        var configured: GoogleOAuthClients? = null
+        var providerEnabled = false
+        var probeFails = false
+        var tick = 0L
+        var builds = 0
+        val store = Store()
+        val clients = GoogleOAuthClients(web, setOf("1234-android.apps.googleusercontent.com"))
+        val resolver = ConfiguredGoogleSignIn(
+            configuration = { if (probeFails) error("unavailable") else configured },
+            providerEnabled = { providerEnabled },
+            build = { builds++; service(provider, store) },
+            clock = { tick }
+        )
+        setup(provider, resolver)
+        suspend fun available() = Json.parseToJsonElement(client.get("/api/v1/auth/google/config")
+            .bodyAsText()).jsonObject.getValue("enabled").jsonPrimitive.content.toBooleanStrict()
+        assertFalse(available())
+        configured = clients
+        tick += 11_000_000_000L
+        assertFalse(available())
+        providerEnabled = true
+        tick += 11_000_000_000L
+        assertTrue(available())
+        assertEquals(200, client.post("/api/v1/auth/google/challenge").status.value)
+        assertEquals(1, builds)
+        tick += 11_000_000_000L
+        assertTrue(available())
+        assertEquals(1, builds)
+        providerEnabled = false
+        tick += 11_000_000_000L
+        assertFalse(available())
+        assertEquals(503, client.post("/api/v1/auth/google/challenge").status.value)
+        providerEnabled = true
+        probeFails = true
+        tick += 11_000_000_000L
+        assertFalse(available())
+        // A broken Google configuration never makes the password path unavailable.
+        assertEquals(200, client.post("/api/v1/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"email":"learner@gmail.com","password":"test-password"}""")
+        }.status.value)
+        probeFails = false
+        tick += 11_000_000_000L
+        assertTrue(available())
+        assertEquals(1, builds)
+        configured = null
+        tick += 11_000_000_000L
+        assertFalse(available())
     }
 
     @Test fun directOAuthJwtNeedsTheHookClaim() {

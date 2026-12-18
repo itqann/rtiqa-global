@@ -114,6 +114,13 @@ class LoginViewModelTest {
         vm.loadGoogleAvailability()
         vm.signInWithGoogle { error("Disabled provider") }
         assertEquals(0, google.requests)
+        // The existing screen/ViewModel sees the server's newly available capability.
+        google.available = true
+        vm.loadGoogleAvailability()
+        assertEquals(true, vm.currentState.googleEnabled)
+        vm.signInWithGoogle { "test-google-token" }
+        assertEquals(1, google.requests)
+        assertEquals(1, google.logins)
     }
 
     @Before

@@ -96,7 +96,7 @@ fun Application.module() {
         }
         
         authRoutes(authClient, DatabaseFactory::startSession,
-            com.rtiqa.backend.auth.GoogleSignInService.fromEnvironment(authClient)) {
+            com.rtiqa.backend.auth.GoogleSignInService.configured(authClient)) {
             com.rtiqa.backend.auth.validateSessionGrant(verifier, it)
         }
         courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))

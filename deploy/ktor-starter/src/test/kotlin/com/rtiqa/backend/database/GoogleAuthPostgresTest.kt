@@ -67,6 +67,16 @@ class GoogleAuthPostgresTest {
                 """.trimIndent())
                 conn.sql(checkNotNull(javaClass.getResourceAsStream("/db/google-auth/V1__google_auth_boundary.sql"))
                     .bufferedReader().use { it.readText() })
+                assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
+                assertFalse(conn.bool("SELECT has_table_privilege('rtiqa_runtime','rtiqa_google_auth.configuration','INSERT')"))
+                assertFalse(conn.bool("SELECT has_column_privilege('supabase_auth_admin','rtiqa_google_auth.configuration','web_client_id','UPDATE')"))
+                conn.sql("""
+                    INSERT INTO rtiqa_google_auth.configuration(web_client_id,android_client_ids)
+                    VALUES('1234-web.apps.googleusercontent.com',ARRAY['1234-android.apps.googleusercontent.com'])
+                """.trimIndent())
+                conn.asRole("rtiqa_runtime") {
+                    assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
+                }
                 val digest = "ab".repeat(32)
                 val now = System.currentTimeMillis()/1000
                 conn.asRole("rtiqa_runtime") {
@@ -85,6 +95,23 @@ class GoogleAuthPostgresTest {
                 val email = "member@gmail.com"
                 conn.user(uid,email,"email",uid.toString())
                 assertTrue(conn.hook(uid,sid,email,"password").containsKey("claims"))
+                conn.asRole("rtiqa_runtime") {
+                    assertTrue(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration() WHERE web_client_id=?)",
+                        "1234-web.apps.googleusercontent.com"))
+                }
+                conn.sql("GRANT USAGE ON SCHEMA rtiqa_google_auth TO authenticated")
+                conn.asRole("rtiqa_runtime") {
+                    assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
+                }
+                conn.sql("REVOKE USAGE ON SCHEMA rtiqa_google_auth FROM authenticated")
+                conn.sql("UPDATE rtiqa_google_auth.configuration SET hook_observed_at=NULL")
+                conn.asRole("rtiqa_runtime") {
+                    assertFalse(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
+                }
+                assertTrue(conn.hook(uid,sid,email,"password").containsKey("claims"))
+                conn.asRole("rtiqa_runtime") {
+                    assertTrue(conn.bool("SELECT EXISTS(SELECT FROM rtiqa_google_auth.ready_configuration())"))
+                }
                 assertTrue(conn.hook(uid,sid,email,"oauth").containsKey("error"))
                 conn.asRole("rtiqa_runtime") {
                     assertTrue(conn.bool("SELECT rtiqa_google_auth.prepare_exchange(?,?,?)","google-member",email,digest))

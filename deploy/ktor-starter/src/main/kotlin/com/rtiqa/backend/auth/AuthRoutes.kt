@@ -57,7 +57,7 @@ fun Route.authRoutes(
 internal fun Route.authRoutes(
     authClient: SupabaseAuthClient,
     startSession: suspend (String, String, String) -> SessionProfile,
-    google: GoogleSignInService?,
+    google: GoogleSignInResolver?,
     validateGrant: suspend (SupabaseTokenResponse) -> Boolean
 ) {
     val budget = AuthBudget()
@@ -114,30 +114,30 @@ internal fun Route.authRoutes(
         }
 
         get("/google/config") {
-            call.respond(GoogleAvailability(google != null))
+            call.respond(GoogleAvailability(google?.resolve() != null))
         }
 
         post("/google/challenge") {
-            if (google == null) return@post call.respond(HttpStatusCode.ServiceUnavailable)
             // Shared DB caps outstanding challenges; this budget additionally caps each instance.
             if (!googleBudget.accept("google-challenge", java.util.UUID.randomUUID().toString()))
                 return@post call.respond(HttpStatusCode.TooManyRequests)
+            val service = google?.resolve() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
             try {
-                val challenge = google.challenge() ?: return@post call.respond(HttpStatusCode.TooManyRequests)
+                val challenge = service.challenge() ?: return@post call.respond(HttpStatusCode.TooManyRequests)
                 call.respond(challenge)
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable) }
         }
 
         post("/google") {
-            if (google == null) return@post call.respond(HttpStatusCode.ServiceUnavailable)
+            val service = google?.resolve() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
             val request = call.input<GoogleLoginRequest>() ?: return@post call.bad("Invalid Google sign-in")
             if (!GoogleNonce.valid(request.nonce) || request.id_token.length !in 64..6144 ||
                 request.id_token.any { it.isWhitespace() || it.isISOControl() })
                 return@post call.bad("Invalid Google sign-in")
             if (!googleBudget.accept("google-login", request.nonce))
                 return@post call.respond(HttpStatusCode.TooManyRequests)
-            val exchanged = try { google.login(request) }
+            val exchanged = try { service.login(request) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { return@post call.respond(HttpStatusCode.ServiceUnavailable) }
             call.issue(exchanged.result, exchanged.email, exchanged.digest)

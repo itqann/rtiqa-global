@@ -4,6 +4,8 @@ import com.rtiqa.backend.database.DatabaseFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -18,6 +20,50 @@ internal data class GoogleChallengeResponse(val nonce: String, val expires_at: L
 
 @Serializable
 internal data class GoogleAvailability(val enabled: Boolean)
+
+internal fun interface GoogleSignInResolver {
+    suspend fun resolve(): GoogleSignInService?
+}
+
+internal data class GoogleOAuthClients(val web: String, val android: Set<String>) {
+    init {
+        require(android.isNotEmpty() && android.size <= 16 && web !in android)
+        // The existing policy validates the complete OAuth client-ID allowlist.
+        GoogleIdentityPolicy(web, android)
+    }
+}
+
+/** Cache only readiness and public OAuth client IDs, never a user credential.
+ * Limit the provider/DB probes on the public capability endpoint. Missing config,
+ * schema, provider or hook evidence fails closed and is rechecked without a deploy.
+ */
+internal class ConfiguredGoogleSignIn(
+    private val configuration: suspend () -> GoogleOAuthClients?,
+    private val providerEnabled: suspend () -> Boolean,
+    private val build: (GoogleOAuthClients) -> GoogleSignInService,
+    private val clock: () -> Long = System::nanoTime
+) : GoogleSignInResolver {
+    private val mutex = Mutex()
+    private var lastCheck: Long? = null
+    private var resolved: GoogleSignInService? = null
+    private var previous: GoogleOAuthClients? = null
+    private var previousService: GoogleSignInService? = null
+
+    override suspend fun resolve(): GoogleSignInService? = mutex.withLock {
+        val now = clock()
+        val checked = lastCheck
+        if (checked != null && now - checked in 0L until 10_000_000_000L) return@withLock resolved
+        resolved = try {
+            val clients = configuration()
+            if (clients == null || !providerEnabled()) null
+            else if (clients == previous) previousService ?: build(clients).also { previousService = it }
+            else build(clients).also { previous = clients; previousService = it }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+        lastCheck = clock()
+        resolved
+    }
+}
 
 internal interface GoogleExchangePermits {
     suspend fun prepare(identity: GoogleIdentity, digest: String): Boolean
@@ -35,6 +81,23 @@ internal class PostgresGoogleAuthStore : GoogleChallengeStore, GoogleExchangePer
                 stmt.executeQuery().use { rows -> rows.next() && rows.getBoolean(1) }
             }
         }
+
+    /** Persistent operator-approved public IDs survive the existing Cloud Run deploy
+     * command, which intentionally resets the service's environment variables.
+     */
+    suspend fun configuration(): GoogleOAuthClients? = DatabaseFactory.scoped(null) { conn ->
+        conn.prepareStatement("SELECT web_client_id,android_client_ids FROM rtiqa_google_auth.ready_configuration()").use { stmt ->
+            stmt.executeQuery().use { rows ->
+                if (!rows.next()) null else {
+                    val array = rows.getArray(2)
+                    try {
+                        val ids = (array.array as Array<*>).map { it as String }.toSet()
+                        GoogleOAuthClients(rows.getString(1), ids)
+                    } finally { array.free() }
+                }
+            }
+        }
+    }
 
     override suspend fun insert(digest: String, expiresAt: Long) =
         boolean("SELECT rtiqa_google_auth.issue_challenge(?,?)") {
@@ -63,7 +126,9 @@ internal class GoogleSignInService(
     private val guard: GoogleSignInGuard,
     private val permits: GoogleExchangePermits,
     private val auth: SupabaseAuthClient
-) {
+) : GoogleSignInResolver {
+    override suspend fun resolve() = this
+
     suspend fun challenge(): GoogleChallengeResponse? =
         guard.challenge()?.let { GoogleChallengeResponse(it.nonce, it.expiresAt, webClientId) }
 
@@ -85,17 +150,15 @@ internal class GoogleSignInService(
     private fun rejected() = GoogleGrant(Result.failure(AuthFailure(AuthIssue.INVALID)))
 
     companion object {
-        /** Disabled unless the operator has installed and tested the provider hook and signing configuration. */
-        fun fromEnvironment(auth: SupabaseAuthClient): GoogleSignInService? {
-            if (System.getenv("GOOGLE_SIGN_IN_ENABLED") != "true") return null
-            val web = System.getenv("GOOGLE_WEB_CLIENT_ID")?.trim().orEmpty()
-            val android = System.getenv("GOOGLE_ANDROID_CLIENT_IDS").orEmpty()
-                .split(',').map(String::trim).filter(String::isNotEmpty).toSet()
-            if (android.isEmpty() || web in android) return null
-            val policy = try { GoogleIdentityPolicy(web, android) }
-                catch (_: IllegalArgumentException) { return null }
+        /** No separate enable switch: the capability follows approved persistent OAuth
+         * client configuration, actual hook evidence and the live provider settings.
+         */
+        fun configured(auth: SupabaseAuthClient): GoogleSignInResolver {
             val store = PostgresGoogleAuthStore()
-            return GoogleSignInService(web, GoogleSignInGuard(policy, GoogleIdTokenVerifier(web), store), store, auth)
+            return ConfiguredGoogleSignIn(store::configuration, auth::googleProviderEnabled, { clients ->
+                val policy = GoogleIdentityPolicy(clients.web, clients.android)
+                GoogleSignInService(clients.web, GoogleSignInGuard(policy, GoogleIdTokenVerifier(clients.web), store), store, auth)
+            })
         }
     }
 }

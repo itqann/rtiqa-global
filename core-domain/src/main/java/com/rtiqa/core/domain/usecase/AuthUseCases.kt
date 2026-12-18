@@ -32,7 +32,7 @@ class LoginUseCase(
 class RegisterUseCase(
     private val authRepository: AuthRepositoryContract
 ) {
-    suspend operator fun invoke(name: String, email: String, pass: String): RtiqaResult<UserProfile> {
+    suspend operator fun invoke(name: String, email: String, pass: String): RtiqaResult<Unit> {
         val validation = RegistrationValidator.validate(name, email, pass)
         if (!validation.isValid()) {
             return RtiqaResult.Error(RtiqaError.ValidationError(validation.getErrorsOrEmpty()))

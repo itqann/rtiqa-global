@@ -154,7 +154,9 @@ class GameSyncRoutesTest {
         }
     }
 
-    private fun Application.installTestEnv(activeUserId: UUID?, handler: GameSyncHandler) {
+    private fun Application.installTestEnv(
+        activeUserId: UUID?, handler: GameSyncHandler, available: Boolean = true
+    ) {
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
         }
@@ -170,7 +172,19 @@ class GameSyncRoutesTest {
                 }
             }
         }
-        routing { gameSyncRoutes(handler) }
+        routing { gameSyncRoutes(handler, available = available) }
+    }
+
+    @Test
+    fun `identity release refuses authenticated game requests without calling storage`() = testApplication {
+        val blocked = object : GameSyncHandler {
+            override suspend fun syncRounds(userId: UUID, rounds: List<GameSessionSyncItemDto>) =
+                error("Unexpected write")
+            override suspend fun getHistory(userId: UUID, limit: Int) = error("Unexpected read")
+        }
+        application { installTestEnv(UUID.randomUUID(), blocked, available = false) }
+        assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/api/v1/games/records").status)
+        assertEquals(HttpStatusCode.ServiceUnavailable, client.post("/api/v1/games/records/sync").status)
     }
 
     @Test

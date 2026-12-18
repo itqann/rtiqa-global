@@ -227,7 +227,7 @@ fun AuthEmailField(
         value = value,
         onValueChange = onValueChange,
         label = stringResource(R.string.email),
-        placeholder = "مثال: user@rtiqa.com",
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email),
         leadingIcon = Icons.Default.Email,
         isError = isError,
         errorMessage = errorMessage,
@@ -244,12 +244,14 @@ fun AuthPasswordField(
     isPasswordVisible: Boolean = false,
     isError: Boolean = false,
     errorMessage: String? = null,
-    testTag: String = "password_input"
+    testTag: String = "password_input",
+    label: String = stringResource(R.string.password)
 ) {
     RdsTextField(
         value = value,
         onValueChange = onValueChange,
-        label = stringResource(R.string.password),
+        label = label,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
         leadingIcon = Icons.Default.Lock,
         visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
         isError = isError,

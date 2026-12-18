@@ -4,83 +4,15 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.sql.Connection
-import java.sql.DriverManager
+import com.rtiqa.backend.database.ReleaseSchema
+import com.rtiqa.backend.database.openReleaseFixture
+import com.rtiqa.backend.database.applyReleaseSchema
+import com.rtiqa.backend.sync.UserSyncRepository
 import java.sql.SQLException
 import java.util.UUID
 
 @Tag("postgres-integration")
 class GameSyncPostgresIntegrationTest {
-
-    private fun openConnection(): Connection = DriverManager.getConnection(
-        "jdbc:postgresql://127.0.0.1:5432/rtiqa_integration",
-        "rtiqa_test",
-        "rtiqa_test"
-    )
-
-    private fun applyMigrationsUpToV15(connection: Connection) {
-        connection.createStatement().use { statement ->
-            statement.execute(
-                """
-                DO $$
-                BEGIN
-                    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rtiqa_runtime') THEN
-                        CREATE ROLE rtiqa_runtime LOGIN NOINHERIT NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 16;
-                    END IF;
-                END $$;
-                """.trimIndent()
-            )
-            statement.execute(
-                """
-                CREATE SCHEMA IF NOT EXISTS auth;
-                CREATE TABLE auth.users(
-                    id uuid PRIMARY KEY,
-                    email_confirmed_at timestamptz DEFAULT now(),
-                    banned_until timestamptz
-                );
-                CREATE TABLE auth.sessions(
-                    id uuid PRIMARY KEY,
-                    user_id uuid,
-                    not_after timestamptz
-                );
-                CREATE SCHEMA mobile;
-                CREATE TABLE mobile.schema_history(
-                    version integer PRIMARY KEY,
-                    filename text NOT NULL,
-                    sha256 text NOT NULL,
-                    applied_at timestamptz NOT NULL DEFAULT now()
-                );
-                SET LOCAL search_path = mobile, pg_catalog, pg_temp;
-                """.trimIndent()
-            )
-
-            val migrations = listOf(
-                1 to "V1__initial_schema.sql",
-                2 to "V2__gradebook_foundation.sql",
-                3 to "V3__class_teacher_assignments.sql",
-                4 to "V4__global_user_sync_and_child_protection.sql",
-                5 to "V5__global_tournaments_and_competitions.sql",
-                6 to "V6__tournament_lifecycle_stages_teams_and_appeals.sql",
-                7 to "V7__comprehensive_curriculum_and_interactive_learning.sql",
-                8 to "V8__integrity_and_locales.sql",
-                9 to "V9__runtime_boundary.sql",
-                10 to "V10__localized_catalog.sql",
-                11 to "V11__session_and_safeguarding.sql",
-                12 to "V12__catalog_languages.sql",
-                13 to "V13__privacy_and_usage.sql",
-                14 to "V14__learning_progress.sql",
-                15 to "V15__games_server_sync_and_rls.sql"
-            )
-            for ((version, file) in migrations) {
-                val sql = checkNotNull(javaClass.getResourceAsStream("/db/migration/$file")) {
-                    "Missing migration: $file"
-                }.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                statement.execute(sql)
-                statement.execute(
-                    "INSERT INTO mobile.schema_history(version, filename, sha256) VALUES ($version, '$file', 'test')"
-                )
-            }
-        }
-    }
 
     private fun setRuntimeActor(connection: Connection, userId: UUID?) {
         connection.createStatement().use { it.execute("SET LOCAL ROLE rtiqa_runtime") }
@@ -93,11 +25,11 @@ class GameSyncPostgresIntegrationTest {
     }
 
     @Test
-    fun `real postgres enforces RLS, rejects direct writes, computes server rewards, and dedupes replays`() {
-        openConnection().use { connection ->
+    fun releaseEnforcesGameStorageAndAccountBoundaries() {
+        openReleaseFixture().use { connection ->
             connection.autoCommit = false
             try {
-                applyMigrationsUpToV15(connection)
+                applyReleaseSchema(connection)
 
                 val userA = UUID.randomUUID()
                 val userB = UUID.randomUUID()
@@ -117,28 +49,30 @@ class GameSyncPostgresIntegrationTest {
                 // Switch to restricted runtime role exactly like Ktor production connections
                 setRuntimeActor(connection, userA)
 
-                // 1. Transaction management: Use SAVEPOINT when testing rejected operations
-                // to prevent PostgreSQL from aborting the entire transaction block.
-                val spDirectInsert = connection.setSavepoint()
-                try {
-                    connection.createStatement().executeUpdate(
-                        "INSERT INTO mobile.user_game_records(user_id,session_id,game_type,difficulty,score,xp_earned) " +
-                            "VALUES (mobile.actor(),'cheat_001','MATH_SPEED','EXPERT',1000,9999)"
-                    )
-                    fail("Direct insert into user_game_records must be rejected by RLS / permissions")
-                } catch (e: SQLException) {
-                    connection.rollback(spDirectInsert)
+                fun denied(sql: String) {
+                    val sp = connection.setSavepoint()
+                    val error = assertThrows(SQLException::class.java) {
+                        connection.createStatement().use { it.execute(sql) }
+                    }
+                    connection.rollback(sp)
+                    assertEquals("42501", error.sqlState)
                 }
-
-                val spDirectUpdate = connection.setSavepoint()
-                try {
-                    connection.createStatement().executeUpdate(
-                        "UPDATE mobile.profiles SET level_xp = 99999, coins = 99999 WHERE id = mobile.actor()"
-                    )
-                    fail("Direct update of profiles must be rejected by RLS / permissions")
-                } catch (e: SQLException) {
-                    connection.rollback(spDirectUpdate)
+                denied("UPDATE mobile.profiles SET level_xp=99999 WHERE id=mobile.actor()")
+                if (!ReleaseSchema.gameSync) {
+                    denied("INSERT INTO mobile.user_game_records(user_id,game_type,difficulty,score,xp_earned) " +
+                        "VALUES (mobile.actor(),'MATH_SPEED','EASY',100,9999)")
+                    denied("SELECT * FROM mobile.user_game_records")
+                    val users = UserSyncRepository()
+                    assertEquals(userA.toString(), users.getUserProfile(connection, userA)?.userId)
+                    assertNull(users.getUserProfile(connection, userB))
+                    setRuntimeActor(connection, userB)
+                    assertNull(users.getUserProfile(connection, userA))
+                    assertEquals(userB.toString(), users.getUserProfile(connection, userB)?.userId)
+                    return
                 }
+                denied("INSERT INTO mobile.user_game_records(user_id,session_id,game_type,difficulty,score,xp_earned) " +
+                    "VALUES (mobile.actor(),'cheat_001','MATH_SPEED','EXPERT',1000,9999)")
+                denied("UPDATE mobile.profiles SET level_xp=99999, coins=99999 WHERE id=mobile.actor()")
 
                 // 2. Sync legitimate verified batch via GameSyncRepository (matches V15 SQL function + Kotlin policy)
                 val repo = GameSyncRepository()

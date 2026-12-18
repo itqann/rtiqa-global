@@ -50,6 +50,12 @@ object RetrofitNetworkClient {
             .build()
     }
 
+    fun identity(client: OkHttpClient): com.rtiqa.core.network.api.IdentityApi =
+        Retrofit.Builder().baseUrl(DEFAULT_BASE_URL)
+            .client(client.newBuilder().retryOnConnectionFailure(false).build())
+            .addConverterFactory(MoshiConverterFactory.create(createMoshi())).build()
+            .create(com.rtiqa.core.network.api.IdentityApi::class.java)
+
     @Volatile
     var activeApiService: RtiqaApiService? = null
         private set

@@ -35,7 +35,8 @@ fun RdsTextField(
     errorMessage: String? = null,
     singleLine: Boolean = true,
     visualTransformation: VisualTransformation = VisualTransformation.None,
-    testTag: String = "rds_text_field"
+    testTag: String = "rds_text_field",
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
@@ -49,6 +50,7 @@ fun RdsTextField(
                 .testTag(testTag),
             shape = RdsCornerRadius.Input,
             singleLine = singleLine,
+            keyboardOptions = keyboardOptions,
             isError = isError,
             visualTransformation = visualTransformation,
             leadingIcon = leadingIcon?.let {

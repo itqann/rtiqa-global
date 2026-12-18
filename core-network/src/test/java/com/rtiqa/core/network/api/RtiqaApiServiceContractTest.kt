@@ -40,6 +40,23 @@ class RtiqaApiServiceContractTest {
             .create(RtiqaApiService::class.java)
     }
 
+    @Test fun authUsesPasswordVerbatimAndDecodesPendingAndRotatingGrants() = runTest {
+        mockWebServer.enqueue(MockResponse().setResponseCode(202).setBody("""{"confirmationRequired":true}"""))
+        val password = " SpacePass123 "
+        val registration = apiService.register(RegisterRequestDto("Alex", "a@example.invalid", password))
+        assertTrue(registration.body()!!.confirmationRequired)
+        assertNull(registration.body()!!.user)
+        val request = mockWebServer.takeRequest()
+        assertEquals("/api/v1/auth/register", request.path)
+        assertTrue(request.body.readUtf8().contains(""""password":"$password""""))
+        mockWebServer.enqueue(MockResponse().setBody("""{"token":"access","refresh_token":"rotate","user":{
+          "id":"a","name":"Alex","email":"a@example.invalid","totalXp":0,"streakCount":0}}"""))
+        val login = apiService.login(LoginRequestDto("a@example.invalid", password))
+        assertEquals("rotate", login.body()!!.refresh_token)
+        assertTrue(mockWebServer.takeRequest().body.readUtf8().contains(""""password":"$password""""))
+        assertEquals("AuthResponseDto(redacted)", login.body().toString())
+    }
+
     @After
     fun tearDown() {
         mockWebServer.shutdown()

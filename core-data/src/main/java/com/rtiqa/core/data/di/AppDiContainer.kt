@@ -79,7 +79,7 @@ class AppDiContainer(val context: Context) {
         RtiqaPreferencesDataStore(context)
     }
 
-    val restSessionStore: RestSessionStore by lazy {
+    val restSessionStore: RestSessionStoreImpl by lazy {
         RestSessionStoreImpl(coreDiContainer.securityManager)
     }
 
@@ -105,10 +105,7 @@ class AppDiContainer(val context: Context) {
     }
 
     val authRemoteDataSource: AuthRemoteDataSource by lazy {
-        NodeAuthDataSourceImpl(
-            restApiContract = restNetworkClient.api,
-            sessionStore = restSessionStore
-        )
+        NodeAuthDataSourceImpl(authRepository)
     }
 
     val remoteSyncDataSource: RemoteSyncDataSource by lazy {
@@ -139,12 +136,12 @@ class AppDiContainer(val context: Context) {
 
     val authRepository: AuthRepositoryImpl by lazy {
         AuthRepositoryImpl(
+            identity = RetrofitNetworkClient.identity(okHttpClient),
             database = database,
             apiService = apiService,
             userProfileDao = database.userProfileDao(),
             preferencesDataStore = preferencesDataStore,
             securityManager = coreDiContainer.securityManager,
-            authRemoteDataSource = authRemoteDataSource,
             sessionStore = restSessionStore,
             syncMutex = globalSyncMutex
         )
@@ -175,6 +172,8 @@ class AppDiContainer(val context: Context) {
 
     val userRepository: UserRepositoryContract by lazy {
         UserRepositoryImpl(
+            currentUserId = authRepository::getCurrentUserId,
+            syncMutex = globalSyncMutex,
             userProfileDao = database.userProfileDao(),
             remoteSyncDataSource = remoteSyncDataSource
         )

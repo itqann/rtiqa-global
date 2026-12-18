@@ -17,44 +17,29 @@ class NetworkRetryInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (request.method == "POST" && request.header("Idempotency-Key") == null) {
+        if (request.url.encodedPath.startsWith("/api/v1/auth/") ||
+            (request.method == "POST" && request.header("Idempotency-Key") == null)) {
             return chain.proceed(request)
         }
-        var response: Response? = null
-        var exception: Exception? = null
-        var tryCount = 0
-
-        while (tryCount < maxRetries) {
+        for (attempt in 1..maxRetries) {
             try {
-                tryCount++
-                response = chain.proceed(request)
-                if (response.isSuccessful || !isRetryableStatusCode(response.code)) {
-                    return response
-                }
-                
-                // If 5xx error, close response body before retrying
+                val response = chain.proceed(request)
+                // Retrofit still needs to read the body of the final error response.
+                if (attempt == maxRetries || !isRetryableStatusCode(response.code)) return response
                 response.close()
             } catch (e: IOException) {
-                exception = e
-                RtiqaLog.w(tag, "Attempt $tryCount failed with network exception: ${e.message}")
+                if (attempt == maxRetries || chain.call().isCanceled()) throw e
+                RtiqaLog.w(tag, "Retrying after network failure on attempt $attempt")
             }
 
-            if (tryCount < maxRetries) {
-                val backoffMs = initialDelayMs * (1 shl (tryCount - 1))
-                try {
-                    Thread.sleep(backoffMs)
-                } catch (e: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    break
-                }
+            try {
+                Thread.sleep(initialDelayMs * (1 shl (attempt - 1)))
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw java.io.InterruptedIOException("Network retry interrupted")
             }
         }
-
-        if (response != null) {
-            return response
-        }
-
-        throw exception ?: IOException("Network request failed after $maxRetries attempts")
+        throw IOException("No network attempts configured")
     }
 
     private fun isRetryableStatusCode(code: Int): Boolean {

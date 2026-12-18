@@ -121,18 +121,7 @@ object DatabaseFactory {
     }
 
     suspend fun checkHealth(): Boolean = try {
-        scoped(null) { conn ->
-            conn.createStatement().use { statement ->
-                statement.executeQuery(
-                    """SELECT current_user='rtiqa_runtime' AND NOT rolsuper AND NOT rolbypassrls
-                       AND NOT has_schema_privilege(current_user,'mobile','CREATE')
-                       AND (SELECT count(*) FROM mobile.schema_history WHERE version BETWEEN 1 AND 15)=15
-                       AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace
-                          AND relkind IN ('r','p') AND NOT relrowsecurity)
-                       FROM pg_roles WHERE rolname=current_user"""
-                ).use { it.next() && it.getBoolean(1) }
-            }
-        }
+        scoped(null) { conn -> ReleaseSchema.ready(conn) }
     } catch (e: Exception) {
         logger.error("Database readiness failure: ${e.javaClass.simpleName}")
         false
@@ -160,7 +149,7 @@ object DatabaseFactory {
                        AND m.status='ACTIVE' AND o.status='ACTIVE'
                        ORDER BY m.created_at, m.organization_id LIMIT 1"""
                 ).use { if (it.next()) it.getString(1) else null }
-                stmt.executeQuery("SELECT name,streak_days,level_xp,coins FROM profiles WHERE id=actor()").use {
+                stmt.executeQuery("SELECT name,streak_days,level_xp,${ReleaseSchema.profileCoins} FROM profiles WHERE id=actor()").use {
                     check(it.next())
                     SessionProfile(organization, it.getString(1), it.getInt(2), it.getInt(3), it.getInt(4))
                 }

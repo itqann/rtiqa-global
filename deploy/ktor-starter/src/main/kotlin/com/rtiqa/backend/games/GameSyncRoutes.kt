@@ -48,10 +48,17 @@ class DatabaseGameSyncHandler(
 
 fun Route.gameSyncRoutes(
     handler: GameSyncHandler = DatabaseGameSyncHandler(),
-    authProvider: String = "auth-jwt"
+    authProvider: String = "auth-jwt",
+    available: Boolean = com.rtiqa.backend.database.ReleaseSchema.gameSync
 ) {
     authenticate(authProvider) {
         route("/api/v1/games") {
+            // Keep authentication and the offline queue intact when server scoring is unavailable.
+            if (!available) {
+                post("/records/sync") { call.respond(HttpStatusCode.ServiceUnavailable) }
+                get("/records") { call.respond(HttpStatusCode.ServiceUnavailable) }
+                return@route
+            }
             post("/records/sync") {
                 val subject = call.principal<JWTPrincipal>()?.payload?.subject
                 if (!isUUID(subject)) {

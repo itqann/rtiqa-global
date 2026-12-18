@@ -70,6 +70,8 @@ fun ProfileScreen(
     onNavigateToTeacherDashboard: () -> Unit = {},
     onNavigateToIdentitySecurity: () -> Unit = {},
     onLogout: () -> Unit = {},
+    onLogin: () -> Unit,
+    onRegister: () -> Unit,
     isArabic: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -114,13 +116,13 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = userProfile.name,
+                        text = if (userProfile.id.isBlank()) (if (isArabic) "زائر" else "Guest") else userProfile.name,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
 
                     Text(
-                        text = userProfile.email,
+                        text = if (userProfile.id.isBlank()) (if (isArabic) "غير مسجّل الدخول" else "Signed out") else userProfile.email,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -182,37 +184,46 @@ fun ProfileScreen(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = onNavigateToIdentitySecurity,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Security,
-                            contentDescription = "الهوية والأمان",
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = if (isArabic) "الهوية الرقمية والرقابة الأبوية" else "Digital Identity & Security", fontWeight = FontWeight.Bold)
-                    }
+                    if (userProfile.id.isBlank()) {
+                        Button(onClick = onLogin, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (isArabic) "تسجيل الدخول" else "Sign in")
+                        }
+                        OutlinedButton(onClick = onRegister, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (isArabic) "إنشاء حساب" else "Create account")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onNavigateToIdentitySecurity,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = "الهوية والأمان",
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = if (isArabic) "الهوية الرقمية والرقابة الأبوية" else "Digital Identity & Security", fontWeight = FontWeight.Bold)
+                        }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = onLogout,
-                        modifier = Modifier.fillMaxWidth().testTag("profile_logout_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = "تسجيل الخروج",
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "تسجيل الخروج", fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = onLogout,
+                            modifier = Modifier.fillMaxWidth().testTag("profile_logout_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = if (isArabic) "الخروج من هذا الجهاز" else "Sign out on this device",
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = if (isArabic) "الخروج من هذا الجهاز" else "Sign out on this device", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

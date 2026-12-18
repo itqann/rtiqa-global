@@ -155,7 +155,8 @@ class GameSyncRoutesTest {
     }
 
     private fun Application.installTestEnv(
-        activeUserId: UUID?, handler: GameSyncHandler, available: Boolean = true
+        activeUserId: UUID?, handler: GameSyncHandler, available: Boolean = true,
+        supportedGameTypes: Set<String> = GameScoringPolicy.VALID_GAME_TYPES
     ) {
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
@@ -172,7 +173,7 @@ class GameSyncRoutesTest {
                 }
             }
         }
-        routing { gameSyncRoutes(handler, available = available) }
+        routing { gameSyncRoutes(handler, available = available, supportedGameTypes = supportedGameTypes) }
     }
 
     @Test
@@ -273,6 +274,7 @@ class GameSyncRoutesTest {
         application { installTestEnv(userA, handler) }
 
         val invalidPayloads = listOf(
+            """{"rounds":[{"sessionId":"private_round","gameType":"PRIVATE_INPUT"}""",
             """{"rounds":[]}""",
             """{"rounds":[{"sessionId":"bad","gameType":"MATH_SPEED","difficulty":"EASY","correctCount":1,"totalCount":5,"durationSeconds":20}]}""",
             """{"rounds":[{"sessionId":"valid_session_1","gameType":"UNKNOWN","difficulty":"EASY","correctCount":1,"totalCount":5,"durationSeconds":20}]}""",
@@ -288,6 +290,7 @@ class GameSyncRoutesTest {
                 setBody(payload)
             }
             assertEquals(HttpStatusCode.BadRequest, res.status, "Expected 400 for payload: $payload")
+            assertFalse(res.bodyAsText().contains("PRIVATE_INPUT"))
         }
     }
 
@@ -391,5 +394,53 @@ class GameSyncRoutesTest {
         assertEquals("TRAINING", trainingRes.recordType)
         assertTrue(trainingRes.xpEarned in 1..5)
         assertEquals(0, trainingRes.coinsEarned)
+    }
+    @Test
+    fun `official math release rejects other game uploads without writing any round`() = testApplication {
+        val user = UUID.randomUUID()
+        val handler = InMemoryGameSyncHandler().apply { seedUser(user) }
+        application { installTestEnv(user, handler, supportedGameTypes = setOf("MATH_SPEED")) }
+        val mixed = """{"rounds":[
+            {"sessionId":"math_scope_001","gameType":"MATH_SPEED","difficulty":"EASY","correctCount":1,"totalCount":1,"durationSeconds":5},
+            {"sessionId":"other_scope_001","gameType":"MEMORY_MATRIX","difficulty":"EASY","correctCount":1,"totalCount":1,"durationSeconds":5}
+        ]}"""
+        val response = client.post("/api/v1/games/records/sync") {
+            contentType(ContentType.Application.Json); setBody(mixed)
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+        assertEquals(0, handler.getHistory(user, 50)?.totalRounds)
+        val math = client.post("/api/v1/games/records/sync") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"rounds":[{"sessionId":"math_scope_001","gameType":"MATH_SPEED","difficulty":"EASY","correctCount":1,"totalCount":1,"durationSeconds":5}]}""")
+        }
+        assertEquals(HttpStatusCode.OK, math.status)
+        assertEquals(1, handler.getHistory(user, 50)?.totalRounds)
+    }
+
+    @Test
+    fun `V17 accepts a mixed batch once and rejects unreleased games atomically`() = testApplication {
+        val user = UUID.randomUUID()
+        val handler = InMemoryGameSyncHandler().apply { seedUser(user) }
+        val games = com.rtiqa.backend.database.ReleaseSchema.supportedGames
+        assertEquals(setOf("MATH_SPEED", "MEMORY_MATRIX"), games)
+        application { installTestEnv(user, handler, supportedGameTypes = games) }
+        val mixed = """{"rounds":[
+            {"sessionId":"unified_math","gameType":"MATH_SPEED","difficulty":"EASY","correctCount":1,"totalCount":1,"durationSeconds":5},
+            {"sessionId":"unified_memory","gameType":"MEMORY_MATRIX","difficulty":"EASY","correctCount":4,"totalCount":4,"durationSeconds":10}
+        ]}"""
+        val blocked = client.post("/api/v1/games/records/sync") {
+            contentType(ContentType.Application.Json)
+            setBody(mixed.replace("MEMORY_MATRIX", "LOGIC_PUZZLE"))
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, blocked.status)
+        assertEquals(0, handler.getHistory(user, 50)?.totalRounds)
+        repeat(2) {
+            val accepted = client.post("/api/v1/games/records/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(mixed)
+            }
+            assertEquals(HttpStatusCode.OK, accepted.status)
+            assertEquals(2, handler.getHistory(user, 50)?.totalRounds)
+        }
     }
 }

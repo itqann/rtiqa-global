@@ -68,7 +68,8 @@ class OfflineSyncManager(
     private val securityManager: com.rtiqa.core.security.SecurityManager? = null,
     private val preferences: RtiqaPreferencesDataStore? = null,
     private val scheduleUpload: () -> Unit = {},
-    private val userProfileDao: UserProfileDao? = null
+    private val userProfileDao: UserProfileDao? = null,
+    private val allowedGames: Set<String>? = null
 ) : OfflineSyncContract {
     private val tag = "OfflineSyncManager"
 
@@ -99,12 +100,8 @@ class OfflineSyncManager(
     }
 
     override suspend fun enqueueOfflineAction(actionType: String, payloadJson: String): RtiqaResult<Unit> =
-        enqueueForOwner(actionType, payloadJson, null)
+        enqueueOwnedAction(actionType, payloadJson, null)
 
-    suspend fun enqueueGameSessionForOwner(ownerUserId: String, payloadJson: String): RtiqaResult<Unit> =
-        enqueueForOwner("GAME_SESSION_RECORD", payloadJson, ownerUserId)
-
-    // Inspect the active queue once on reconnect, even with a long offline backlog.
     suspend fun queuedGameSessionIdsForOwner(owner: String): Set<String> = syncMutex.withLock {
         val session = sessionStore.getSessionId()
         if (session.isNullOrBlank() || securityManager?.getEncryptedString("user_id") != owner) {
@@ -116,7 +113,12 @@ class OfflineSyncManager(
             .toSet()
     }
 
-    private suspend fun enqueueForOwner(actionType: String, payloadJson: String, expectedOwner: String?): RtiqaResult<Unit> {
+    suspend fun enqueueGameSessionForOwner(ownerUserId: String, payloadJson: String): RtiqaResult<Unit> {
+        if (ownerUserId.isBlank()) return RtiqaResult.Error(RtiqaError.AuthError("Missing game round owner"))
+        return enqueueOwnedAction("GAME_SESSION_RECORD", payloadJson, ownerUserId)
+    }
+
+    private suspend fun enqueueOwnedAction(actionType: String, payloadJson: String, expectedOwner: String?): RtiqaResult<Unit> {
         return syncMutex.withLock {
             val sessionId = sessionStore.getSessionId()
             if (sessionId.isNullOrBlank()) {
@@ -129,9 +131,10 @@ class OfflineSyncManager(
                 return@withLock RtiqaResult.Error(RtiqaError.AuthError("No authenticated user ID"))
             }
             if (expectedOwner != null && expectedOwner != userId) {
-                return@withLock RtiqaResult.Error(RtiqaError.AuthError("Game owner changed"))
+                return@withLock RtiqaResult.Error(RtiqaError.AuthError("Game round owner changed"))
             }
             try {
+                var queueId = UUID.randomUUID().toString()
                 var finalPayload = payloadJson
                 val orgId = sessionStore.getActiveOrganizationId()
                 when (actionType) {
@@ -148,16 +151,25 @@ class OfflineSyncManager(
                         require(game.mistakesCount >= 0 && game.durationSeconds >= 0 && game.comboPeak in 0..game.correctCount)
                         // Strip any untrusted fields and store only server-verifiable gameplay metrics.
                         finalPayload = QueuedGameSession.adapter.toJson(game)
-                        // A crash can leave a saved record and its already-enqueued action.
                         if (expectedOwner != null) {
-                            val existing = syncDao.getPendingSyncItemsList(userId, sessionId)
-                                .filter { it.actionType == "GAME_SESSION_RECORD" }
-                                .firstOrNull { runCatching { QueuedGameSession.adapter.fromJson(it.payloadJson)?.sessionId }.getOrNull() == game.sessionId }
-                            if (existing != null) {
-                                return@withLock if (QueuedGameSession.adapter.fromJson(existing.payloadJson) == game)
-                                    RtiqaResult.Success(Unit)
-                                else RtiqaResult.Error(RtiqaError.DatabaseError("Conflicting queued game session"))
+                            require(game.gameType == "MATH_SPEED" || game.gameType == "MEMORY_MATRIX")
+                            val pending = syncDao.getPendingSyncItemsList(userId, sessionId)
+                            val matching = pending.asSequence().filter { it.actionType == "GAME_SESSION_RECORD" }
+                                .mapNotNull { runCatching { QueuedGameSession.adapter.fromJson(it.payloadJson) }.getOrNull() }
+                                .filter { it.sessionId == game.sessionId }.toList()
+                            if (sessionStore.getSessionId() != sessionId || securityManager?.getEncryptedString("user_id") != userId) {
+                                return@withLock RtiqaResult.Error(RtiqaError.AuthError("Game round session changed"))
                             }
+                            if (matching.isNotEmpty()) {
+                                // A legacy recovery may lack answers; never overwrite an already queued original.
+                                if (matching.all { it == game } || (game.recordType == "TRAINING" && game.items.isEmpty() && matching.all { it.gameType == game.gameType })) {
+                                    scheduleUpload()
+                                    return@withLock RtiqaResult.Success(Unit)
+                                }
+                                return@withLock RtiqaResult.Error(RtiqaError.DatabaseError("Conflicting game round payload"))
+                            }
+                            val prefix = if (game.gameType == "MATH_SPEED") "math" else "memory"
+                            queueId = UUID.nameUUIDFromBytes("$prefix:$userId:$sessionId:${game.sessionId}".toByteArray(Charsets.UTF_8)).toString()
                         }
                     }
                     else -> {
@@ -173,7 +185,7 @@ class OfflineSyncManager(
                     }
                 }
                 val syncItem = SyncQueueEntity(
-                    id = UUID.randomUUID().toString(),
+                    id = queueId,
                     actionType = actionType,
                     payloadJson = finalPayload,
                     createdAt = System.currentTimeMillis(),
@@ -194,10 +206,20 @@ class OfflineSyncManager(
         }
     }
 
-    // Serialize worker and foreground drains before they read the same pending items.
-    private val drainMutex = Mutex()
+    // A foreground refresh and WorkManager can wake together. Serialize drains
+    // without holding the account mutex during network I/O.
+    private val uploadMutex = Mutex()
 
-    suspend fun syncPendingItemsNow(): RtiqaResult<Unit> = drainMutex.withLock { drainPendingItems() }
+    fun gameSyncSession(owner: String): com.rtiqa.core.network.api.GameSyncSession? =
+        synchronized(sessionStore) {
+            if (securityManager?.getEncryptedString("user_id") != owner ||
+                sessionStore.getSessionToken().isNullOrBlank()) return@synchronized null
+            sessionStore.getSessionId()?.takeIf { it.isNotBlank() }?.let {
+                com.rtiqa.core.network.api.GameSyncSession(it)
+            }
+        }
+
+    suspend fun syncPendingItemsNow(): RtiqaResult<Unit> = uploadMutex.withLock { drainPendingItems() }
 
     private suspend fun drainPendingItems(): RtiqaResult<Unit> {
         val session = sessionStore.getSessionId() ?: return RtiqaResult.Success(Unit)
@@ -246,19 +268,20 @@ class OfflineSyncManager(
                     val parsed = runCatching { QueuedGameSession.adapter.fromJson(entity.payloadJson) }.getOrNull()
                     if (parsed != null && parsed.sessionId.isNotBlank()) entity to parsed else null
                 }
+                // Keep other games' pending records intact until their own release is approved.
+                .filter { (_, game) -> allowedGames == null || game.gameType in allowedGames }
 
-            // A full offline memory round can contain 100 attempts. Limit the encoded
-            // payload as well as the round count, otherwise a backlog can exceed the 32 KiB API limit.
-            for (batch in boundedGameBatches(gamePairs) { (_, game) ->
-                QueuedGameSession.adapter.toJson(game).toByteArray(Charsets.UTF_8).size
-            }) {
-                if (sessionStore.getSessionId() != session ||
-                    securityManager?.getEncryptedString("user_id") != owner ||
-                    sessionStore.getSessionToken().isNullOrBlank()
-                ) {
-                    return RtiqaResult.Error(RtiqaError.AuthError())
+            // Only identical retries of a session can share an acknowledgement.
+            val bySession = mutableMapOf<String, QueuedGameSession>()
+            val uniquePairs = gamePairs.filter { (_, game) ->
+                val previous = bySession.putIfAbsent(game.sessionId, game)
+                if (previous != null && previous != game) {
+                    return RtiqaResult.Error(RtiqaError.DatabaseError("Conflicting queued game session"))
                 }
-                val request = NetworkGameSyncBatchRequestDto(
+                previous == null
+            }
+            fun buildGameRequest(batch: List<Pair<SyncQueueEntity, QueuedGameSession>>): NetworkGameSyncBatchRequestDto {
+                return NetworkGameSyncBatchRequestDto(
                     rounds = batch.map { (_, game) ->
                         NetworkGameSessionSyncItemDto(
                             sessionId = game.sessionId,
@@ -276,41 +299,56 @@ class OfflineSyncManager(
                         )
                     }
                 )
-                // Hold the same account-transition mutex used by login/logout while the
-                // interceptor selects the bearer and sends this bounded batch.
-                syncMutex.withLock {
-                    if (sessionStore.getSessionId() != session ||
-                        securityManager?.getEncryptedString("user_id") != owner ||
-                        sessionStore.getSessionToken().isNullOrBlank()
-                    ) return RtiqaResult.Error(RtiqaError.AuthError())
-                    val response = apiService.syncGameRecords(request)
-                    if (!response.isSuccessful) {
-                        val code = response.code()
-                        return if (code == 401 || code == 403) {
-                            RtiqaResult.Error(RtiqaError.AuthError("Game sync rejected (HTTP $code)"))
-                        } else {
-                            RtiqaResult.Error(RtiqaError.NetworkError("Game sync HTTP $code", statusCode = code))
-                        }
+            }
+            val gameAdapter = RetrofitNetworkClient.createMoshi().adapter(NetworkGameSyncBatchRequestDto::class.java)
+            val gameBatches = boundedGameBatches(uniquePairs) { (_, game) ->
+                QueuedGameSession.adapter.toJson(game).toByteArray(Charsets.UTF_8).size
+            }
+
+            for (batch in gameBatches) {
+                if (sessionStore.getSessionId() != session ||
+                    securityManager?.getEncryptedString("user_id") != owner ||
+                    sessionStore.getSessionToken().isNullOrBlank()
+                ) {
+                    return RtiqaResult.Error(RtiqaError.AuthError())
+                }
+                if (gameAdapter.toJson(buildGameRequest(batch)).toByteArray(Charsets.UTF_8).size > 32_768) {
+                    return RtiqaResult.Error(RtiqaError.DatabaseError("Game round exceeds sync request limit"))
+                }
+                val request = buildGameRequest(batch)
+                val response = apiService.syncGameRecords(request, com.rtiqa.core.network.api.GameSyncSession(session))
+                if (!response.isSuccessful) {
+                    val code = response.code()
+                    return if (code == 401 || code == 403) {
+                        RtiqaResult.Error(RtiqaError.AuthError("Game sync rejected (HTTP $code)"))
+                    } else {
+                        RtiqaResult.Error(RtiqaError.NetworkError("Game sync HTTP $code", statusCode = code))
                     }
-                    val body = response.body()
-                    if (body == null || !body.success) {
-                        return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
-                    }
-                    val ackedSessionIds = body.results.mapTo(mutableSetOf()) { it.sessionId }
-                    if (ackedSessionIds != batch.map { it.second.sessionId }.toSet() ||
-                        body.results.size != ackedSessionIds.size) {
-                        return RtiqaResult.Error(RtiqaError.SyncError("Unexpected game acknowledgement"))
-                    }
+                }
+                val body = response.body()
+                if (body == null || !body.success) {
+                    return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
+                }
+                val ackedSessionIds = body.results.mapTo(mutableSetOf()) { it.sessionId }
+                val expected = request.rounds.associate { it.sessionId to it.gameType }
+                if (body.results.size != expected.size || ackedSessionIds != expected.keys ||
+                    body.results.any { expected[it.sessionId] != it.gameType }) {
+                    return RtiqaResult.Error(RtiqaError.SyncError("Incomplete or inconsistent game acknowledgement"))
+                }
+                val reconciliation = syncMutex.withLock {
                     if (sessionStore.getSessionId() != session ||
                         securityManager?.getEncryptedString("user_id") != owner ||
                         sessionStore.getSessionToken().isNullOrBlank()
                     ) {
-                        return RtiqaResult.Error(RtiqaError.AuthError())
+                        return@withLock RtiqaResult.Error(RtiqaError.AuthError())
                     }
-                    // A server ACK alone is insufficient. Keep the queue until Room commits the result.
+                    // 1. MUST perform local reconciliation FIRST before deleting any sync queue items.
+                    // If local reconciliation fails or throws, the items remain in syncDao to be retried safely.
                     val reconciler = gameSyncReconciler
-                        ?: return RtiqaResult.Error(RtiqaError.SyncError("Missing game reconciliation handler"))
-                    reconciler.onGameBatchSynced(owner, body)
+                    if (reconciler == null && expected.values.any { it == "MATH_SPEED" || it == "MEMORY_MATRIX" }) {
+                        return@withLock RtiqaResult.Error(RtiqaError.SyncError("Missing game result storage"))
+                    }
+                    reconciler?.onGameBatchSynced(owner, body)
 
                     val existingProfile = userProfileDao?.getUserProfile()?.firstOrNull()
                     if (existingProfile != null && existingProfile.id == owner) {
@@ -319,13 +357,13 @@ class OfflineSyncManager(
                         )
                     }
 
-                    batch.forEach { (entity, game) ->
-                        if (game.sessionId in ackedSessionIds) {
-                            syncDao.deleteSyncItem(entity.id)
-                        }
-                    }
+                    // Remove exact retries only after the corresponding result is durable.
+                    gamePairs.filter { (_, game) -> game.sessionId in ackedSessionIds }
+                        .forEach { (entity, _) -> syncDao.deleteSyncItem(entity.id) }
                     preferences?.updateLastSyncTimestamp(System.currentTimeMillis())
+                    RtiqaResult.Success(Unit)
                 }
+                if (reconciliation is RtiqaResult.Error) return reconciliation
             }
 
             RtiqaResult.Success(Unit)
@@ -346,7 +384,6 @@ class OfflineSyncManager(
     }
 }
 
-/** Reserve JSON envelope overhead; keep each request below the server limit of 32768 bytes. */
 internal fun <T> boundedGameBatches(items: List<T>, encodedSize: (T) -> Int): List<List<T>> {
     val result = mutableListOf<List<T>>()
     var batch = mutableListOf<T>()

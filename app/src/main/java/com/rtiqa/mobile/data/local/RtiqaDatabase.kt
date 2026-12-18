@@ -7,11 +7,13 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.rtiqa.mobile.data.local.dao.CourseDao
 import com.rtiqa.mobile.data.local.dao.GameRecordDao
+import com.rtiqa.mobile.data.local.dao.MathRoundDraftDao
 import com.rtiqa.mobile.data.local.dao.LessonDao
 import com.rtiqa.mobile.data.local.dao.SyncQueueDao
 import com.rtiqa.mobile.data.local.dao.UserProfileDao
 import com.rtiqa.mobile.data.local.entity.CourseEntity
 import com.rtiqa.mobile.data.local.entity.GameRecordEntity
+import com.rtiqa.mobile.data.local.entity.MathRoundDraftEntity
 import com.rtiqa.mobile.data.local.entity.LessonEntity
 import com.rtiqa.mobile.data.local.entity.SyncQueueEntity
 import com.rtiqa.mobile.data.local.entity.UserProfileEntity
@@ -25,9 +27,10 @@ import kotlinx.coroutines.launch
         LessonEntity::class,
         UserProfileEntity::class,
         SyncQueueEntity::class,
-        GameRecordEntity::class
+        GameRecordEntity::class,
+        MathRoundDraftEntity::class
     ],
-    version = 5,
+    version = 7,
     exportSchema = false
 )
 abstract class RtiqaDatabase : RoomDatabase() {
@@ -37,6 +40,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
     abstract fun userProfileDao(): UserProfileDao
     abstract fun syncQueueDao(): SyncQueueDao
     abstract fun gameRecordDao(): GameRecordDao
+    abstract fun mathRoundDraftDao(): MathRoundDraftDao
 
     companion object {
         @Volatile
@@ -90,46 +94,104 @@ abstract class RtiqaDatabase : RoomDatabase() {
 
         val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `pendingPayloadJson` TEXT")
+                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `mathSyncPayload` TEXT")
             }
         }
 
-        // Mirror the server's (user, session) identity without losing pending offline transcripts.
         val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""
-                    CREATE TABLE game_records_v5 (
+                    CREATE TABLE IF NOT EXISTS math_round_drafts (
+                        ownerUserId TEXT NOT NULL, difficulty TEXT NOT NULL, ageGroup TEXT NOT NULL,
+                        sessionId TEXT NOT NULL, revision INTEGER NOT NULL, payloadJson TEXT NOT NULL,
+                        PRIMARY KEY(ownerUserId, difficulty, ageGroup)
+                    )
+                """.trimIndent())
+            }
+        }
+
+        // The server scopes session IDs to a user. A history refresh from a second
+        // account must never replace an offline round that belongs to the first.
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE game_records_v6 (
+                        sessionId TEXT NOT NULL, ownerUserId TEXT NOT NULL,
+                        gameType TEXT NOT NULL, difficulty TEXT NOT NULL, ageGroup TEXT NOT NULL,
+                        score INTEGER NOT NULL, maxScore INTEGER NOT NULL,
+                        correctCount INTEGER NOT NULL, totalCount INTEGER NOT NULL,
+                        accuracyPercent INTEGER NOT NULL, xpEarned INTEGER NOT NULL, coinsEarned INTEGER NOT NULL,
+                        durationSeconds INTEGER NOT NULL, comboPeak INTEGER NOT NULL,
+                        playedAt INTEGER NOT NULL, dayKeyUtc TEXT NOT NULL, syncStatus TEXT NOT NULL,
+                        isVerified INTEGER NOT NULL, recordType TEXT NOT NULL, mathSyncPayload TEXT,
+                        PRIMARY KEY(ownerUserId, sessionId)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO game_records_v6
+                    SELECT sessionId, ownerUserId, gameType, difficulty, ageGroup, score, maxScore,
+                           correctCount, totalCount, accuracyPercent, xpEarned, coinsEarned,
+                           durationSeconds, comboPeak, playedAt, dayKeyUtc, syncStatus,
+                           isVerified, recordType, mathSyncPayload FROM game_records
+                """.trimIndent())
+                db.execSQL("DROP TABLE game_records")
+                db.execSQL("ALTER TABLE game_records_v6 RENAME TO game_records")
+                db.execSQL("CREATE INDEX index_game_records_ownerUserId_dayKeyUtc ON game_records(ownerUserId, dayKeyUtc)")
+                db.execSQL("CREATE INDEX index_game_records_ownerUserId_playedAt ON game_records(ownerUserId, playedAt)")
+            }
+        }
+
+        // Both games shipped to testers with overlapping Room versions and different columns.
+        // Inspect the actual source layout before rebuilding the owner-scoped primary key.
+        private fun unifiedGamesMigration(from: Int) = object : androidx.room.migration.Migration(from, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existing = mutableSetOf<String>()
+                db.query("PRAGMA table_info(game_records)").use { cursor ->
+                    val name = cursor.getColumnIndexOrThrow("name")
+                    while (cursor.moveToNext()) existing.add(cursor.getString(name))
+                }
+                fun optional(name: String) = if (name in existing) name else "NULL"
+                MIGRATION_4_5.migrate(db) // CREATE IF NOT EXISTS preserves existing drafts.
+                db.execSQL("""
+                    CREATE TABLE game_records_v7 (
                         sessionId TEXT NOT NULL, ownerUserId TEXT NOT NULL, gameType TEXT NOT NULL,
                         difficulty TEXT NOT NULL, ageGroup TEXT NOT NULL, score INTEGER NOT NULL,
                         maxScore INTEGER NOT NULL, correctCount INTEGER NOT NULL, totalCount INTEGER NOT NULL,
                         accuracyPercent INTEGER NOT NULL, xpEarned INTEGER NOT NULL, coinsEarned INTEGER NOT NULL,
                         durationSeconds INTEGER NOT NULL, comboPeak INTEGER NOT NULL, playedAt INTEGER NOT NULL,
                         dayKeyUtc TEXT NOT NULL, syncStatus TEXT NOT NULL, isVerified INTEGER NOT NULL,
-                        recordType TEXT NOT NULL, pendingPayloadJson TEXT, mistakesCount INTEGER,
+                        recordType TEXT NOT NULL, pendingPayloadJson TEXT, mistakesCount INTEGER, mathSyncPayload TEXT,
                         PRIMARY KEY(ownerUserId, sessionId)
                     )
                 """.trimIndent())
                 // Old rows that have no mistake count remain unknown until server reconciliation.
                 val columns = "sessionId, ownerUserId, gameType, difficulty, ageGroup, score, maxScore, " +
                     "correctCount, totalCount, accuracyPercent, xpEarned, coinsEarned, durationSeconds, " +
-                    "comboPeak, playedAt, dayKeyUtc, syncStatus, isVerified, recordType, pendingPayloadJson"
-                db.execSQL("INSERT INTO game_records_v5 ($columns) SELECT $columns FROM game_records")
+                    "comboPeak, playedAt, dayKeyUtc, syncStatus, isVerified, recordType"
+                db.execSQL("""
+                    INSERT INTO game_records_v7 ($columns, pendingPayloadJson, mistakesCount, mathSyncPayload)
+                    SELECT $columns, ${optional("pendingPayloadJson")}, ${optional("mistakesCount")},
+                           ${optional("mathSyncPayload")} FROM game_records
+                """.trimIndent())
                 db.execSQL("DROP TABLE game_records")
-                db.execSQL("ALTER TABLE game_records_v5 RENAME TO game_records")
+                db.execSQL("ALTER TABLE game_records_v7 RENAME TO game_records")
                 db.execSQL("CREATE INDEX index_game_records_ownerUserId_dayKeyUtc ON game_records(ownerUserId, dayKeyUtc)")
                 db.execSQL("CREATE INDEX index_game_records_ownerUserId_playedAt ON game_records(ownerUserId, playedAt)")
             }
         }
 
+        val MIGRATION_4_7: androidx.room.migration.Migration = unifiedGamesMigration(4)
+        val MIGRATION_5_7: androidx.room.migration.Migration = unifiedGamesMigration(5)
+        val MIGRATION_6_7: androidx.room.migration.Migration = unifiedGamesMigration(6)
+
         fun getDatabase(context: Context): RtiqaDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
+                val instance = INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     RtiqaDatabase::class.java,
                     "rtiqa_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                .fallbackToDestructiveMigration(dropAllTables = true)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_7, MIGRATION_5_7, MIGRATION_6_7)
                 .addCallback(DatabaseCallback(context))
                 .build()
                 INSTANCE = instance

@@ -292,7 +292,7 @@ class OfflineSyncManagerIsolationTest {
         var shouldDropNetwork = true
         val sentBatches = mutableListOf<NetworkGameSyncBatchRequestDto>()
         val api = object : RtiqaApiService by FakeRtiqaApiService() {
-            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): retrofit2.Response<NetworkGameSyncBatchResponseDto> {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto, session: com.rtiqa.core.network.api.GameSyncSession): retrofit2.Response<NetworkGameSyncBatchResponseDto> {
                 if (shouldDropNetwork) throw java.io.IOException("Offline")
                 sentBatches.add(request)
                 return retrofit2.Response.success(

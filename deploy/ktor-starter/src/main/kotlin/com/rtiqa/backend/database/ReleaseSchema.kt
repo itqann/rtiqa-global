@@ -7,7 +7,7 @@ internal object ReleaseSchema {
     val migrations = checkNotNull(javaClass.getResourceAsStream("/db/release.txt"))
         .bufferedReader().use { it.readLines() }
         .also { files ->
-            check(files.size in 14..16)
+            check(files.size in 14..17)
             files.forEachIndexed { index, file ->
                 check(Regex("V${index + 1}__[a-z0-9_]+[.]sql").matches(file))
                 check(ReleaseSchema::class.java.getResource("/db/migration/$file") != null)
@@ -15,6 +15,11 @@ internal object ReleaseSchema {
         }
 
     val gameSync = migrations.size >= 15
+    val supportedGames = when (migrations.size) {
+        17 -> linkedSetOf("MATH_SPEED", "MEMORY_MATRIX")
+        16 -> setOf("MATH_SPEED")
+        else -> emptySet()
+    }
     val profileCoins = if (gameSync) "coins" else "0 AS coins"
 
     // V9 intentionally grants the runtime SELECT(version) only. The operator migration
@@ -26,6 +31,11 @@ internal object ReleaseSchema {
             AND NOT has_column_privilege('mobile.profiles','coins','UPDATE')
             AND NOT has_any_column_privilege('mobile.user_game_records','INSERT,UPDATE')
             AND NOT has_table_privilege('mobile.user_game_records','DELETE,TRUNCATE')
+            AND NOT EXISTS (
+                SELECT FROM pg_proc p
+                CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) acl
+                WHERE p.oid='mobile.record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text)'::regprocedure
+                    AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
             AND has_function_privilege(
                 'mobile.record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text)',
                 'EXECUTE')

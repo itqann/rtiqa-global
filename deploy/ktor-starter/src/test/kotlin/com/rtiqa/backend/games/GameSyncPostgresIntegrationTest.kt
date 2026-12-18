@@ -88,9 +88,9 @@ class GameSyncPostgresIntegrationTest {
                     comboPeak = 3,
                     recordType = "VERIFIED_ACHIEVEMENT",
                     items = listOf(
-                        GameItemTelemetryDto("15 + 12 = ?", "27", isCorrect = true, responseTimeMs = 5000),
-                        GameItemTelemetryDto("40 - 15 = ?", "25", isCorrect = true, responseTimeMs = 6000),
-                        GameItemTelemetryDto("8 * 4 = ?", "32", isCorrect = true, responseTimeMs = 6000)
+                        GameItemTelemetryDto("15 + 12 = ?", "27", isCorrect = true, responseTimeMs = 7000),
+                        GameItemTelemetryDto("40 - 15 = ?", "25", isCorrect = true, responseTimeMs = 9000),
+                        GameItemTelemetryDto("8 * 4 = ?", "32", isCorrect = true, responseTimeMs = 9000)
                     ),
                     playedAt = System.currentTimeMillis() - 120_000L
                 )

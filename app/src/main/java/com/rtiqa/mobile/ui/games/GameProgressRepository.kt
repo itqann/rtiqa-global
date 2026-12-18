@@ -74,8 +74,11 @@ class GameProgressRepository(
         val todayXp = gameRecordDao.getTodayXp(ownerUserId, dayKey)
         val todaySameGameCount = gameRecordDao.getTodayGameCount(ownerUserId, submission.gameType.name, dayKey)
 
+        val math = submission.gameType == GameType.MATH_SPEED
+        val memory = submission.gameType == GameType.MEMORY_MATRIX
+        val durable = math || memory
         val evaluated = GameScoringEngine.evaluate(
-            submission = submission,
+            submission = if (math && !isAuthenticated) submission.copy(recordType = "TRAINING") else submission,
             todayXpAlreadyEarned = todayXp,
             todayRoundsForSameGame = todaySameGameCount
         )
@@ -86,14 +89,13 @@ class GameProgressRepository(
         val durationSafe = submission.durationSeconds.coerceAtLeast(0)
         val comboSafe = submission.comboPeak.coerceIn(0, correctSafe)
 
-        val memory = submission.gameType == GameType.MEMORY_MATRIX
         val initialSyncStatus = when {
             !isAuthenticated -> GameSyncStatus.LOCAL_ONLY
-            memory -> GameSyncStatus.QUEUED_PENDING_INSERT
+            durable -> GameSyncStatus.QUEUED_PENDING_INSERT
             else -> GameSyncStatus.QUEUED_FOR_SYNC
         }
-        val initialRecordType = if (memory) evaluated.recordType else submission.recordType
-        val initialIsVerified = evaluated.isVerified && !memory
+        val initialRecordType = if (durable) evaluated.recordType else submission.recordType
+        val initialIsVerified = evaluated.isVerified && !durable
         val itemsArray = JSONArray()
         for (item in submission.items) {
             itemsArray.put(JSONObject().apply {
@@ -139,6 +141,7 @@ class GameProgressRepository(
             isVerified = initialIsVerified,
             recordType = initialRecordType,
             mistakesCount = mistakesSafe,
+            mathSyncPayload = if (math && isAuthenticated) payloadJson else null,
             pendingPayloadJson = if (memory && isAuthenticated) payloadJson else null
         )
 
@@ -149,14 +152,14 @@ class GameProgressRepository(
         val syncMgr = offlineSyncManager
         if (isNew && isAuthenticated && syncMgr != null) {
             val enqueueResult = try {
-                if (memory) syncMgr.enqueueGameSessionForOwner(ownerUserId, payloadJson)
+                if (durable) syncMgr.enqueueGameSessionForOwner(ownerUserId, payloadJson)
                 else syncMgr.enqueueOfflineAction("GAME_SESSION_RECORD", payloadJson)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 RtiqaResult.Error(RtiqaError.DatabaseError("Enqueue threw exception", e))
             }
-            if (memory && enqueueResult is RtiqaResult.Success) {
+            if (durable && enqueueResult is RtiqaResult.Success) {
                 gameRecordDao.updateSyncStatus(ownerUserId, entity.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
             }
 
@@ -183,6 +186,7 @@ class GameProgressRepository(
     ) {
         if (ownerUserId.isBlank()) return
         for (item in response.results) {
+            val canonical = item.gameType == GameType.MEMORY_MATRIX.name || item.gameType == GameType.MATH_SPEED.name
             gameRecordDao.applyServerVerifiedResult(
                 sessionId = item.sessionId,
                 ownerUserId = ownerUserId,
@@ -195,13 +199,13 @@ class GameProgressRepository(
                 dayKeyUtc = item.dayKeyUtc,
                 isVerified = item.isVerified,
                 recordType = item.recordType,
-                difficulty = item.difficulty.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
-                ageGroup = item.ageGroup.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
+                difficulty = item.difficulty.takeIf { canonical },
+                ageGroup = item.ageGroup.takeIf { canonical },
                 mistakesCount = item.mistakesCount,
-                correctCount = item.correctCount.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
-                totalCount = item.totalCount.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
-                durationSeconds = item.durationSeconds.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
-                comboPeak = item.comboPeak.takeIf { item.gameType == GameType.MEMORY_MATRIX.name }
+                correctCount = item.correctCount.takeIf { canonical },
+                totalCount = item.totalCount.takeIf { canonical },
+                durationSeconds = item.durationSeconds.takeIf { canonical },
+                comboPeak = item.comboPeak.takeIf { canonical }
             )
         }
     }
@@ -217,27 +221,28 @@ class GameProgressRepository(
             syncMgr.queuedGameSessionIdsForOwner(ownerUserId) else emptySet()
         for (rec in pendingRecords) {
             if (rec.syncStatus == GameSyncStatus.QUEUED_FOR_SYNC.code && rec.sessionId in alreadyQueued) continue
-            val payloadJson = rec.pendingPayloadJson ?: JSONObject().apply {
+            val durable = rec.gameType == GameType.MEMORY_MATRIX.name || rec.gameType == GameType.MATH_SPEED.name
+            val payloadJson = rec.pendingPayloadJson ?: rec.mathSyncPayload ?: JSONObject().apply {
                 put("sessionId", rec.sessionId)
                 put("gameType", rec.gameType)
                 put("difficulty", rec.difficulty)
                 put("ageGroup", rec.ageGroup)
                 put("correctCount", rec.correctCount)
                 put("totalCount", rec.totalCount)
-                put("mistakesCount", rec.mistakesCount ?: 0)
+                put("mistakesCount", rec.mistakesCount ?: (rec.totalCount - rec.correctCount).coerceAtLeast(0))
                 put("durationSeconds", rec.durationSeconds)
                 put("comboPeak", rec.comboPeak)
                 put("playedAt", rec.playedAt)
-                put("recordType", if (rec.gameType == GameType.MEMORY_MATRIX.name) "TRAINING" else rec.recordType)
+                put("recordType", if (durable) "TRAINING" else rec.recordType)
                 put("items", JSONArray())
             }.toString()
-            val enqRes = if (rec.gameType == GameType.MEMORY_MATRIX.name)
+            val enqRes = if (durable)
                 syncMgr.enqueueGameSessionForOwner(ownerUserId, payloadJson)
             else syncMgr.enqueueOfflineAction("GAME_SESSION_RECORD", payloadJson)
             if (enqRes is RtiqaResult.Success) {
                 gameRecordDao.updateSyncStatus(ownerUserId, rec.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
-            } else if (rec.gameType == GameType.MEMORY_MATRIX.name) {
-                error("Unable to recover a pending memory round")
+            } else if (durable) {
+                error("Unable to recover a pending game round")
             }
         }
     }
@@ -266,7 +271,9 @@ class GameProgressRepository(
                 return RtiqaResult.Error(RtiqaError.AuthError("Session changed during sync"))
             }
 
-            val historyResponse = apiService.getGameRecords(limit = 50)
+            val session = offlineSyncManager.gameSyncSession(ownerUserId)
+                ?: return RtiqaResult.Error(RtiqaError.AuthError("Session changed before history sync"))
+            val historyResponse = apiService.getGameRecords(session, limit = 50)
             if (!historyResponse.isSuccessful) {
                 val code = historyResponse.code()
                 return if (code == 401 || code == 403) {
@@ -278,7 +285,7 @@ class GameProgressRepository(
             val body = historyResponse.body()
                 ?: return RtiqaResult.Error(RtiqaError.NetworkError("Empty game history response"))
 
-            if (!isActiveOwnerStillValid()) {
+            if (!isActiveOwnerStillValid() || offlineSyncManager.gameSyncSession(ownerUserId)?.id != session.id) {
                 return RtiqaResult.Error(RtiqaError.AuthError("Session changed during history sync"))
             }
 

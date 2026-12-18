@@ -487,7 +487,7 @@ class RtiqaApiServiceContractTest {
                 )
             )
         )
-        val response = apiService.syncGameRecords(req)
+        val response = apiService.syncGameRecords(req, GameSyncSession("owner-session"))
         val recordedRequest = mockWebServer.takeRequest()
 
         assertEquals("POST", recordedRequest.method)
@@ -550,7 +550,7 @@ class RtiqaApiServiceContractTest {
                 .addHeader("Content-Type", "application/json")
         )
 
-        val response = apiService.getGameRecords(limit = 30)
+        val response = apiService.getGameRecords(GameSyncSession("owner-session"), limit = 30)
         val recordedRequest = mockWebServer.takeRequest()
 
         assertEquals("GET", recordedRequest.method)

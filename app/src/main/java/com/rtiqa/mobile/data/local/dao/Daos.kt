@@ -154,7 +154,7 @@ interface GameRecordDao {
     @Query("""
         SELECT COUNT(*) FROM game_records
         WHERE ownerUserId = :ownerUserId AND gameType = :gameType AND dayKeyUtc = :dayKeyUtc
-          AND (gameType != 'MEMORY_MATRIX' OR
+          AND (gameType NOT IN ('MEMORY_MATRIX', 'MATH_SPEED') OR
                (recordType = 'VERIFIED_ACHIEVEMENT' AND (syncStatus != 'SYNCED' OR isVerified = 1)))
     """)
     suspend fun getTodayGameCount(ownerUserId: String, gameType: String, dayKeyUtc: String): Int
@@ -183,7 +183,7 @@ interface GameRecordDao {
     @Query("SELECT sessionId FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus IN ('QUEUED_FOR_SYNC', 'QUEUED_PENDING_INSERT')")
     suspend fun getQueuedSessionIds(ownerUserId: String): List<String>
 
-    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId AND (syncStatus = 'QUEUED_PENDING_INSERT' OR (gameType = 'MEMORY_MATRIX' AND syncStatus = 'QUEUED_FOR_SYNC' AND pendingPayloadJson IS NOT NULL))")
+    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId AND (syncStatus = 'QUEUED_PENDING_INSERT' OR (syncStatus = 'QUEUED_FOR_SYNC' AND (pendingPayloadJson IS NOT NULL OR mathSyncPayload IS NOT NULL))) ORDER BY playedAt ASC")
     suspend fun getPendingInsertRecords(ownerUserId: String): List<com.rtiqa.mobile.data.local.entity.GameRecordEntity>
 
     @Query(
@@ -206,6 +206,7 @@ interface GameRecordDao {
             isVerified = :isVerified,
             recordType = :recordType,
             pendingPayloadJson = NULL,
+            mathSyncPayload = NULL,
             syncStatus = 'SYNCED'
         WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId
         """

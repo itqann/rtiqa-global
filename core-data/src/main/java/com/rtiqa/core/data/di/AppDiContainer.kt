@@ -20,7 +20,6 @@ import com.rtiqa.core.data.repository.PermissionManagerImpl
 import com.rtiqa.core.data.repository.QuizRepositoryImpl
 import com.rtiqa.core.data.repository.UserRepositoryImpl
 import com.rtiqa.core.data.sync.OfflineSyncManager
-import com.rtiqa.core.data.sync.GameSyncReconciler
 import com.rtiqa.core.database.RtiqaDatabase
 import com.rtiqa.core.di.RtiqaCoreDiContainer
 import com.rtiqa.core.domain.di.DomainUseCasesContainer
@@ -125,10 +124,10 @@ class AppDiContainer(val context: Context) {
             scheduleUpload = {
                 com.rtiqa.core.data.worker.OfflineSyncWorker.triggerImmediateSync(context.applicationContext)
             },
-            userProfileDao = database.userProfileDao()
+            userProfileDao = database.userProfileDao(),
+            allowedGames = setOf("MATH_SPEED", "MEMORY_MATRIX")
         ).also { manager ->
-            // WorkManager may run in a new process before any game screen has opened.
-            manager.setGameSyncReconciler(context.applicationContext as? GameSyncReconciler)
+            manager.setGameSyncReconciler(context.applicationContext as? com.rtiqa.core.data.sync.GameSyncReconciler)
         }
     }
 

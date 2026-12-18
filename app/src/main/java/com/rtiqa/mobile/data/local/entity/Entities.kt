@@ -97,6 +97,7 @@ data class GameRecordEntity(
     val isVerified: Boolean = false,
     val recordType: String = "TRAINING",
     val pendingPayloadJson: String? = null,
-    val mistakesCount: Int? = null
+    val mistakesCount: Int? = null,
+    val mathSyncPayload: String? = null
 )
 

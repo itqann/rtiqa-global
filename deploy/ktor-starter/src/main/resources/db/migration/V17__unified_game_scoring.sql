@@ -1,7 +1,5 @@
--- Keep V15 immutable. Align authoritative memory accuracy and practice XP with the Android/Ktor policy.
--- Existing per-actor lock, RLS, daily caps and execute grants are preserved.
-
-CREATE OR REPLACE FUNCTION record_verified_game_session(
+-- Preserve V15 and V16. Apply the verified scoring rules for both games under the same actor lock.
+CREATE OR REPLACE FUNCTION mobile.record_verified_game_session(
     p_session_id text,
     p_game_type text,
     p_difficulty text,
@@ -52,7 +50,8 @@ DECLARE
     v_coins integer := 0;
     v_cap_reached boolean := false;
     v_diminished boolean := false;
-    v_is_verified boolean := COALESCE(p_is_verified, false);
+    v_is_verified boolean := COALESCE(p_is_verified, false)
+        AND (p_game_type <> 'MATH_SPEED' OR p_record_type = 'VERIFIED_ACHIEVEMENT');
     v_record_type text := CASE WHEN COALESCE(p_is_verified, false) AND p_record_type = 'VERIFIED_ACHIEVEMENT' THEN 'VERIFIED_ACHIEVEMENT' ELSE 'TRAINING' END;
     v_expected_memory_pairs integer;
     v_effective_attempts integer;
@@ -185,7 +184,8 @@ BEGIN
         v_cap_reached := (v_today_xp >= 600);
         v_diminished := false;
     ELSE
-        v_effective_attempts := CASE WHEN p_game_type = 'MEMORY_MATRIX'
+        v_effective_attempts := CASE WHEN p_game_type = 'MATH_SPEED' THEN p_total_count
+            WHEN p_game_type = 'MEMORY_MATRIX'
             THEN GREATEST(p_correct_count + p_mistakes_count, 1)
             ELSE p_total_count + p_mistakes_count END;
         v_accuracy_ratio := p_correct_count::numeric / v_effective_attempts::numeric;
@@ -194,7 +194,8 @@ BEGIN
         v_combo := LEAST(GREATEST(p_combo_peak, 0), p_correct_count);
         v_combo_bonus := FLOOR((v_combo::numeric / p_total_count::numeric) * 150.0 + 0.5)::int;
 
-        IF p_duration_seconds >= 3 AND v_completion_ratio >= 0.5 THEN
+        IF p_duration_seconds >= 3 AND v_completion_ratio >= 0.5
+           AND (p_game_type <> 'MATH_SPEED' OR v_record_type = 'VERIFIED_ACHIEVEMENT') THEN
             v_time_bonus := FLOOR((LEAST(GREATEST(90 - p_duration_seconds, 0), 60)::numeric * 2.5) + 0.5)::int;
         ELSE
             v_time_bonus := 0;
@@ -208,7 +209,7 @@ BEGIN
             v_score := LEAST(GREATEST(FLOOR((v_completion_ratio * 550.0) + (v_accuracy_ratio * 150.0) + v_combo_bonus + v_time_bonus + 0.5)::int, 0), 1000);
         END IF;
 
-        IF p_duration_seconds < 3 AND p_total_count > 1 THEN
+        IF p_duration_seconds < 3 AND (p_total_count > 1 OR p_game_type = 'MATH_SPEED') THEN
             v_xp := 0;
             v_coins := 0;
             v_cap_reached := (v_today_xp >= 600);
@@ -218,7 +219,7 @@ BEGIN
         ELSIF v_record_type = 'TRAINING' THEN
             -- Unverified training mode grants small training XP only, never coins
             v_remaining := GREATEST(600 - GREATEST(v_today_xp, 0), 0);
-            v_xp := LEAST(CASE WHEN p_game_type = 'MEMORY_MATRIX'
+            v_xp := LEAST(CASE WHEN p_game_type IN ('MATH_SPEED','MEMORY_MATRIX')
                 THEN LEAST(5, p_correct_count * 2) ELSE 5 END, v_remaining);
             v_coins := 0;
             v_cap_reached := (v_remaining = 0);
@@ -309,5 +310,5 @@ BEGIN
         v_record_type;
 END $$;
 
-REVOKE ALL ON FUNCTION record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text) TO rtiqa_runtime;
+REVOKE ALL ON FUNCTION mobile.record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION mobile.record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text) TO rtiqa_runtime;

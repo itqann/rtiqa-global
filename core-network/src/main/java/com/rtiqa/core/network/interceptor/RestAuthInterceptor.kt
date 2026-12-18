@@ -26,6 +26,12 @@ class RestAuthInterceptor(private val sessionStore: RestSessionStore) : Intercep
         val (token, sessionId, org) = synchronized(sessionStore) {
             Triple(sessionStore.getSessionToken(), sessionStore.getSessionId(), sessionStore.getActiveOrganizationId())
         }
+        // A queued request may wait in OkHttp while the device changes accounts.
+        // Compare against the same snapshot used to construct the bearer.
+        val expected = originalRequest.tag(com.rtiqa.core.network.api.GameSyncSession::class.java)
+        if (expected != null && (expected.id != sessionId || token.isNullOrBlank())) {
+            throw java.io.IOException("Game sync session expired before dispatch")
+        }
         requestBuilder.removeHeader("Authorization")
         if (!token.isNullOrBlank()) requestBuilder.header("Authorization", "Bearer $token")
         // The tenant interceptor consumes this tag from the same generation as the bearer.

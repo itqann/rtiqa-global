@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Read-only probe for the public Android origin. No token, redirects or user records."""
+import argparse
 import http.client
 import json
+import os
 from pathlib import Path
 import ssl
 
@@ -25,7 +27,15 @@ def probe(path, expected):
         connection.close()
 
 
-def check():
+def official_release():
+    # The direct distribution workflow probes the service both before signing
+    # and immediately before publication. Both probes must require both games on V17.
+    return os.environ.get("GITHUB_WORKFLOW_REF") == (
+        "itqann/rtiqa-global/.github/workflows/release.yml@refs/heads/main"
+    )
+
+
+def check(expect_math=False):
     if probe("/live", 200).strip() != b"OK":
         raise SystemExit("STOP unexpected liveness response")
     health = json.loads(probe("/health", 200))
@@ -37,9 +47,16 @@ def check():
     if status.get("environment") != "production":
         raise SystemExit("STOP unexpected runtime environment")
     probe("/api/v1/courses", 401)
+    if expect_math:
+        if status.get("schema_version") != "17" or status.get("game_sync") != "MATH_SPEED,MEMORY_MATRIX":
+            raise SystemExit("STOP combined games server contract is not active")
+        probe("/api/v1/games/records", 401)
+        print("V17 math and memory service contract and anonymous denial verified", flush=True)
 
 
 if __name__ == "__main__":
     if Path(__file__).resolve().parents[3].joinpath("core-network/api-origin.txt").read_text().strip() != ORIGIN:
         raise SystemExit("STOP unapproved mobile endpoint")
-    check()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--expect-math", action="store_true")
+    check(parser.parse_args().expect_math or official_release())

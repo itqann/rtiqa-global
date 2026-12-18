@@ -28,9 +28,8 @@ class GameSyncRepository {
         conn.prepareStatement(sql).use { stmt ->
             for (round in rounds) {
                 val evaluated = GameScoringPolicy.evaluate(round, latestTodayXp, 0)
-                // SQL, rather than the Kotlin preview score, awards and persists rewards under its
-                // per-actor lock. For memory, persist ONLY the metrics produced by the verifier.
-                val metrics = if (round.gameType == "MEMORY_MATRIX") round.copy(
+                // Persist the metrics recounted by each verifier. SQL awards rewards under the actor lock.
+                val metrics = if (round.gameType == "MEMORY_MATRIX" || round.gameType == "MATH_SPEED") round.copy(
                     correctCount = evaluated.verifiedCorrectCount,
                     totalCount = evaluated.verifiedTotalCount,
                     mistakesCount = evaluated.verifiedMistakesCount,

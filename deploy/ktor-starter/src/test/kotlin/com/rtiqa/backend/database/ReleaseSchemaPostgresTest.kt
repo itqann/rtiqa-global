@@ -13,7 +13,7 @@ internal fun openReleaseFixture(): Connection = DriverManager.getConnection(
     "rtiqa_test"
 )
 
-internal fun applyReleaseSchema(connection: Connection) {
+internal fun applyReleaseSchema(connection: Connection, migrations: List<String> = ReleaseSchema.migrations) {
     connection.createStatement().use { statement ->
         statement.execute(
             """
@@ -49,7 +49,7 @@ internal fun applyReleaseSchema(connection: Connection) {
             """.trimIndent()
         )
 
-        for ((index, file) in ReleaseSchema.migrations.withIndex()) {
+        for ((index, file) in migrations.withIndex()) {
             val version = index + 1
             val sql = checkNotNull(ReleaseSchema::class.java.getResourceAsStream("/db/migration/$file")) {
                 "Missing migration: $file"
@@ -96,6 +96,11 @@ class ReleaseSchemaPostgresTest {
                 if (!ReleaseSchema.gameSync) {
                     assertNull(javaClass.getResource("/db/migration/V15__games_server_sync_and_rls.sql"))
                     assertFalse(probe("GRANT SELECT ON mobile.user_game_records TO rtiqa_runtime"))
+                } else {
+                    assertFalse(probe("GRANT UPDATE(coins) ON mobile.profiles TO rtiqa_runtime"))
+                    assertFalse(probe("GRANT INSERT ON mobile.user_game_records TO rtiqa_runtime"))
+                    assertFalse(probe("GRANT DELETE ON mobile.user_game_records TO rtiqa_runtime"))
+                    assertFalse(probe("GRANT EXECUTE ON FUNCTION mobile.record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text) TO PUBLIC"))
                 }
                 assertTrue(probe())
             } finally {

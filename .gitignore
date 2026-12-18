@@ -26,4 +26,12 @@ debug.keystore.base64
 *.jks
 *.keystore
 *.p12
+*.pfx
+*.pk8
+*.jks.*
+*.keystore.*
+*.p12.*
+rtiqa-app-signing-*.gpg
+keystore.properties
+key.properties
 app/unused_services.json

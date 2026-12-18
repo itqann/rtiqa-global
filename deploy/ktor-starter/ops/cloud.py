@@ -379,7 +379,7 @@ def check_pooler(host, password, schema_version=14):
     """Exercise the exact runtime endpoint before writing anything. Never use an admin credential."""
     require(re.fullmatch(r"aws-[0-9]+-ap-south-1\.pooler\.supabase\.com", host), "Invalid pooler endpoint")
     require(len(password) >= 24 and not any(c in password for c in "\r\n\x00"), "Invalid password format")
-    require(schema_version in (14, 15), "STOP unexpected schema baseline")
+    require(schema_version in (14, 15, 16), "STOP unexpected schema baseline")
     user = "rtiqa_runtime." + REF
     env = {k:v for k,v in os.environ.items() if not k.startswith("PG")}
     env.update(PGSSLMODE="verify-full", PGGSSENCMODE="disable",
@@ -650,8 +650,8 @@ def main():
     parser.add_argument("--region", default="global", help="Existing trigger region")
     parser.add_argument("--build-id", default="", help="Approved Cloud Build UUID")
     parser.add_argument("--commit", default="", help="Independently reviewed full main SHA for image/prepare")
-    parser.add_argument("--schema-version", type=int, choices=(14, 15),
-                        help="Expected Pooler baseline. Live V14, candidate V15 after separate approval.")
+    parser.add_argument("--schema-version", type=int, choices=(14, 15, 16),
+                        help="Expected exact Pooler baseline; V16 only after the approved Android upgrade.")
     parser.add_argument("--channel", default="")
     parser.add_argument("--approve", default="")
     args = parser.parse_args()

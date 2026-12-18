@@ -70,13 +70,14 @@ data class SyncQueueEntity(
 
 @Entity(
     tableName = "game_records",
+    primaryKeys = ["ownerUserId", "sessionId"],
     indices = [
         androidx.room.Index(value = ["ownerUserId", "dayKeyUtc"]),
         androidx.room.Index(value = ["ownerUserId", "playedAt"])
     ]
 )
 data class GameRecordEntity(
-    @PrimaryKey val sessionId: String,
+    val sessionId: String,
     val ownerUserId: String,
     val gameType: String,
     val difficulty: String,
@@ -94,6 +95,8 @@ data class GameRecordEntity(
     val dayKeyUtc: String,
     val syncStatus: String,
     val isVerified: Boolean = false,
-    val recordType: String = "TRAINING"
+    val recordType: String = "TRAINING",
+    // Exact original math round payload; persisted atomically with the local record.
+    val mathSyncPayload: String? = null
 )
 

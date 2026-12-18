@@ -110,7 +110,7 @@ class GamesCloudSyncIntegrationTest {
     fun `offline game round queues without client rewards, reconciles server outcome on reconnect, and isolates switched accounts`() = runBlocking {
         var offline = true
         val api = object : StubRtiqaApiService() {
-            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto, session: com.rtiqa.core.network.api.GameSyncSession): Response<NetworkGameSyncBatchResponseDto> {
                 if (offline) throw IOException("No network")
                 // Authoritative server returns different XP/coins than client optimistic calculation
                 // (e.g., server enforced prior same-day rounds cap -> XP 30 instead of 150, coins 2).
@@ -149,7 +149,7 @@ class GamesCloudSyncIntegrationTest {
                 )
             }
 
-            override suspend fun getGameRecords(limit: Int): Response<NetworkGameHistoryResponseDto> {
+            override suspend fun getGameRecords(session: com.rtiqa.core.network.api.GameSyncSession, limit: Int): Response<NetworkGameHistoryResponseDto> {
                 if (offline) throw IOException("No network")
                 val owner = securityManager.userId
                 return if (owner == "user_a") {
@@ -339,7 +339,7 @@ class GamesCloudSyncIntegrationTest {
     fun `reconciliation failure protects sync queue from premature deletion and failed enqueues are self-healed`() = runBlocking {
         var failReconciliation = true
         val api = object : StubRtiqaApiService() {
-            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto, session: com.rtiqa.core.network.api.GameSyncSession): Response<NetworkGameSyncBatchResponseDto> {
                 val results = request.rounds.map { r ->
                     NetworkGameSyncedSessionResultDto(
                         sessionId = r.sessionId,
@@ -377,7 +377,7 @@ class GamesCloudSyncIntegrationTest {
                 )
             }
 
-            override suspend fun getGameRecords(limit: Int): Response<NetworkGameHistoryResponseDto> =
+            override suspend fun getGameRecords(session: com.rtiqa.core.network.api.GameSyncSession, limit: Int): Response<NetworkGameHistoryResponseDto> =
                 Response.success(
                     NetworkGameHistoryResponseDto(
                         totalXp = 25,
@@ -443,13 +443,181 @@ class GamesCloudSyncIntegrationTest {
         assertEquals(0, syncDao.items.size) // Deleted only AFTER successful reconciliation!
     }
 
+    @Test
+    fun `math outbox survives failed enqueue and session replacement without losing answer telemetry`() = runBlocking {
+        var offline = true
+        var incompleteAck = false
+        var calls = 0
+        var received: NetworkGameSyncBatchRequestDto? = null
+        val api = object : StubRtiqaApiService() {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto, session: com.rtiqa.core.network.api.GameSyncSession): Response<NetworkGameSyncBatchResponseDto> {
+                calls++
+                received = request
+                if (offline) throw IOException("Offline")
+                if (incompleteAck) return Response.success(NetworkGameSyncBatchResponseDto(
+                    success = true, results = emptyList(), totalXp = 30, totalCoins = 2,
+                    todayGameXp = 30, syncedAt = 1_770_000_005_000L))
+                val result = request.rounds.single()
+                return Response.success(NetworkGameSyncBatchResponseDto(
+                    success = true,
+                    results = listOf(NetworkGameSyncedSessionResultDto(
+                        sessionId = result.sessionId, gameType = result.gameType, difficulty = result.difficulty,
+                        ageGroup = result.ageGroup, newlyRecorded = true, score = 720, maxScore = 1000,
+                        correctCount = 2, totalCount = 3, mistakesCount = 1, durationSeconds = 9, comboPeak = 1,
+                        accuracyPercent = 67, xpEarned = 30, coinsEarned = 2, capReachedToday = false,
+                        diminishedRewardApplied = false, dayKeyUtc = "2026-12-17", playedAt = 1_770_000_000_000L,
+                        isVerified = true, recordType = "VERIFIED_ACHIEVEMENT")),
+                    totalXp = 30, totalCoins = 2, todayGameXp = 30, syncedAt = 1_770_000_005_000L))
+            }
+            override suspend fun getGameRecords(session: com.rtiqa.core.network.api.GameSyncSession, limit: Int): Response<NetworkGameHistoryResponseDto> =
+                Response.success(NetworkGameHistoryResponseDto(totalXp = 30, totalCoins = 2,
+                    todayGameXp = 30, totalRounds = 1, streakDays = 1, statsByGame = emptyList(), records = emptyList()))
+        }
+        val manager = OfflineSyncManager(apiService = api, courseDao = NoopCourseDao(),
+            syncDao = syncDao, syncMutex = Mutex(), sessionStore = sessionStore, securityManager = securityManager)
+        fun newRepo() = GameProgressRepository(db.gameRecordDao(), manager, api, { 1_770_000_000_000L })
+        val items = listOf(GameItemTelemetry("5 + 5 = ?", "10", true, 2100L),
+            GameItemTelemetry("9 - 3 = ?", "5", false, 3300L), GameItemTelemetry("8 × 2 = ?", "16", true, 3600L))
+        val round = GameRoundSubmission(sessionId = "math_durable_session_1", gameType = GameType.MATH_SPEED,
+            difficulty = GameDifficulty.MEDIUM, ageGroup = AgeGroup.JUNIORS, correctCount = 2, totalCount = 3,
+            mistakesCount = 1, durationSeconds = 9, comboPeak = 1, items = items)
+        syncDao.failNextInsert = true
+        val first = newRepo().submitCompletedRound("user_a", true, round)
+        assertEquals(GameSyncStatus.QUEUED_PENDING_INSERT, first.record.syncStatus)
+        assertTrue(syncDao.items.isEmpty())
+        val saved = requireNotNull(db.gameRecordDao().findOwnedRecord(round.sessionId, "user_a"))
+        val original = requireNotNull(saved.mathSyncPayload)
+        assertTrue(original.contains("3300"))
+        // A stale history response cannot retire the unsent payload for this owner,
+        // nor may another account overwrite it by reusing the same round ID.
+        val history = saved.copy(syncStatus = "SYNCED", score = 811, mathSyncPayload = null)
+        db.gameRecordDao().mergeHistoryRecord(history)
+        db.gameRecordDao().mergeHistoryRecord(history.copy(ownerUserId = "user_b"))
+        assertEquals(original, db.gameRecordDao().findOwnedRecord(round.sessionId, "user_a")?.mathSyncPayload)
+        assertEquals(811, db.gameRecordDao().findOwnedRecord(round.sessionId, "user_b")?.score)
+
+        sessionStore.switch("user_b", "sess_b", "jwt_b")
+        securityManager.userId = "user_b"
+        assertTrue(manager.enqueueMathRoundForOwner("user_a", original) is RtiqaResult.Error)
+        assertTrue(syncDao.items.isEmpty())
+        assertTrue(newRepo().syncWithServer("user_a") { false } is RtiqaResult.Error)
+        assertEquals(0, calls)
+        assertTrue(db.gameRecordDao().getRecoverableMathRecords("user_b").isEmpty())
+
+        sessionStore.switch("user_a", "sess_a_new", "jwt_a_new")
+        securityManager.userId = "user_a"
+        val restored = newRepo()
+        manager.setGameSyncReconciler { owner, response -> restored.reconcileServerSyncBatch(owner, response) }
+        assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        val transmitted = requireNotNull(received).rounds.single()
+        assertEquals(1, transmitted.mistakesCount)
+        assertEquals(items.map { it.itemId }, transmitted.items.map { it.itemId })
+        assertEquals(items.map { it.selectedAnswer }, transmitted.items.map { it.selectedAnswer })
+        assertEquals(items.map { it.responseTimeMs }, transmitted.items.map { it.responseTimeMs })
+        // Simulate queue loss after the record was marked queued, then recover again.
+        syncDao.clearAll()
+        assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        assertTrue(!restored.submitCompletedRound("user_a", true, round).isNewlyRecorded)
+        assertEquals(1, syncDao.items.size)
+        offline = false
+        incompleteAck = true
+        assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        assertEquals(original, db.gameRecordDao().findOwnedRecord(round.sessionId, "user_a")?.mathSyncPayload)
+        incompleteAck = false
+        // A fresh process without a result sink must not drop the queue after HTTP 200.
+        manager.setGameSyncReconciler(null)
+        assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        manager.setGameSyncReconciler { owner, response -> restored.reconcileServerSyncBatch(owner, response) }
+        assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Success)
+        assertTrue(syncDao.items.isEmpty())
+        val verified = requireNotNull(db.gameRecordDao().findOwnedRecord(round.sessionId, "user_a"))
+        assertEquals(GameSyncStatus.SYNCED.code, verified.syncStatus)
+        assertTrue(verified.mathSyncPayload == null)
+        assertEquals(30, verified.xpEarned)
+        assertTrue(db.gameRecordDao().getRecoverableMathRecords("user_a").isEmpty())
+        // Late duplicate cannot revert a synchronized row or enqueue another reward.
+        val replay = restored.submitCompletedRound("user_a", true, round)
+        assertTrue(!replay.isNewlyRecorded)
+        assertEquals(GameSyncStatus.SYNCED, replay.record.syncStatus)
+        assertTrue(syncDao.items.isEmpty())
+    }
+
+    @Test
+    fun `long offline math backlog splits requests at actual UTF8 limit and acknowledges each session once`() = runBlocking {
+        val adapter = com.rtiqa.core.network.RetrofitNetworkClient.createMoshi()
+            .adapter(NetworkGameSyncBatchRequestDto::class.java)
+        val requests = mutableListOf<NetworkGameSyncBatchRequestDto>()
+        val api = object : StubRtiqaApiService() {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto, session: com.rtiqa.core.network.api.GameSyncSession): Response<NetworkGameSyncBatchResponseDto> {
+                requests.add(request)
+                assertTrue(adapter.toJson(request).toByteArray(Charsets.UTF_8).size <= 32_768)
+                return Response.success(NetworkGameSyncBatchResponseDto(success = true,
+                    results = request.rounds.map { r ->
+                        NetworkGameSyncedSessionResultDto(sessionId = r.sessionId, gameType = r.gameType,
+                            difficulty = r.difficulty, ageGroup = r.ageGroup, newlyRecorded = true,
+                            score = 900, maxScore = 1000, correctCount = r.correctCount, totalCount = r.totalCount,
+                            mistakesCount = r.mistakesCount, durationSeconds = r.durationSeconds, comboPeak = r.comboPeak,
+                            accuracyPercent = 100, xpEarned = 0, coinsEarned = 0, capReachedToday = true,
+                            diminishedRewardApplied = false, dayKeyUtc = "2026-12-17", playedAt = 1_770_000_000_000L,
+                            isVerified = true, recordType = "VERIFIED_ACHIEVEMENT")
+                    }, totalXp = 600, totalCoins = 0, todayGameXp = 600, syncedAt = 1_770_000_005_000L))
+            }
+        }
+        val manager = OfflineSyncManager(apiService = api, courseDao = NoopCourseDao(), syncDao = syncDao,
+            syncMutex = Mutex(), sessionStore = sessionStore, securityManager = securityManager, remoteMathOnly = true)
+        val reconciled = mutableListOf<String>()
+        manager.setGameSyncReconciler { owner, response ->
+            assertEquals("user_a", owner)
+            reconciled.addAll(response.results.map { it.sessionId })
+        }
+        val ids = (1..25).map { "math_backlog_session_$it" }
+        for (id in ids) {
+            val items = org.json.JSONArray()
+            for (i in 1..10) items.put(org.json.JSONObject().apply {
+                put("itemId", "(x ÷ 5) + 234 = ${234+i} → x = ?")
+                put("selectedAnswer", (i * 5).toString())
+                put("isCorrect", true); put("responseTimeMs", 3000)
+            })
+            val payload = org.json.JSONObject().apply {
+                put("sessionId", id); put("gameType", "MATH_SPEED"); put("difficulty", "EXPERT")
+                put("ageGroup", "TEENS_ADULTS"); put("correctCount", 10); put("totalCount", 10)
+                put("mistakesCount", 0); put("durationSeconds", 30); put("comboPeak", 10)
+                put("playedAt", 1_770_000_000_000L); put("recordType", "VERIFIED_ACHIEVEMENT")
+                put("items", items)
+            }.toString()
+            assertTrue(manager.enqueueMathRoundForOwner("user_a", payload) is RtiqaResult.Success)
+        }
+        // A different game's backlog stays local and cannot block or leak into the math release.
+        val otherPayload = org.json.JSONObject(syncDao.items.first().payloadJson)
+            .put("sessionId", "memory_unreleased_001").put("gameType", "MEMORY_MATRIX").toString()
+        assertTrue(manager.enqueueOfflineAction("GAME_SESSION_RECORD", otherPayload) is RtiqaResult.Success)
+        // A legacy duplicate must not cause the whole batch to fail validation or remain queued.
+        syncDao.items.add(syncDao.items.first().copy(id = "legacy-math-copy"))
+        assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Success)
+        assertTrue(requests.size > 1)
+        assertEquals(ids.toSet(), requests.flatMap { it.rounds }.map { it.sessionId }.toSet())
+        assertEquals(ids.size, requests.sumOf { it.rounds.size })
+        assertEquals(requests.flatMap { it.rounds }.map { it.sessionId }, reconciled)
+        assertEquals(1, syncDao.items.size)
+        assertTrue(syncDao.items.single().payloadJson.contains("memory_unreleased_001"))
+    }
+
     private class InMemorySyncDao : SyncDao {
         val items = mutableListOf<SyncQueueEntity>()
+        var failNextInsert = false
         override fun getAllPendingSyncItems(userId: String, sessionId: String): Flow<List<SyncQueueEntity>> =
             flowOf(items.filter { it.ownerUserId == userId && it.ownerSessionId == sessionId })
         override suspend fun getPendingSyncItemsList(userId: String, sessionId: String): List<SyncQueueEntity> =
             items.filter { it.ownerUserId == userId && it.ownerSessionId == sessionId }
-        override suspend fun insertSyncItem(item: SyncQueueEntity) { items.add(item) }
+        override suspend fun insertSyncItem(item: SyncQueueEntity) {
+            if (failNextInsert) { failNextInsert = false; throw IOException("Simulated enqueue failure") }
+            items.removeAll { it.id == item.id }
+            items.add(item)
+        }
         override suspend fun deleteSyncItem(id: String) { items.removeAll { it.id == id } }
         override suspend fun clearAll() { items.clear() }
     }
@@ -525,7 +693,7 @@ class GamesCloudSyncIntegrationTest {
         override suspend fun toggleCourseBookmark(courseId: String): Response<NetworkBookmarkActionResponseDto> = error("unused")
         override suspend fun saveLearningResume(courseId: String, request: NetworkSaveResumeRequestDto): Response<Map<String, Boolean>> = error("unused")
         override suspend fun getLearningResume(courseId: String): Response<NetworkLearningResumeDto> = error("unused")
-        override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> = error("unused")
-        override suspend fun getGameRecords(limit: Int): Response<NetworkGameHistoryResponseDto> = error("unused")
+        override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto, session: com.rtiqa.core.network.api.GameSyncSession): Response<NetworkGameSyncBatchResponseDto> = error("unused")
+        override suspend fun getGameRecords(session: com.rtiqa.core.network.api.GameSyncSession, limit: Int): Response<NetworkGameHistoryResponseDto> = error("unused")
     }
 }

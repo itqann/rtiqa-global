@@ -6,7 +6,7 @@ from pathlib import Path
 base = Path(__file__).resolve().parents[1] / 'src/main/resources/db/migration'
 # No environment or CLI switch can select an unapproved migration.
 release = (base.parent / "release.txt").read_text(encoding="utf-8").splitlines()
-if len(release) not in (14, 15):
+if len(release) not in (14, 15, 16):
     raise SystemExit("Unsupported release manifest")
 files = []
 for n, name in enumerate(release, 1):
@@ -65,6 +65,7 @@ print("""
 DO $guard$
 BEGIN
  IF EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace AND relkind IN ('r','p') AND NOT relrowsecurity)
+ OR EXISTS (SELECT * FROM pg_temp.expected EXCEPT SELECT version,filename,sha256 FROM mobile.schema_history)
  OR has_schema_privilege('rtiqa_runtime','mobile','CREATE')
  OR EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
             AND has_schema_privilege(oid,'mobile','USAGE'))

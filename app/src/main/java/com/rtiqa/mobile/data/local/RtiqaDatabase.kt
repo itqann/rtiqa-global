@@ -7,11 +7,13 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.rtiqa.mobile.data.local.dao.CourseDao
 import com.rtiqa.mobile.data.local.dao.GameRecordDao
+import com.rtiqa.mobile.data.local.dao.MathRoundDraftDao
 import com.rtiqa.mobile.data.local.dao.LessonDao
 import com.rtiqa.mobile.data.local.dao.SyncQueueDao
 import com.rtiqa.mobile.data.local.dao.UserProfileDao
 import com.rtiqa.mobile.data.local.entity.CourseEntity
 import com.rtiqa.mobile.data.local.entity.GameRecordEntity
+import com.rtiqa.mobile.data.local.entity.MathRoundDraftEntity
 import com.rtiqa.mobile.data.local.entity.LessonEntity
 import com.rtiqa.mobile.data.local.entity.SyncQueueEntity
 import com.rtiqa.mobile.data.local.entity.UserProfileEntity
@@ -25,9 +27,10 @@ import kotlinx.coroutines.launch
         LessonEntity::class,
         UserProfileEntity::class,
         SyncQueueEntity::class,
-        GameRecordEntity::class
+        GameRecordEntity::class,
+        MathRoundDraftEntity::class
     ],
-    version = 3,
+    version = 6,
     exportSchema = false
 )
 abstract class RtiqaDatabase : RoomDatabase() {
@@ -37,6 +40,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
     abstract fun userProfileDao(): UserProfileDao
     abstract fun syncQueueDao(): SyncQueueDao
     abstract fun gameRecordDao(): GameRecordDao
+    abstract fun mathRoundDraftDao(): MathRoundDraftDao
 
     companion object {
         @Volatile
@@ -64,8 +68,6 @@ abstract class RtiqaDatabase : RoomDatabase() {
                         `playedAt` INTEGER NOT NULL,
                         `dayKeyUtc` TEXT NOT NULL,
                         `syncStatus` TEXT NOT NULL,
-                        `isVerified` INTEGER NOT NULL DEFAULT 0,
-                        `recordType` TEXT NOT NULL DEFAULT 'TRAINING',
                         PRIMARY KEY(`sessionId`)
                     )
                     """.trimIndent()
@@ -82,15 +84,63 @@ abstract class RtiqaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `mathSyncPayload` TEXT")
+            }
+        }
+
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS math_round_drafts (
+                        ownerUserId TEXT NOT NULL, difficulty TEXT NOT NULL, ageGroup TEXT NOT NULL,
+                        sessionId TEXT NOT NULL, revision INTEGER NOT NULL, payloadJson TEXT NOT NULL,
+                        PRIMARY KEY(ownerUserId, difficulty, ageGroup)
+                    )
+                """.trimIndent())
+            }
+        }
+
+        // The server scopes session IDs to a user. A history refresh from a second
+        // account must never replace an offline round that belongs to the first.
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE game_records_v6 (
+                        sessionId TEXT NOT NULL, ownerUserId TEXT NOT NULL,
+                        gameType TEXT NOT NULL, difficulty TEXT NOT NULL, ageGroup TEXT NOT NULL,
+                        score INTEGER NOT NULL, maxScore INTEGER NOT NULL,
+                        correctCount INTEGER NOT NULL, totalCount INTEGER NOT NULL,
+                        accuracyPercent INTEGER NOT NULL, xpEarned INTEGER NOT NULL, coinsEarned INTEGER NOT NULL,
+                        durationSeconds INTEGER NOT NULL, comboPeak INTEGER NOT NULL,
+                        playedAt INTEGER NOT NULL, dayKeyUtc TEXT NOT NULL, syncStatus TEXT NOT NULL,
+                        isVerified INTEGER NOT NULL, recordType TEXT NOT NULL, mathSyncPayload TEXT,
+                        PRIMARY KEY(ownerUserId, sessionId)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO game_records_v6
+                    SELECT sessionId, ownerUserId, gameType, difficulty, ageGroup, score, maxScore,
+                           correctCount, totalCount, accuracyPercent, xpEarned, coinsEarned,
+                           durationSeconds, comboPeak, playedAt, dayKeyUtc, syncStatus,
+                           isVerified, recordType, mathSyncPayload FROM game_records
+                """.trimIndent())
+                db.execSQL("DROP TABLE game_records")
+                db.execSQL("ALTER TABLE game_records_v6 RENAME TO game_records")
+                db.execSQL("CREATE INDEX index_game_records_ownerUserId_dayKeyUtc ON game_records(ownerUserId, dayKeyUtc)")
+                db.execSQL("CREATE INDEX index_game_records_ownerUserId_playedAt ON game_records(ownerUserId, playedAt)")
+            }
+        }
+
         fun getDatabase(context: Context): RtiqaDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
+                val instance = INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     RtiqaDatabase::class.java,
                     "rtiqa_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                .fallbackToDestructiveMigration(dropAllTables = true)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .addCallback(DatabaseCallback(context))
                 .build()
                 INSTANCE = instance

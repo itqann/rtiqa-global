@@ -124,8 +124,11 @@ class AppDiContainer(val context: Context) {
             scheduleUpload = {
                 com.rtiqa.core.data.worker.OfflineSyncWorker.triggerImmediateSync(context.applicationContext)
             },
-            userProfileDao = database.userProfileDao()
-        )
+            userProfileDao = database.userProfileDao(),
+            remoteMathOnly = true
+        ).also { manager ->
+            manager.setGameSyncReconciler(context.applicationContext as? com.rtiqa.core.data.sync.GameSyncReconciler)
+        }
     }
 
     val offlineSyncContract: OfflineSyncContract by lazy {

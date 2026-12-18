@@ -218,7 +218,7 @@ class AuthRepositoryImplTest {
         override suspend fun getLearningResume(courseId: String): Response<com.rtiqa.core.network.api.NetworkLearningResumeDto> =
             Response.success(com.rtiqa.core.network.api.NetworkLearningResumeDto(courseId, "Course", "lesson-1", "Lesson 1", 0, 0f, 0L))
 
-        override suspend fun syncGameRecords(request: com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto): Response<com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto> =
+        override suspend fun syncGameRecords(request: com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto, session: com.rtiqa.core.network.api.GameSyncSession): Response<com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto> =
             Response.success(
                 com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto(
                     success = true,
@@ -230,7 +230,7 @@ class AuthRepositoryImplTest {
                 )
             )
 
-        override suspend fun getGameRecords(limit: Int): Response<com.rtiqa.core.network.api.NetworkGameHistoryResponseDto> =
+        override suspend fun getGameRecords(session: com.rtiqa.core.network.api.GameSyncSession, limit: Int): Response<com.rtiqa.core.network.api.NetworkGameHistoryResponseDto> =
             Response.success(
                 com.rtiqa.core.network.api.NetworkGameHistoryResponseDto(
                     totalXp = 0,

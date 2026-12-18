@@ -68,7 +68,8 @@ class OfflineSyncManager(
     private val securityManager: com.rtiqa.core.security.SecurityManager? = null,
     private val preferences: RtiqaPreferencesDataStore? = null,
     private val scheduleUpload: () -> Unit = {},
-    private val userProfileDao: UserProfileDao? = null
+    private val userProfileDao: UserProfileDao? = null,
+    private val remoteMathOnly: Boolean = false
 ) : OfflineSyncContract {
     private val tag = "OfflineSyncManager"
 
@@ -98,7 +99,16 @@ class OfflineSyncManager(
         }
     }
 
-    override suspend fun enqueueOfflineAction(actionType: String, payloadJson: String): RtiqaResult<Unit> {
+    override suspend fun enqueueOfflineAction(actionType: String, payloadJson: String): RtiqaResult<Unit> =
+        enqueueOwnedAction(actionType, payloadJson, null)
+
+    // Only math uses this stricter path. The owner is checked under the queue mutex.
+    suspend fun enqueueMathRoundForOwner(ownerUserId: String, payloadJson: String): RtiqaResult<Unit> {
+        if (ownerUserId.isBlank()) return RtiqaResult.Error(RtiqaError.AuthError("Missing math round owner"))
+        return enqueueOwnedAction("GAME_SESSION_RECORD", payloadJson, ownerUserId)
+    }
+
+    private suspend fun enqueueOwnedAction(actionType: String, payloadJson: String, expectedMathOwner: String?): RtiqaResult<Unit> {
         return syncMutex.withLock {
             val sessionId = sessionStore.getSessionId()
             if (sessionId.isNullOrBlank()) {
@@ -110,7 +120,11 @@ class OfflineSyncManager(
                 RtiqaLog.w(tag, "Refusing to enqueue offline action: No authenticated user ID")
                 return@withLock RtiqaResult.Error(RtiqaError.AuthError("No authenticated user ID"))
             }
+            if (expectedMathOwner != null && expectedMathOwner != userId) {
+                return@withLock RtiqaResult.Error(RtiqaError.AuthError("Math round owner changed"))
+            }
             try {
+                var queueId = UUID.randomUUID().toString()
                 var finalPayload = payloadJson
                 val orgId = sessionStore.getActiveOrganizationId()
                 when (actionType) {
@@ -127,6 +141,25 @@ class OfflineSyncManager(
                         require(game.mistakesCount >= 0 && game.durationSeconds >= 0 && game.comboPeak in 0..game.correctCount)
                         // Strip any untrusted fields and store only server-verifiable gameplay metrics.
                         finalPayload = QueuedGameSession.adapter.toJson(game)
+                        if (expectedMathOwner != null) {
+                            require(game.gameType == "MATH_SPEED")
+                            val pending = syncDao.getPendingSyncItemsList(userId, sessionId)
+                            val matching = pending.asSequence().filter { it.actionType == "GAME_SESSION_RECORD" }
+                                .mapNotNull { runCatching { QueuedGameSession.adapter.fromJson(it.payloadJson) }.getOrNull() }
+                                .filter { it.gameType == "MATH_SPEED" && it.sessionId == game.sessionId }.toList()
+                            if (sessionStore.getSessionId() != sessionId || securityManager?.getEncryptedString("user_id") != userId) {
+                                return@withLock RtiqaResult.Error(RtiqaError.AuthError("Math round session changed"))
+                            }
+                            if (matching.isNotEmpty()) {
+                                // A legacy recovery may lack answers; never overwrite an already queued original.
+                                if (matching.all { it == game } || (game.recordType == "TRAINING" && game.items.isEmpty())) {
+                                    scheduleUpload()
+                                    return@withLock RtiqaResult.Success(Unit)
+                                }
+                                return@withLock RtiqaResult.Error(RtiqaError.DatabaseError("Conflicting math round payload"))
+                            }
+                            queueId = UUID.nameUUIDFromBytes("math:$userId:$sessionId:${game.sessionId}".toByteArray(Charsets.UTF_8)).toString()
+                        }
                     }
                     else -> {
                         if (!orgId.isNullOrBlank()) {
@@ -141,7 +174,7 @@ class OfflineSyncManager(
                     }
                 }
                 val syncItem = SyncQueueEntity(
-                    id = UUID.randomUUID().toString(),
+                    id = queueId,
                     actionType = actionType,
                     payloadJson = finalPayload,
                     createdAt = System.currentTimeMillis(),
@@ -154,13 +187,30 @@ class OfflineSyncManager(
                 }
                 RtiqaLog.i(tag, "Queued offline action ($actionType) into SyncQueue database.")
                 RtiqaResult.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 RtiqaResult.Error(RtiqaError.DatabaseError("Failed to enqueue offline action", e))
             }
         }
     }
 
-    suspend fun syncPendingItemsNow(): RtiqaResult<Unit> {
+    // A foreground refresh and WorkManager can wake together. Serialize drains
+    // without holding the account mutex during network I/O.
+    private val uploadMutex = Mutex()
+
+    fun gameSyncSession(owner: String): com.rtiqa.core.network.api.GameSyncSession? =
+        synchronized(sessionStore) {
+            if (securityManager?.getEncryptedString("user_id") != owner ||
+                sessionStore.getSessionToken().isNullOrBlank()) return@synchronized null
+            sessionStore.getSessionId()?.takeIf { it.isNotBlank() }?.let {
+                com.rtiqa.core.network.api.GameSyncSession(it)
+            }
+        }
+
+    suspend fun syncPendingItemsNow(): RtiqaResult<Unit> = uploadMutex.withLock { drainPendingItems() }
+
+    private suspend fun drainPendingItems(): RtiqaResult<Unit> {
         val session = sessionStore.getSessionId() ?: return RtiqaResult.Success(Unit)
         val owner = securityManager?.getEncryptedString("user_id") ?: return RtiqaResult.Success(Unit)
         val org = sessionStore.getActiveOrganizationId()
@@ -207,15 +257,23 @@ class OfflineSyncManager(
                     val parsed = runCatching { QueuedGameSession.adapter.fromJson(entity.payloadJson) }.getOrNull()
                     if (parsed != null && parsed.sessionId.isNotBlank()) entity to parsed else null
                 }
+                // Keep other games' pending records intact until their own release is approved.
+                .filter { (_, game) -> !remoteMathOnly || game.gameType == "MATH_SPEED" }
 
-            for (batch in gamePairs.chunked(25)) {
-                if (sessionStore.getSessionId() != session ||
-                    securityManager?.getEncryptedString("user_id") != owner ||
-                    sessionStore.getSessionToken().isNullOrBlank()
-                ) {
-                    return RtiqaResult.Error(RtiqaError.AuthError())
+            // A math round can be present twice after recovery of a legacy queue. Identical
+            // payloads may be acknowledged together; conflicting ones must never be discarded.
+            val mathBySession = mutableMapOf<String, QueuedGameSession>()
+            val uniquePairs = gamePairs.filter { (_, game) ->
+                if (game.gameType != "MATH_SPEED") true else {
+                    val previous = mathBySession.putIfAbsent(game.sessionId, game)
+                    if (previous != null && previous != game) {
+                        return RtiqaResult.Error(RtiqaError.DatabaseError("Conflicting queued math session"))
+                    }
+                    previous == null
                 }
-                val request = NetworkGameSyncBatchRequestDto(
+            }
+            fun buildGameRequest(batch: List<Pair<SyncQueueEntity, QueuedGameSession>>): NetworkGameSyncBatchRequestDto {
+                return NetworkGameSyncBatchRequestDto(
                     rounds = batch.map { (_, game) ->
                         NetworkGameSessionSyncItemDto(
                             sessionId = game.sessionId,
@@ -233,7 +291,38 @@ class OfflineSyncManager(
                         )
                     }
                 )
-                val response = apiService.syncGameRecords(request)
+            }
+            val gameAdapter = RetrofitNetworkClient.createMoshi().adapter(NetworkGameSyncBatchRequestDto::class.java)
+            fun exceedsMathRequestLimit(batch: List<Pair<SyncQueueEntity, QueuedGameSession>>): Boolean =
+                batch.any { it.second.gameType == "MATH_SPEED" } &&
+                    gameAdapter.toJson(buildGameRequest(batch)).toByteArray(Charsets.UTF_8).size > 32_768
+
+            // Preserve chronological order and the existing 25-round cap. Split math
+            // requests before exceeding Ktor's 32 KiB body limit.
+            val gameBatches = mutableListOf<List<Pair<SyncQueueEntity, QueuedGameSession>>>()
+            var nextBatch = mutableListOf<Pair<SyncQueueEntity, QueuedGameSession>>()
+            for (pair in uniquePairs) {
+                val candidate = nextBatch + pair
+                if (nextBatch.isNotEmpty() && (candidate.size > 25 || exceedsMathRequestLimit(candidate))) {
+                    gameBatches.add(nextBatch.toList())
+                    nextBatch = mutableListOf()
+                }
+                nextBatch.add(pair)
+            }
+            if (nextBatch.isNotEmpty()) gameBatches.add(nextBatch.toList())
+
+            for (batch in gameBatches) {
+                if (sessionStore.getSessionId() != session ||
+                    securityManager?.getEncryptedString("user_id") != owner ||
+                    sessionStore.getSessionToken().isNullOrBlank()
+                ) {
+                    return RtiqaResult.Error(RtiqaError.AuthError())
+                }
+                if (exceedsMathRequestLimit(batch)) {
+                    return RtiqaResult.Error(RtiqaError.DatabaseError("Math round exceeds sync request limit"))
+                }
+                val request = buildGameRequest(batch)
+                val response = apiService.syncGameRecords(request, com.rtiqa.core.network.api.GameSyncSession(session))
                 if (!response.isSuccessful) {
                     val code = response.code()
                     return if (code == 401 || code == 403) {
@@ -247,7 +336,16 @@ class OfflineSyncManager(
                     return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
                 }
                 val ackedSessionIds = body.results.mapTo(mutableSetOf()) { it.sessionId }
-                syncMutex.withLock {
+                val expectedMathIds = request.rounds.filter { it.gameType == "MATH_SPEED" }.map { it.sessionId }.toSet()
+                if (expectedMathIds.isNotEmpty()) {
+                    val requestedIds = request.rounds.map { it.sessionId }.toSet()
+                    if (body.results.any { it.sessionId !in requestedIds } ||
+                        expectedMathIds.any { id -> body.results.count { it.sessionId == id && it.gameType == "MATH_SPEED" } != 1 ||
+                            body.results.count { it.sessionId == id } != 1 }) {
+                        return RtiqaResult.Error(RtiqaError.SyncError("Incomplete or inconsistent math acknowledgement"))
+                    }
+                }
+                val reconciliation = syncMutex.withLock {
                     if (sessionStore.getSessionId() != session ||
                         securityManager?.getEncryptedString("user_id") != owner ||
                         sessionStore.getSessionToken().isNullOrBlank()
@@ -256,7 +354,11 @@ class OfflineSyncManager(
                     }
                     // 1. MUST perform local reconciliation FIRST before deleting any sync queue items.
                     // If local reconciliation fails or throws, the items remain in syncDao to be retried safely.
-                    gameSyncReconciler?.onGameBatchSynced(owner, body)
+                    val reconciler = gameSyncReconciler
+                    if (expectedMathIds.isNotEmpty() && reconciler == null) {
+                        return@withLock RtiqaResult.Error(RtiqaError.SyncError("Missing math result storage"))
+                    }
+                    reconciler?.onGameBatchSynced(owner, body)
 
                     val existingProfile = userProfileDao?.getUserProfile()?.firstOrNull()
                     if (existingProfile != null && existingProfile.id == owner) {
@@ -271,8 +373,15 @@ class OfflineSyncManager(
                             syncDao.deleteSyncItem(entity.id)
                         }
                     }
+                    // Retire exact legacy duplicates only after the same math session was acknowledged.
+                    gamePairs.filter { (queuedEntity, game) -> game.gameType == "MATH_SPEED" &&
+                        game.sessionId in expectedMathIds && game.sessionId in ackedSessionIds &&
+                        batch.none { (batchEntity, _) -> batchEntity.id == queuedEntity.id }
+                    }.forEach { (entity, _) -> syncDao.deleteSyncItem(entity.id) }
                     preferences?.updateLastSyncTimestamp(System.currentTimeMillis())
+                    RtiqaResult.Success(Unit)
                 }
+                if (reconciliation is RtiqaResult.Error) return reconciliation
             }
 
             RtiqaResult.Success(Unit)

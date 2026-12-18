@@ -49,7 +49,8 @@ class DatabaseGameSyncHandler(
 fun Route.gameSyncRoutes(
     handler: GameSyncHandler = DatabaseGameSyncHandler(),
     authProvider: String = "auth-jwt",
-    available: Boolean = com.rtiqa.backend.database.ReleaseSchema.gameSync
+    available: Boolean = com.rtiqa.backend.database.ReleaseSchema.gameSync,
+    supportedGameTypes: Set<String> = GameScoringPolicy.VALID_GAME_TYPES
 ) {
     authenticate(authProvider) {
         route("/api/v1/games") {
@@ -87,10 +88,14 @@ fun Route.gameSyncRoutes(
                 } catch (e: Exception) {
                     return@post call.respond(
                         HttpStatusCode.BadRequest,
-                        mapOf("error" to (e.message ?: "Invalid game sync payload"))
+                        mapOf("error" to "Invalid game sync payload")
                     )
                 }
 
+                if (validatedRounds.any { it.gameType !in supportedGameTypes }) {
+                    return@post call.respond(HttpStatusCode.ServiceUnavailable,
+                        mapOf("error" to "Game type is not enabled for this release"))
+                }
                 try {
                     val response = handler.syncRounds(userId, validatedRounds)
                     if (response == null) {

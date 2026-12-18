@@ -172,6 +172,7 @@ class GameProgressRepository(
 
         val persisted = gameRecordDao.getRecord(entity.sessionId, ownerUserId)
             ?: error("Game record could not be read for the active owner")
+        check(persisted.gameType == entity.gameType) { "Round ID already belongs to a different game" }
         return GameSubmissionResult(
             isNewlyRecorded = isNew,
             record = persisted.toDomain(),
@@ -187,9 +188,10 @@ class GameProgressRepository(
         if (ownerUserId.isBlank()) return
         for (item in response.results) {
             val canonical = item.gameType == GameType.MEMORY_MATRIX.name || item.gameType == GameType.MATH_SPEED.name
-            gameRecordDao.applyServerVerifiedResult(
+            val updated = gameRecordDao.applyServerVerifiedResult(
                 sessionId = item.sessionId,
                 ownerUserId = ownerUserId,
+                gameType = item.gameType,
                 score = item.score,
                 maxScore = item.maxScore,
                 accuracyPercent = item.accuracyPercent,
@@ -207,6 +209,13 @@ class GameProgressRepository(
                 durationSeconds = item.durationSeconds.takeIf { canonical },
                 comboPeak = item.comboPeak.takeIf { canonical }
             )
+            // A restored queue may no longer match the game stored in Room. Abort
+            // the transaction before the worker retires either game's answers.
+            if (updated == 0) {
+                check(gameRecordDao.getRecord(item.sessionId, ownerUserId) == null) {
+                    "Acknowledgement belongs to a different game"
+                }
+            }
         }
     }
 

@@ -2,6 +2,7 @@ package com.rtiqa.mobile.ui.games
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.rtiqa.core.data.sync.OfflineSyncManager
 import com.rtiqa.core.database.dao.CourseDao
@@ -782,7 +783,9 @@ class GamesCloudSyncIntegrationTest {
             syncMutex = Mutex(), sessionStore = sessionStore, securityManager = securityManager,
             allowedGames = setOf("MATH_SPEED", "MEMORY_MATRIX"))
         val repo = GameProgressRepository(db.gameRecordDao(), manager, api)
-        manager.setGameSyncReconciler { owner, response -> repo.reconcileServerSyncBatch(owner, response) }
+        manager.setGameSyncReconciler { owner, response ->
+            db.withTransaction { repo.reconcileServerSyncBatch(owner, response) }
+        }
         val math = GameRoundSubmission(sessionId = "mixed_math_01", gameType = GameType.MATH_SPEED,
             difficulty = GameDifficulty.EASY, ageGroup = AgeGroup.KIDS, correctCount = 1, totalCount = 1,
             mistakesCount = 0, durationSeconds = 5, comboPeak = 1)
@@ -793,6 +796,20 @@ class GamesCloudSyncIntegrationTest {
         assertEquals(2, syncDao.items.size)
         assertEquals(2, db.gameRecordDao().getPendingInsertRecords("user_a").size)
         wrongType = false
+        // The server reply now matches the queue. Simulate a restored local row
+        // with the same owner and session but a different game in the second slot.
+        val dao = db.gameRecordDao()
+        val first = checkNotNull(dao.getRecord(math.sessionId, "user_a"))
+        val second = checkNotNull(dao.getRecord(memory.sessionId, "user_a"))
+        val collision = first.copy(sessionId = memory.sessionId)
+        dao.upsertRecord(collision)
+        val duplicate = runCatching { repo.submitCompletedRound("user_a", true, memory) }
+        assertTrue(duplicate.exceptionOrNull() is IllegalStateException)
+        assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Error)
+        assertEquals(2, syncDao.items.size)
+        assertEquals(first, dao.getRecord(math.sessionId, "user_a"))
+        assertEquals(collision, dao.getRecord(memory.sessionId, "user_a"))
+        dao.upsertRecord(second)
         assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Success)
         assertTrue(syncDao.items.isEmpty())
         assertTrue(db.gameRecordDao().getPendingInsertRecords("user_a").isEmpty())

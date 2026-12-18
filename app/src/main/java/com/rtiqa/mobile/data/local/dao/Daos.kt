@@ -212,12 +212,13 @@ interface GameRecordDao {
             pendingPayloadJson = NULL,
             mathSyncPayload = NULL,
             syncStatus = 'SYNCED'
-        WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId
+        WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId AND gameType = :gameType
         """
     )
     suspend fun applyServerVerifiedResult(
         sessionId: String,
         ownerUserId: String,
+        gameType: String,
         score: Int,
         maxScore: Int,
         accuracyPercent: Int,
@@ -234,7 +235,7 @@ interface GameRecordDao {
         mistakesCount: Int? = null,
         difficulty: String? = null,
         ageGroup: String? = null
-    )
+    ): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity)

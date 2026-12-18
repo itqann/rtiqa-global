@@ -433,6 +433,10 @@ object GameScoringPolicy {
         return false
     }
 
+    // Non-negative bounded metrics, with a single rounding step at the end of the fraction.
+    private fun roundedRatio(numerator: Long, denominator: Int): Int =
+        ((numerator + denominator / 2) / denominator).toInt()
+
     fun evaluate(
         item: GameSessionSyncItemDto,
         todayXpAlreadyEarned: Int,
@@ -480,7 +484,10 @@ object GameScoringPolicy {
             0
         }
 
-        val rawScore = floor(completionRatio * 550.0 + accuracyRatio * 150.0 + comboBonus + timeBonus + 0.5)
+        val rawScore = if (item.gameType == "MEMORY_MATRIX") {
+            roundedRatio(correct.toLong() * (550 * effectiveAttempts + 150 * total), total * effectiveAttempts) +
+                comboBonus + timeBonus
+        } else floor(completionRatio * 550.0 + accuracyRatio * 150.0 + comboBonus + timeBonus + 0.5)
             .toInt()
             .coerceIn(0, maxScore)
 
@@ -517,7 +524,11 @@ object GameScoringPolicy {
         val baseXp = correct * basePerCorrect * multiplier
         val accuracyFactor = 0.65 + (0.35 * accuracyRatio)
         val streakBonus = if (combo >= 3) combo * 2 else 0
-        var computedXp = floor(baseXp * accuracyFactor + streakBonus + 0.5)
+        var computedXp = if (item.gameType == "MEMORY_MATRIX") {
+            val baseTenths = correct.toLong() * basePerCorrect * (multiplier * 10).roundToInt()
+            val weighted = roundedRatio(baseTenths * (65 * effectiveAttempts + 35 * correct), 1000 * effectiveAttempts)
+            (weighted + streakBonus).coerceIn(0, MAX_XP_PER_ROUND)
+        } else floor(baseXp * accuracyFactor + streakBonus + 0.5)
             .toInt()
             .coerceIn(0, MAX_XP_PER_ROUND)
 

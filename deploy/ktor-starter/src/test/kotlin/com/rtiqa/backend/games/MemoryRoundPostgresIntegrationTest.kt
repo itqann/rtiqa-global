@@ -116,6 +116,25 @@ class MemoryRoundPostgresIntegrationTest {
                         assertEquals(0, rows.getInt("coins_earned"))
                     }
                 }
+                // Exact halves must round up in both Kotlin and the database.
+                val miss = attempt(0, "sun", 2, "earth", false)
+                val fourPairs = full.items.drop(1)
+                val scoreTie = full.copy(sessionId = "memory-half-score", mistakesCount = 44, durationSeconds = 48,
+                    items = List(44) { miss } + fourPairs)
+                val xpTie = full.copy(sessionId = "memory-half-xp", difficulty = "MEDIUM",
+                    totalCount = 6, correctCount = 6, mistakesCount = 15, durationSeconds = 21, comboPeak = 6,
+                    items = List(15) { miss } + fourPairs + listOf(
+                        attempt(8, "bee", 9, "bee", true), attempt(10, "book", 11, "book", true)))
+                val partialTie = full.copy(sessionId = "memory-half-practice", recordType = "TRAINING",
+                    correctCount = 1, mistakesCount = 2, durationSeconds = 3, comboPeak = 1,
+                    items = listOf(miss, miss, fourPairs.first()))
+                val ties = repo.syncRounds(conn, a, listOf(scoreTie, xpTie, partialTie)).results
+                assertEquals(818, GameScoringPolicy.evaluate(scoreTie, 0, 0).score)
+                assertEquals(818, ties[0].score)
+                assertEquals(107, GameScoringPolicy.evaluate(xpTie, 0, 0).xpEarned)
+                assertEquals(107, ties[1].xpEarned)
+                assertEquals(226, ties[2].score)
+                assertFalse(ties[2].isVerified)
                 actor(b)
                 assertTrue(checkNotNull(repo.getGameHistory(conn, b)).records.isEmpty())
                 assertNull(repo.getGameHistory(conn, a))

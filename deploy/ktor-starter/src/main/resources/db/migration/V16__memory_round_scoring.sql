@@ -200,7 +200,13 @@ BEGIN
             v_time_bonus := 0;
         END IF;
 
-        v_score := LEAST(GREATEST(FLOOR((v_completion_ratio * 550.0) + (v_accuracy_ratio * 150.0) + v_combo_bonus + v_time_bonus + 0.5)::int, 0), 1000);
+        IF p_game_type = 'MEMORY_MATRIX' THEN
+            -- Divide once after weighting. For example, 150 * (4 / 48) must round as 12.5.
+            v_score := ROUND(p_correct_count::numeric * (550 * v_effective_attempts + 150 * p_total_count)
+                / (p_total_count * v_effective_attempts))::int + v_combo_bonus + v_time_bonus;
+        ELSE
+            v_score := LEAST(GREATEST(FLOOR((v_completion_ratio * 550.0) + (v_accuracy_ratio * 150.0) + v_combo_bonus + v_time_bonus + 0.5)::int, 0), 1000);
+        END IF;
 
         IF p_duration_seconds < 3 AND p_total_count > 1 THEN
             v_xp := 0;
@@ -233,7 +239,12 @@ BEGIN
             v_base_xp := p_correct_count::numeric * v_base_per_correct::numeric * v_diff_mult;
             v_acc_factor := 0.65 + (0.35 * v_accuracy_ratio);
             v_streak_bonus := CASE WHEN v_combo >= 3 THEN v_combo * 2 ELSE 0 END;
-            v_computed_xp := LEAST(GREATEST(FLOOR((v_base_xp * v_acc_factor) + v_streak_bonus + 0.5)::int, 0), 180);
+            IF p_game_type = 'MEMORY_MATRIX' THEN
+                v_computed_xp := LEAST(180, ROUND(v_base_xp * (65 * v_effective_attempts + 35 * p_correct_count)
+                    / (100 * v_effective_attempts))::int + v_streak_bonus);
+            ELSE
+                v_computed_xp := LEAST(GREATEST(FLOOR((v_base_xp * v_acc_factor) + v_streak_bonus + 0.5)::int, 0), 180);
+            END IF;
 
             v_diminished := (v_today_same_game >= 5);
             IF v_diminished THEN

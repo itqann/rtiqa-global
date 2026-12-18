@@ -13,16 +13,42 @@ class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestS
     companion object {
         private const val KEY_AUTH_TOKEN = "rtiqa_rest_auth_token"
         private const val KEY_ACTIVE_ORG_ID = "rtiqa_rest_org_id"
+        private const val KEY_REFRESH = "rtiqa_refresh_token"
         private const val KEY_SESSION_ID = "rtiqa_rest_session_id"
     }
-    override fun saveSession(token: String, organizationId: String?) {
-        securityManager.putEncryptedString(KEY_AUTH_TOKEN, token)
-        if (organizationId != null) securityManager.putEncryptedString(KEY_ACTIVE_ORG_ID, organizationId)
-        else securityManager.removeKey(KEY_ACTIVE_ORG_ID)
+    @Synchronized
+    fun install(token: String, refresh: String, uid: String, org: String?, sid: String) {
+        require(refresh.isNotBlank() && uid.isNotBlank() && sid == grantSessionId(token, uid))
+        securityManager.replaceEncrypted(mapOf(KEY_AUTH_TOKEN to token, KEY_REFRESH to refresh,
+            KEY_SESSION_ID to sid, KEY_ACTIVE_ORG_ID to org, "user_id" to uid))
     }
+
+    // A refresh may be needed after expiry. Never rotate a credential from a different owner.
+    @Synchronized
+    fun matchesOwner(): Boolean {
+        val userId = securityManager.getEncryptedString("user_id") ?: return false
+        val token = securityManager.getEncryptedString(KEY_AUTH_TOKEN) ?: return false
+        val sid = getSessionId() ?: return false
+        return userId.isNotBlank() && sid == sessionClaim(token, userId)
+    }
+
+    @Synchronized
+    fun currentUserId(): String? = getSessionToken()?.let { securityManager.getEncryptedString("user_id") }
+
+    fun refreshToken() = securityManager.getEncryptedString(KEY_REFRESH)
+    fun renewSoon() = securityManager.getEncryptedString(KEY_AUTH_TOKEN)?.let {
+        !currentAccessToken(it, System.currentTimeMillis() / 1000L + 60)
+    } ?: true
+
+    @Synchronized
+    override fun saveSession(token: String, organizationId: String?) {
+        // Legacy clients may update a tenant only for the already validated session.
+        check(token == getSessionToken() && organizationId == getActiveOrganizationId())
+    }
+    @Synchronized
     override fun getSessionToken(): String? {
-        val token = securityManager.getEncryptedString(KEY_AUTH_TOKEN)
-        return token?.takeIf { currentAccessToken(it, System.currentTimeMillis() / 1000L) }
+        val token = securityManager.getEncryptedString(KEY_AUTH_TOKEN) ?: return null
+        return token.takeIf { currentAccessToken(it, System.currentTimeMillis() / 1000L) && matchesOwner() }
     }
     override fun getActiveOrganizationId(): String? {
         val orgId = securityManager.getEncryptedString(KEY_ACTIVE_ORG_ID)
@@ -34,9 +60,8 @@ class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestS
     }
 
     override fun generateAndSaveSessionId(): String {
-        val newSessionId = java.util.UUID.randomUUID().toString()
-        securityManager.putEncryptedString(KEY_SESSION_ID, newSessionId)
-        return newSessionId
+        // Only the issuer can choose the session id.
+        return checkNotNull(getSessionId())
     }
 
     override fun getSessionId(): String? {
@@ -44,22 +69,41 @@ class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestS
         return if (sessionId.isNullOrBlank()) null else sessionId
     }
 
+    @Synchronized
     override fun clearSession() {
-        securityManager.removeKey(KEY_AUTH_TOKEN)
-        securityManager.removeKey(KEY_ACTIVE_ORG_ID)
-        securityManager.removeKey(KEY_SESSION_ID)
+        securityManager.replaceEncrypted(mapOf(KEY_AUTH_TOKEN to null, KEY_REFRESH to null,
+            KEY_ACTIVE_ORG_ID to null, KEY_SESSION_ID to null, "user_id" to null,
+            "auth_token" to null, "rtiqa_auth_token" to null))
     }
 }
 
 // Local expiry is only a cache boundary. Ktor verifies signature, issuer and live session.
 @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
-internal fun currentAccessToken(token: String, now: Long): Boolean = runCatching {
+private fun claims(token: String): Map<*, *>? = runCatching {
     val parts = token.split('.')
     require(parts.size == 3 && parts.none { it.isBlank() })
     val payload = kotlin.io.encoding.Base64.UrlSafe.decode(parts[1].let {
         it.padEnd((it.length + 3) / 4 * 4, '=')
     }).decodeToString()
-    val claims = com.squareup.moshi.Moshi.Builder().build().adapter(Map::class.java).fromJson(payload)
-    val expiry = (claims?.get("exp") as Number).toLong()
-    expiry > now && expiry - now <= 86400
-}.getOrDefault(false)
+    claimAdapter.fromJson(payload)
+}.getOrNull()
+
+private val claimAdapter = com.squareup.moshi.Moshi.Builder().build().adapter(Map::class.java)
+
+internal fun currentAccessToken(token: String, now: Long): Boolean {
+    val expiry = (claims(token)?.get("exp") as? Number)?.toLong() ?: return false
+    return expiry > now && expiry - now <= 86400
+}
+
+fun grantSessionId(token: String, subject: String): String? {
+    if (!currentAccessToken(token, System.currentTimeMillis() / 1000L)) return null
+    return sessionClaim(token, subject)
+}
+
+private fun sessionClaim(token: String, subject: String): String? {
+    val data = claims(token) ?: return null
+    if (data["sub"] != subject || data["is_anonymous"] == true) return null
+    return (data["session_id"] as? String)?.takeIf { id ->
+        runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false)
+    }
+}

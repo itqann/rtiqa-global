@@ -18,7 +18,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.TimeUnit
 
-fun Application.configureSecurity(config: SupabaseConfig) {
+fun Application.configureSecurity(config: SupabaseConfig): JWTVerifier {
     val jwtAudience = "authenticated"
     val baseUrl = config.url.trimEnd('/')
     val jwtIssuer = "$baseUrl/auth/v1"
@@ -60,6 +60,15 @@ fun Application.configureSecurity(config: SupabaseConfig) {
             }
         }
     }
+    return customVerifier
+}
+
+internal suspend fun validateSessionGrant(verifier: JWTVerifier, grant: SupabaseTokenResponse): Boolean {
+    val jwt = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { verifier.verify(grant.access_token) }
+    return jwt.subject == grant.user.id && isUUID(jwt.subject) &&
+        jwt.getClaim("email").asString()?.equals(grant.user.email, true) == true &&
+        jwt.getClaim("role").asString() == "authenticated" && jwt.getClaim("is_anonymous").asBoolean() != true &&
+        liveSession(jwt.subject, jwt.getClaim("session_id").asString())
 }
 
 internal fun createCustomVerifier(

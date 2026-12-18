@@ -11,20 +11,29 @@ class RestAuthInterceptor(private val sessionStore: RestSessionStore) : Intercep
         val originalRequest = chain.request()
         val anonymous = originalRequest.url.encodedPath in setOf(
             "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/reset-password",
+            "/api/v1/auth/confirm", "/api/v1/auth/resend", "/api/v1/auth/refresh",
             "/api/v1/auth/forgot-password", "/api/v1/auth/recover/complete"
         )
         if (anonymous || originalRequest.header(NO_AUTH_HEADER) != null) {
             val newRequest = originalRequest.newBuilder().removeHeader(NO_AUTH_HEADER)
-                .removeHeader("Authorization").header("X-No-Tenant", "1")
+                .removeHeader("Authorization").removeHeader("X-Tenant-Id").header("X-No-Tenant", "1")
                 .header("Accept-Language", java.util.Locale.getDefault().toLanguageTag()).build()
             return chain.proceed(newRequest)
         }
         val requestBuilder = originalRequest.newBuilder().header("Accept", "application/json").header("Content-Type", "application/json")
             .header("Accept-Language", java.util.Locale.getDefault().toLanguageTag())
-        val token = sessionStore.getSessionToken()
+        val (token, sessionId, org) = synchronized(sessionStore) {
+            Triple(sessionStore.getSessionToken(), sessionStore.getSessionId(), sessionStore.getActiveOrganizationId())
+        }
+        requestBuilder.removeHeader("Authorization")
         if (!token.isNullOrBlank()) requestBuilder.header("Authorization", "Bearer $token")
-        val sessionId = sessionStore.getSessionId()
+        // The tenant interceptor consumes this tag from the same generation as the bearer.
+        requestBuilder.tag(TenantSnapshot::class.java, TenantSnapshot(org))
         val response = chain.proceed(requestBuilder.build())
+        if (sessionId != sessionStore.getSessionId()) {
+            response.close()
+            throw java.io.IOException("Session changed during request")
+        }
         if (response.code == 401 && token != null && sessionId != null &&
             sessionId == sessionStore.getSessionId() && token == sessionStore.getSessionToken()) {
             expiredSession.value = sessionId
@@ -32,3 +41,5 @@ class RestAuthInterceptor(private val sessionStore: RestSessionStore) : Intercep
         return response
     }
 }
+
+internal class TenantSnapshot(val org: String?)

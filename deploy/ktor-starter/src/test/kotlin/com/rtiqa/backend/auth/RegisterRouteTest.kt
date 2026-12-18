@@ -36,13 +36,18 @@ class RegisterRouteTest {
     private class FakeSupabaseAuthClient(
         private val registerHandler: suspend (RegisterRequest) -> Result<SupabaseAuthResponse>
     ) : SupabaseAuthClient(SupabaseConfig("https://example.supabase.co", "test-key")) {
+        var revoked: String? = null
+        override suspend fun logout(token: String): Result<Unit> {
+            revoked = token
+            return Result.success(Unit)
+        }
         override suspend fun register(request: RegisterRequest): Result<SupabaseAuthResponse> {
             return registerHandler(request)
         }
     }
 
     @Test
-    fun `Successful register returns 201 Created with token and user dto`() = testApplication {
+    fun `Unexpected auto confirmation is rejected and the provider grant is revoked`() = testApplication {
         val fakeClient = FakeSupabaseAuthClient { req ->
             Result.success(
                 SupabaseAuthResponse(
@@ -58,22 +63,20 @@ class RegisterRouteTest {
             setBody("""{"name": "Sara Ahmed", "email": "sara@rtiqa.com", "password": "securePassword123"}""")
         }
 
-        assertEquals(HttpStatusCode.Created, response.status)
-        val bodyText = response.bodyAsText()
-        assertTrue(bodyText.contains("mock-jwt-token-12345"), "Response should contain access token")
-        assertTrue(bodyText.contains("user-uuid-abc"), "Response should contain user ID")
-        assertTrue(bodyText.contains("sara@rtiqa.com"), "Response should contain email")
-        assertTrue(bodyText.contains("Sara Ahmed"), "Response should contain user name")
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+        assertEquals("mock-jwt-token-12345", fakeClient.revoked)
+        val body = response.bodyAsText()
+        assertTrue(listOf("mock-jwt-token-12345","user-uuid-abc","sara@rtiqa.com","Sara Ahmed").none(body::contains))
     }
 
     @Test
-    fun `Successful register with passwordHash (Android compatibility) returns 201 Created`() = testApplication {
+    fun `Successful register with passwordHash (Android compatibility) waits for mailbox confirmation`() = testApplication {
         var receivedPassword = ""
         val fakeClient = FakeSupabaseAuthClient { req ->
             receivedPassword = req.password ?: req.passwordHash ?: ""
             Result.success(
                 SupabaseAuthResponse(
-                    access_token = "mock-jwt-hash-token",
+                    access_token = null,
                     user = SupabaseUser(id = "user-uuid-android", email = req.email)
                 )
             )
@@ -82,14 +85,14 @@ class RegisterRouteTest {
 
         val response = client.post("/api/v1/auth/register") {
             contentType(ContentType.Application.Json)
-            setBody("""{"name": "Tariq", "email": "tariq@rtiqa.com", "passwordHash": "hashed_pass_value"}""")
+            setBody("""{"name": "Tariq", "email": "tariq@rtiqa.com", "passwordHash": "hashed_pass_value1"}""")
         }
 
-        assertEquals(HttpStatusCode.Created, response.status)
-        assertEquals("hashed_pass_value", receivedPassword)
+        assertEquals(HttpStatusCode.Accepted, response.status)
+        assertEquals("hashed_pass_value1", receivedPassword)
         val bodyText = response.bodyAsText()
-        assertTrue(bodyText.contains("mock-jwt-hash-token"))
-        assertTrue(bodyText.contains("Tariq"))
+        assertTrue(bodyText.contains("confirmationRequired") && !bodyText.contains("token"))
+        assertTrue(!bodyText.contains("Tariq") && !bodyText.contains("user-uuid-android"))
     }
 
     @Test
@@ -127,20 +130,19 @@ class RegisterRouteTest {
     }
 
     @Test
-    fun `Register when Supabase fails on duplicate user returns 400 Bad Request`() = testApplication {
+    fun `Duplicate registration is indistinguishable from pending confirmation`() = testApplication {
         val fakeClient = FakeSupabaseAuthClient {
-            Result.failure(Exception("User already registered"))
+            Result.failure(AuthFailure(AuthIssue.DUPLICATE))
         }
         setupApp(fakeClient)
 
         val response = client.post("/api/v1/auth/register") {
             contentType(ContentType.Application.Json)
-            setBody("""{"name": "Existing", "email": "existing@rtiqa.com", "password": "pass"}""")
+            setBody("""{"name": "Existing", "email": "existing@rtiqa.com", "password": "existing-pass1"}""")
         }
 
-        assertEquals(HttpStatusCode.BadRequest, response.status)
-        val bodyText = response.bodyAsText()
-        assertTrue(bodyText.contains("Registration failed") && !bodyText.contains("User already registered"))
+        assertEquals(HttpStatusCode.Accepted, response.status)
+        assertEquals("""{"confirmationRequired":true}""", response.bodyAsText())
     }
 
     @Test

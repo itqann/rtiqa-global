@@ -1,11 +1,13 @@
 -- Disposable CI database only. No data survives the transaction.
 \set ON_ERROR_STOP on
 BEGIN;
+SET LOCAL app.release = :'release';
 SET LOCAL search_path=mobile,pg_catalog,pg_temp;
 DO $$
 BEGIN
  IF current_database() <> 'foundation' OR EXISTS (SELECT FROM tournaments)
-    OR EXISTS (SELECT FROM profiles) OR (SELECT count(*) FROM schema_history)<>15
+    OR EXISTS (SELECT FROM profiles) OR (SELECT array_agg(version ORDER BY version) FROM schema_history) IS DISTINCT FROM
+       ARRAY(SELECT generate_series(1, current_setting('app.release')::integer))
  THEN RAISE EXCEPTION 'Expected clean local fixture'; END IF;
 END $$;
 INSERT INTO auth.users(id) VALUES
@@ -102,6 +104,20 @@ BEGIN
    VALUES(actor(),tenant(),'10000000-0000-4000-8000-000000000002');
   RAISE EXCEPTION 'Wrong resume lesson accepted';
  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ IF current_setting('app.release')='14' THEN
+  BEGIN
+   INSERT INTO user_game_records(user_id,game_type,difficulty,score,xp_earned)
+    VALUES(actor(),'MATH_SPEED','EASY',1000,9999);
+   RAISE EXCEPTION 'Direct game record insert accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+   UPDATE profiles SET level_xp=99999 WHERE id=actor();
+   RAISE EXCEPTION 'Direct XP elevation accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  IF has_table_privilege('mobile.user_game_records','SELECT') OR EXISTS(
+     SELECT FROM pg_proc WHERE pronamespace='mobile'::regnamespace AND proname='record_verified_game_session'
+  ) THEN RAISE EXCEPTION 'Unexpected game storage access'; END IF;
+ ELSE
  -- V15: Game records require server-verified function; direct write or XP elevation is blocked.
  BEGIN
   INSERT INTO user_game_records(user_id,session_id,game_type,difficulty,score,xp_earned)
@@ -120,6 +136,7 @@ BEGIN
    SELECT FROM record_verified_game_session('verify_game_s1','MATH_SPEED','MEDIUM','JUNIORS',5,5,0,25,5,now())
    WHERE newly_recorded
  ) THEN RAISE EXCEPTION 'Duplicate game session credited twice'; END IF;
+ END IF;
 END $$;
 DO $$ BEGIN
  IF NOT allow_learning() OR NOT allow_learning() THEN RAISE EXCEPTION 'Valid usage denied'; END IF;

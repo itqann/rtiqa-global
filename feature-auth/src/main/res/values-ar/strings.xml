@@ -23,4 +23,18 @@
     <string name="recovery_confirm">تغيير كلمة المرور</string>
     <string name="recovery_failed">تحقق من الرمز وكلمة المرور أو اطلب رمزًا جديدًا.</string>
     <string name="recovery_sent">إذا كان الحساب موجودًا فستجد الرمز في بريدك الإلكتروني.</string>
+    <string name="confirm_title">تأكيد البريد الإلكتروني</string>
+    <string name="confirm_hint">افتح رابط التأكيد في بريدك ثم عُد لتسجيل الدخول. إذا وصلتك رسالة برمز بدلًا من الرابط، أدخله هنا.</string>
+    <string name="resend">إعادة إرسال رسالة التأكيد</string>
+    <string name="resend_info">إذا كان البريد بحاجة إلى تأكيد، تحقّق من الوارد والبريد غير المرغوب فيه.</string>
+    <string name="invalid_code">تحقّق من البريد والرمز أو اطلب رمزًا جديدًا.</string>
+    <string name="confirmed">تم تأكيد البريد. سجّل الدخول بكلمة المرور.</string>
+    <string name="auth_invalid">تحقّق من البيانات المدخلة.</string>
+    <string name="auth_credentials">تحقّق من البريد وكلمة المرور. إن أنشأت حسابًا للتو، أكّد البريد أولًا.</string>
+    <string name="auth_pending">أكّد بريدك الإلكتروني قبل تسجيل الدخول.</string>
+    <string name="auth_wait">محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.</string>
+    <string name="auth_down">تعذّر الاتصال بالخدمة. حاول لاحقًا.</string>
+    <string name="password_policy">استخدم 12 محرفًا على الأقل تشمل حروفًا وأرقامًا، بحد أقصى 72 بايت بترميز UTF-8.</string>
+    <string name="mismatch">كلمتا المرور غير متطابقتين.</string>
+    <string name="recovery_done">تغيّرت كلمة المرور. سجّل الدخول من جديد.</string>
 </resources>

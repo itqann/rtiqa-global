@@ -14,7 +14,9 @@ class RestTenantInterceptor(private val sessionStore: RestSessionStore) : Interc
             return chain.proceed(newRequest)
         }
         val requestBuilder = originalRequest.newBuilder()
-        val tenantId = sessionStore.getActiveOrganizationId()
+        val snapshot = originalRequest.tag(TenantSnapshot::class.java)
+        val tenantId = if (snapshot == null) sessionStore.getActiveOrganizationId() else snapshot.org
+        requestBuilder.removeHeader(HEADER_TENANT_ID)
         if (!tenantId.isNullOrBlank()) requestBuilder.header(HEADER_TENANT_ID, tenantId)
         return chain.proceed(requestBuilder.build())
     }

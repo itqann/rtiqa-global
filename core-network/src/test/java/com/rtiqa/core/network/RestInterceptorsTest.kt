@@ -34,6 +34,21 @@ class RestInterceptorsTest {
             .build()
     }
 
+    @Test fun publicAuthCallsNeverCarryCachedOrExplicitCredentials() {
+        sessionStore.token = "private"
+        sessionStore.tenantId = "tenant"
+        for (endpoint in listOf("login", "register", "confirm", "resend", "refresh", "reset-password", "recover/complete")) {
+            mockWebServer.enqueue(MockResponse().setResponseCode(401))
+            val request = okhttp3.Request.Builder().url(mockWebServer.url("/api/v1/auth/$endpoint"))
+                .header("Authorization", "Bearer previous").header("X-Tenant-Id", "other").build()
+            client.newCall(request).execute().use { assertEquals(401, it.code) }
+            val recorded = mockWebServer.takeRequest()
+            assertNull(recorded.getHeader("Authorization"))
+            assertNull(recorded.getHeader("X-Tenant-Id"))
+            assertNull(recorded.getHeader("X-No-Tenant"))
+        }
+    }
+
     @After
     fun teardown() {
         mockWebServer.shutdown()

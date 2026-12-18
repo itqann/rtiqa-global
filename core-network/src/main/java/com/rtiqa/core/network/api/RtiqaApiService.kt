@@ -21,20 +21,22 @@ data class NetworkUserDto(
 
 data class LoginRequestDto(
     val email: String,
-    val passwordHash: String
-)
+    @param:com.squareup.moshi.Json(name = "password") val passwordHash: String
+) { override fun toString() = "Credentials(redacted)" }
 
 data class RegisterRequestDto(
     val name: String,
     val email: String,
-    val passwordHash: String
-)
+    @param:com.squareup.moshi.Json(name = "password") val passwordHash: String
+) { override fun toString() = "Credentials(redacted)" }
 
 data class AuthResponseDto(
-    val token: String,
-    val user: NetworkUserDto,
-    val organization_id: String? = null
-)
+    val token: String = "",
+    val user: NetworkUserDto? = null,
+    val organization_id: String? = null,
+    val refresh_token: String? = null,
+    val confirmationRequired: Boolean = false
+) { override fun toString() = "AuthResponseDto(redacted)" }
 
 data class NetworkCourseDto(
     val id: String,

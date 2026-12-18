@@ -5,13 +5,13 @@ data class RestLoginRequest(
     val email: String,
     val password: String? = null,
     val auth_token: String? = null
-)
+) { override fun toString() = "RestLoginRequest(redacted)" }
 @JsonClass(generateAdapter = false)
 data class RestLoginResponse(
     val token: String,
     val user: RestUserDto,
     val organization_id: String?
-)
+) { override fun toString() = "RestLoginResponse(redacted)" }
 @JsonClass(generateAdapter = false)
 data class RestUserDto(
     val id: String,

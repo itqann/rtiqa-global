@@ -2,6 +2,13 @@ package com.rtiqa.mobile.ui.navigation
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.rtiqa.core.domain.result.RtiqaResult
+import com.rtiqa.core.network.interceptor.RestAuthInterceptor
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -91,22 +98,96 @@ fun RtiqaApp(
     }
     val scope = rememberCoroutineScope()
 
-    val activeSession by appDiContainer.authRepository.observeUserSession().collectAsState(initial = null)
-    androidx.compose.runtime.LaunchedEffect(appDiContainer) {
-        val sessions = appDiContainer.restSessionStore
-        while (true) {
-            val id = sessions.getSessionId()
-            if (id != null && (sessions.getSessionToken() == null ||
-                    com.rtiqa.core.network.interceptor.RestAuthInterceptor.expiredSession.value == id)) {
-                if (appDiContainer.expireSession(id)) {
-                    navController.navigate("login") { popUpTo(navController.graph.id) { inclusive = true } }
-                }
-            }
-            kotlinx.coroutines.delay(3000)
+    val auth = appDiContainer.authRepository
+    val sessions = appDiContainer.restSessionStore
+    val sessionFlow = remember(auth) { auth.observeUserSession() }
+    val activeSession by sessionFlow.collectAsState(initial = null)
+    val isOnline by mainViewModel.isOnline.collectAsState()
+    val currentProfile by mainViewModel.userProfile.collectAsState()
+    // Never render the preceding account while independent Room flows catch up.
+    val userProfile = if (currentProfile.id == activeSession?.id ||
+        (activeSession == null && currentProfile.id.isBlank())) currentProfile
+        else com.rtiqa.mobile.domain.model.UserProfile(language = currentProfile.language)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var checked by remember { mutableStateOf(sessions.getSessionId() == null) }
+    var locked by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+    var leaving by remember { mutableStateOf(false) }
+    var returnToWelcome by remember { mutableStateOf(false) }
+    val rejected by RestAuthInterceptor.expiredSession.collectAsState()
+    fun resetStack(route: String) {
+        // Bottom navigation can restore previously saved destinations even after popUpTo.
+        listOf("home", "courses", "ai_tutor", "quiz", "downloads", "profile").forEach {
+            navController.clearBackStack(it)
+        }
+        navController.navigate(route) {
+            popUpTo(navController.graph.id) { inclusive = true }
+            launchSingleTop = true
         }
     }
-    val userProfile by mainViewModel.userProfile.collectAsState()
-    val isOnline by mainViewModel.isOnline.collectAsState()
+    fun signOut(everywhere: Boolean) {
+        if (leaving) return
+        leaving = true
+        scope.launch {
+            try {
+                val result = auth.endSession(everywhere)
+                if (result !is RtiqaResult.Success) {
+                    val text = if (currentProfile.language == "ar")
+                        "تم الخروج محليًا فقط. تعذّر تأكيد إنهاء الجلسات على الخادم."
+                    else "Signed out locally. Could not confirm server sign-out."
+                    android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+                }
+                resetStack("welcome")
+            } finally { leaving = false }
+        }
+    }
+    LaunchedEffect(lifecycle, isOnline, rejected, retry) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var validate = true
+            while (true) {
+                val id = sessions.getSessionId()
+                if (!leaving && id != null) {
+                    val usable = auth.maintainSession(validate)
+                    locked = !usable && sessions.getSessionId() == id
+                    if (!usable && !locked && !leaving && sessions.getSessionId() == null) {
+                        returnToWelcome = true
+                    }
+                    validate = !usable
+                } else if (id == null) {
+                    locked = false
+                }
+                checked = true
+                kotlinx.coroutines.delay(30_000)
+            }
+        }
+    }
+    if (!checked) {
+        androidx.compose.material3.CircularProgressIndicator()
+        return
+    }
+    if (locked) {
+        val arabic = currentProfile.language == "ar"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            title = { androidx.compose.material3.Text(if (arabic) "تعذّر تجديد الجلسة" else "Unable to renew session") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { retry++ }) {
+                androidx.compose.material3.Text(if (arabic) "إعادة المحاولة" else "Try again")
+            } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = {
+                scope.launch {
+                    sessions.getSessionId()?.let { auth.expireSession(it) }
+                    returnToWelcome = true
+                    locked = false
+                    retry++
+                }
+            }) { androidx.compose.material3.Text(if (arabic) "خروج محلي" else "Sign out locally") } }
+        )
+        return
+    }
+    LaunchedEffect(returnToWelcome) {
+        if (returnToWelcome && sessions.getSessionId() == null) resetStack("welcome")
+        returnToWelcome = false
+    }
     val coreCourses by mainViewModel.coreCourses.collectAsState()
 
     val courses by courseViewModel.filteredCourses.collectAsState()
@@ -161,7 +242,7 @@ fun RtiqaApp(
             composable("splash") {
                 SplashScreen(
                     onSplashFinished = {
-                        val destination = if (activeSession != null) "home" else "welcome"
+                        val destination = if (sessions.currentUserId() != null) "home" else "welcome"
                         navController.navigate(destination) {
                             popUpTo("splash") { inclusive = true }
                         }
@@ -178,9 +259,7 @@ fun RtiqaApp(
                         navController.navigate("register")
                     },
                     onContinueAsGuest = {
-                        navController.navigate("home") {
-                            popUpTo("welcome") { inclusive = true }
-                        }
+                        if (sessions.getSessionId() == null) resetStack("home")
                     }
                 )
             }
@@ -189,12 +268,9 @@ fun RtiqaApp(
                 val loginViewModel: LoginViewModel = viewModel(factory = LoginViewModelFactory(appDiContainer.authRepository))
                 LoginScreen(
                     viewModel = loginViewModel,
-                    onNavigateToHome = {
-                        navController.navigate("home") {
-                            popUpTo("welcome") { inclusive = true }
-                            popUpTo("login") { inclusive = true }
-                        }
-                    },
+                    resend = auth::resend,
+                    confirm = auth::confirm,
+                    onNavigateToHome = { resetStack("home") },
                     onNavigateToRegister = { navController.navigate("register") },
                     onNavigateToForgotPassword = { navController.navigate("forgot_password") },
                     onBack = { navController.popBackStack() },
@@ -206,13 +282,14 @@ fun RtiqaApp(
                 val registerViewModel: RegisterViewModel = viewModel(factory = RegisterViewModelFactory(appDiContainer.authRepository))
                 RegisterScreen(
                     viewModel = registerViewModel,
-                    onNavigateToHome = {
-                        navController.navigate("home") {
-                            popUpTo("welcome") { inclusive = true }
+                    resend = auth::resend,
+                    confirm = auth::confirm,
+                    onNavigateToLogin = {
+                        navController.navigate("login") {
                             popUpTo("register") { inclusive = true }
+                            launchSingleTop = true
                         }
                     },
-                    onNavigateToLogin = { navController.navigate("login") },
                     onBack = { navController.popBackStack() },
                     isArabic = isArabic
                 )
@@ -221,11 +298,7 @@ fun RtiqaApp(
             composable("forgot_password") {
                 val loginViewModel: LoginViewModel = viewModel(factory = LoginViewModelFactory(appDiContainer.authRepository))
                 ForgotPasswordScreen(
-                    completeRecovery = { email, code, password ->
-                        appDiContainer.restNetworkClient.api.completeRecovery(
-                            mapOf("email" to email.trim(), "code" to code, "password" to password)
-                        )
-                    },
+                    completeRecovery = auth::completeRecovery,
                     viewModel = loginViewModel,
                     onBack = { navController.popBackStack() },
                     isArabic = isArabic
@@ -545,25 +618,37 @@ fun RtiqaApp(
                     onNavigateToAdmin = { navController.navigate("admin_dashboard") },
                     onNavigateToTeacherDashboard = { navController.navigate("teacher_dashboard") },
                     onNavigateToIdentitySecurity = { navController.navigate("identity_security") },
-                    onLogout = {
-                        scope.launch {
-                            appDiContainer.authRepository.logout()
-                            navController.navigate("welcome") {
-                                popUpTo("home") { inclusive = true }
-                            }
-                        }
-                    },
+                    onLogin = { navController.navigate("login") },
+                    onRegister = { navController.navigate("register") },
+                    onLogout = { signOut(false) },
                     isArabic = isArabic
                 )
             }
 
             composable("identity_security") {
-                com.rtiqa.mobile.ui.screens.IdentitySecurityScreen(
-                    isArabic = isArabic,
-                    onBack = { navController.popBackStack() },
-                    loadProfile = { appDiContainer.apiService.getUserProfile().body() },
-                    requestReview = { action -> appDiContainer.restNetworkClient.api.requestPrivacyReview(action) }
-                )
+                val uid = activeSession?.id
+                val sid = sessions.getSessionId()
+                if (uid == null || sid == null || sessions.currentUserId() != uid) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else androidx.compose.runtime.key(sid) {
+                    fun requireOwner() = check(sessions.getSessionId() == sid && sessions.currentUserId() == uid)
+                    com.rtiqa.mobile.ui.screens.IdentitySecurityScreen(
+                        isArabic = isArabic,
+                        onBack = { navController.popBackStack() },
+                        loadProfile = {
+                            requireOwner()
+                            appDiContainer.apiService.getUserProfile().body()?.takeIf {
+                                it.id == uid && sessions.getSessionId() == sid
+                            }
+                        },
+                        rename = { name -> auth.rename(sid, name) is RtiqaResult.Success },
+                        logoutEverywhere = { requireOwner(); signOut(true) },
+                        requestReview = { action ->
+                            requireOwner()
+                            appDiContainer.restNetworkClient.api.requestPrivacyReview(action)
+                        }
+                    )
+                }
             }
 
             composable("admin_dashboard") {

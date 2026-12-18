@@ -98,7 +98,16 @@ class OfflineSyncManager(
         }
     }
 
-    override suspend fun enqueueOfflineAction(actionType: String, payloadJson: String): RtiqaResult<Unit> {
+    override suspend fun enqueueOfflineAction(actionType: String, payloadJson: String): RtiqaResult<Unit> =
+        enqueueOwnedAction(actionType, payloadJson, null)
+
+    // Only math uses this stricter path. The owner is checked under the queue mutex.
+    suspend fun enqueueMathRoundForOwner(ownerUserId: String, payloadJson: String): RtiqaResult<Unit> {
+        if (ownerUserId.isBlank()) return RtiqaResult.Error(RtiqaError.AuthError("Missing math round owner"))
+        return enqueueOwnedAction("GAME_SESSION_RECORD", payloadJson, ownerUserId)
+    }
+
+    private suspend fun enqueueOwnedAction(actionType: String, payloadJson: String, expectedMathOwner: String?): RtiqaResult<Unit> {
         return syncMutex.withLock {
             val sessionId = sessionStore.getSessionId()
             if (sessionId.isNullOrBlank()) {
@@ -110,7 +119,11 @@ class OfflineSyncManager(
                 RtiqaLog.w(tag, "Refusing to enqueue offline action: No authenticated user ID")
                 return@withLock RtiqaResult.Error(RtiqaError.AuthError("No authenticated user ID"))
             }
+            if (expectedMathOwner != null && expectedMathOwner != userId) {
+                return@withLock RtiqaResult.Error(RtiqaError.AuthError("Math round owner changed"))
+            }
             try {
+                var queueId = UUID.randomUUID().toString()
                 var finalPayload = payloadJson
                 val orgId = sessionStore.getActiveOrganizationId()
                 when (actionType) {
@@ -127,6 +140,25 @@ class OfflineSyncManager(
                         require(game.mistakesCount >= 0 && game.durationSeconds >= 0 && game.comboPeak in 0..game.correctCount)
                         // Strip any untrusted fields and store only server-verifiable gameplay metrics.
                         finalPayload = QueuedGameSession.adapter.toJson(game)
+                        if (expectedMathOwner != null) {
+                            require(game.gameType == "MATH_SPEED")
+                            val pending = syncDao.getPendingSyncItemsList(userId, sessionId)
+                            val matching = pending.asSequence().filter { it.actionType == "GAME_SESSION_RECORD" }
+                                .mapNotNull { runCatching { QueuedGameSession.adapter.fromJson(it.payloadJson) }.getOrNull() }
+                                .filter { it.gameType == "MATH_SPEED" && it.sessionId == game.sessionId }.toList()
+                            if (sessionStore.getSessionId() != sessionId || securityManager?.getEncryptedString("user_id") != userId) {
+                                return@withLock RtiqaResult.Error(RtiqaError.AuthError("Math round session changed"))
+                            }
+                            if (matching.isNotEmpty()) {
+                                // A legacy recovery may lack answers; never overwrite an already queued original.
+                                if (matching.all { it == game } || (game.recordType == "TRAINING" && game.items.isEmpty())) {
+                                    scheduleUpload()
+                                    return@withLock RtiqaResult.Success(Unit)
+                                }
+                                return@withLock RtiqaResult.Error(RtiqaError.DatabaseError("Conflicting math round payload"))
+                            }
+                            queueId = UUID.nameUUIDFromBytes("math:$userId:$sessionId:${game.sessionId}".toByteArray(Charsets.UTF_8)).toString()
+                        }
                     }
                     else -> {
                         if (!orgId.isNullOrBlank()) {
@@ -141,7 +173,7 @@ class OfflineSyncManager(
                     }
                 }
                 val syncItem = SyncQueueEntity(
-                    id = UUID.randomUUID().toString(),
+                    id = queueId,
                     actionType = actionType,
                     payloadJson = finalPayload,
                     createdAt = System.currentTimeMillis(),
@@ -154,6 +186,8 @@ class OfflineSyncManager(
                 }
                 RtiqaLog.i(tag, "Queued offline action ($actionType) into SyncQueue database.")
                 RtiqaResult.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 RtiqaResult.Error(RtiqaError.DatabaseError("Failed to enqueue offline action", e))
             }

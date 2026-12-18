@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -177,12 +178,14 @@ class GamesPersistenceAndUiRobolectricTest {
         }
         composeRule.mainClock.advanceTimeByFrame()
 
+        composeRule.onNodeWithTag("math_mode_speed").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
         val totalQuestions = AdaptiveGameEngine.mathQuestionCount(GameDifficulty.EASY)
         repeat(totalQuestions) {
             composeRule.onNodeWithTag("math_option_0").performClick()
             composeRule.mainClock.advanceTimeByFrame()
             // Double click while locked must NOT increment answers/mistakes further.
-            composeRule.onNodeWithTag("math_option_1").performClick()
+            composeRule.onNodeWithTag("math_option_1").assertIsNotEnabled()
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.onNodeWithTag("math_next_btn").assertIsDisplayed().performClick()
             composeRule.mainClock.advanceTimeByFrame()

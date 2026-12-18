@@ -225,6 +225,16 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
             coreDao.insertOrUpdateProfile(existingCore.copy(levelXp = totalXp.coerceAtLeast(0)))
         }
         appUserRepository.applyAuthoritativeRewards(ownerUserId, totalXp, totalCoins)
+        // Refresh the visible math result from the same owner's persisted authoritative record.
+        val previous = _lastSubmissionResult.value
+        if (previous?.record?.gameType == GameType.MATH_SPEED) {
+            val refreshed = progressRepository.observeRecentRecords(ownerUserId, limit = 25).firstOrNull()
+                ?.firstOrNull { it.sessionId == previous.record.sessionId }
+            if (refreshed != null && diContainer.authRepository.getCurrentUserId() == ownerUserId &&
+                _lastSubmissionResult.value?.record?.sessionId == previous.record.sessionId) {
+                _lastSubmissionResult.value = previous.copy(record = refreshed)
+            }
+        }
     }
 
     fun submitCompletedRound(
@@ -245,7 +255,9 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
                     submission = submission
                 )
                 _lastSubmissionResult.value = result
-                if (result.isNewlyRecorded && (result.record.xpEarned > 0 || result.record.coinsEarned > 0)) {
+                // Authenticated math rewards remain estimates until the existing server reconciliation.
+                if (result.isNewlyRecorded && (result.record.xpEarned > 0 || result.record.coinsEarned > 0) &&
+                    !(submission.gameType == GameType.MATH_SPEED && isAuth)) {
                     onRewardsEarned(result.record.xpEarned, result.record.coinsEarned)
                 }
                 if (result.isNewlyRecorded && isAuth) {

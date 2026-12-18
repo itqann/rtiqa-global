@@ -443,13 +443,100 @@ class GamesCloudSyncIntegrationTest {
         assertEquals(0, syncDao.items.size) // Deleted only AFTER successful reconciliation!
     }
 
+    @Test
+    fun `math outbox survives failed enqueue and session replacement without losing answer telemetry`() = runBlocking {
+        var offline = true
+        var calls = 0
+        var received: NetworkGameSyncBatchRequestDto? = null
+        val api = object : StubRtiqaApiService() {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> {
+                calls++
+                received = request
+                if (offline) throw IOException("Offline")
+                val result = request.rounds.single()
+                return Response.success(NetworkGameSyncBatchResponseDto(
+                    success = true,
+                    results = listOf(NetworkGameSyncedSessionResultDto(
+                        sessionId = result.sessionId, gameType = result.gameType, difficulty = result.difficulty,
+                        ageGroup = result.ageGroup, newlyRecorded = true, score = 720, maxScore = 1000,
+                        correctCount = 2, totalCount = 3, mistakesCount = 1, durationSeconds = 9, comboPeak = 1,
+                        accuracyPercent = 67, xpEarned = 30, coinsEarned = 2, capReachedToday = false,
+                        diminishedRewardApplied = false, dayKeyUtc = "2026-12-17", playedAt = 1_770_000_000_000L,
+                        isVerified = true, recordType = "VERIFIED_ACHIEVEMENT")),
+                    totalXp = 30, totalCoins = 2, todayGameXp = 30, syncedAt = 1_770_000_005_000L))
+            }
+            override suspend fun getGameRecords(limit: Int): Response<NetworkGameHistoryResponseDto> =
+                Response.success(NetworkGameHistoryResponseDto(totalXp = 30, totalCoins = 2,
+                    todayGameXp = 30, totalRounds = 1, streakDays = 1, statsByGame = emptyList(), records = emptyList()))
+        }
+        val manager = OfflineSyncManager(apiService = api, courseDao = NoopCourseDao(),
+            syncDao = syncDao, syncMutex = Mutex(), sessionStore = sessionStore, securityManager = securityManager)
+        fun newRepo() = GameProgressRepository(db.gameRecordDao(), manager, api, { 1_770_000_000_000L })
+        val items = listOf(GameItemTelemetry("5 + 5 = ?", "10", true, 2100L),
+            GameItemTelemetry("9 - 3 = ?", "5", false, 3300L), GameItemTelemetry("8 × 2 = ?", "16", true, 3600L))
+        val round = GameRoundSubmission(sessionId = "math_durable_session_1", gameType = GameType.MATH_SPEED,
+            difficulty = GameDifficulty.MEDIUM, ageGroup = AgeGroup.JUNIORS, correctCount = 2, totalCount = 3,
+            mistakesCount = 1, durationSeconds = 9, comboPeak = 1, items = items)
+        syncDao.failNextInsert = true
+        val first = newRepo().submitCompletedRound("user_a", true, round)
+        assertEquals(GameSyncStatus.QUEUED_PENDING_INSERT, first.record.syncStatus)
+        assertTrue(syncDao.items.isEmpty())
+        val saved = requireNotNull(db.gameRecordDao().findOwnedRecord(round.sessionId, "user_a"))
+        val original = requireNotNull(saved.mathSyncPayload)
+        assertTrue(original.contains("3300"))
+
+        sessionStore.switch("user_b", "sess_b", "jwt_b")
+        securityManager.userId = "user_b"
+        assertTrue(manager.enqueueMathRoundForOwner("user_a", original) is RtiqaResult.Error)
+        assertTrue(syncDao.items.isEmpty())
+        assertTrue(newRepo().syncWithServer("user_a") { false } is RtiqaResult.Error)
+        assertEquals(0, calls)
+        assertTrue(db.gameRecordDao().getRecoverableMathRecords("user_b").isEmpty())
+
+        sessionStore.switch("user_a", "sess_a_new", "jwt_a_new")
+        securityManager.userId = "user_a"
+        val restored = newRepo()
+        manager.setGameSyncReconciler { owner, response -> restored.reconcileServerSyncBatch(owner, response) }
+        assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        val transmitted = requireNotNull(received).rounds.single()
+        assertEquals(1, transmitted.mistakesCount)
+        assertEquals(items.map { it.itemId }, transmitted.items.map { it.itemId })
+        assertEquals(items.map { it.selectedAnswer }, transmitted.items.map { it.selectedAnswer })
+        assertEquals(items.map { it.responseTimeMs }, transmitted.items.map { it.responseTimeMs })
+        // Simulate queue loss after the record was marked queued, then recover again.
+        syncDao.clearAll()
+        assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        assertTrue(!restored.submitCompletedRound("user_a", true, round).isNewlyRecorded)
+        assertEquals(1, syncDao.items.size)
+        offline = false
+        assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Success)
+        assertTrue(syncDao.items.isEmpty())
+        val verified = requireNotNull(db.gameRecordDao().findOwnedRecord(round.sessionId, "user_a"))
+        assertEquals(GameSyncStatus.SYNCED.code, verified.syncStatus)
+        assertTrue(verified.mathSyncPayload == null)
+        assertEquals(30, verified.xpEarned)
+        assertTrue(db.gameRecordDao().getRecoverableMathRecords("user_a").isEmpty())
+        // Late duplicate cannot revert a synchronized row or enqueue another reward.
+        val replay = restored.submitCompletedRound("user_a", true, round)
+        assertTrue(!replay.isNewlyRecorded)
+        assertEquals(GameSyncStatus.SYNCED, replay.record.syncStatus)
+        assertTrue(syncDao.items.isEmpty())
+    }
+
     private class InMemorySyncDao : SyncDao {
         val items = mutableListOf<SyncQueueEntity>()
+        var failNextInsert = false
         override fun getAllPendingSyncItems(userId: String, sessionId: String): Flow<List<SyncQueueEntity>> =
             flowOf(items.filter { it.ownerUserId == userId && it.ownerSessionId == sessionId })
         override suspend fun getPendingSyncItemsList(userId: String, sessionId: String): List<SyncQueueEntity> =
             items.filter { it.ownerUserId == userId && it.ownerSessionId == sessionId }
-        override suspend fun insertSyncItem(item: SyncQueueEntity) { items.add(item) }
+        override suspend fun insertSyncItem(item: SyncQueueEntity) {
+            if (failNextInsert) { failNextInsert = false; throw IOException("Simulated enqueue failure") }
+            items.removeAll { it.id == item.id }
+            items.add(item)
+        }
         override suspend fun deleteSyncItem(id: String) { items.removeAll { it.id == id } }
         override suspend fun clearAll() { items.clear() }
     }

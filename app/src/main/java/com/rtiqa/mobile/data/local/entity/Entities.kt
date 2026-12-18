@@ -94,6 +94,8 @@ data class GameRecordEntity(
     val dayKeyUtc: String,
     val syncStatus: String,
     val isVerified: Boolean = false,
-    val recordType: String = "TRAINING"
+    val recordType: String = "TRAINING",
+    // Exact original math round payload; persisted atomically with the local record.
+    val mathSyncPayload: String? = null
 )
 

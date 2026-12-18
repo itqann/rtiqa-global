@@ -37,4 +37,6 @@
     <string name="password_policy">Use at least 12 characters with letters and numbers, up to 72 UTF-8 bytes.</string>
     <string name="mismatch">Passwords do not match.</string>
     <string name="recovery_done">Password changed. Sign in again.</string>
+    <string name="google_sign_in">Sign in with Google</string>
+    <string name="google_sign_in_failed">Google sign-in could not be completed. Try again or use your email and password.</string>
 </resources>

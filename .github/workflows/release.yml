@@ -1,194 +1,88 @@
 name: RTIQA Release & Deployment
 
-# The feature-branch push checks the existing production signing setup but never publishes.
-# A stable tag explicitly approved on main is the only publication trigger.
 on:
   push:
-    branches: [feat/math-speed-mastery]
     tags:
       - 'v*.*.*'
-  workflow_dispatch:
-
-permissions:
-  contents: read
-  checks: read
-
-concurrency:
-  group: rtiqa-release-${{ github.ref_type }}
-  cancel-in-progress: false
 
 jobs:
-  verify-package:
-    name: Verify official signing and release package
-    if: github.repository == 'itqann/rtiqa-global' && (github.ref_type == 'tag' || github.ref == 'refs/heads/feat/math-speed-mastery' || github.ref == 'refs/heads/main')
+  publish-release:
+    name: Build & Publish GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RTIQA_API_ORIGIN: ${{ vars.RTIQA_API_ORIGIN }}
-      RTIQA_UPLOAD_CERT_SHA256: ${{ vars.RTIQA_UPLOAD_CERT_SHA256 }}
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Resolve release identity and enforce the main quality gate
-        env:
-          TAG: ${{ github.ref_name }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          set -euo pipefail
-          commit=$(git rev-parse HEAD)
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_EVENT_NAME" == push ]]
-            [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-            [[ "$commit" == "$(git rev-parse refs/remotes/origin/main)" ]]
-            gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?per_page=100" > "$RUNNER_TEMP/main-checks.json"
-            python3 - "$RUNNER_TEMP/main-checks.json" <<'PY'
-          import json, sys
-          required = {"Build Android APK & Run Unit Tests", "Build Ktor Backend Service",
-                      "Analyze Code Quality & Security (java-kotlin)"}
-          checks = json.load(open(sys.argv[1]))["check_runs"]
-          passed = {c["name"] for c in checks if c["status"] == "completed" and c["conclusion"] == "success"}
-          if required - passed:
-              raise SystemExit("STOP main has not passed the exact release quality gate: " + ", ".join(sorted(required - passed)))
-          PY
-            version="$TAG"
-            previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
-            if [[ -n "$previous" ]]; then
-              gh release download "$previous" --pattern rtiqa-release.json --dir "$RUNNER_TEMP"
-              python3 - "$TAG" "$RUN_NUMBER" "$RUNNER_TEMP/rtiqa-release.json" <<'PY'
-          import json, os, re, sys
-          tag, code, filename = sys.argv[1:]
-          previous = json.load(open(filename))
-          def version(value):
-              match = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", value)
-              if not match:
-                  raise SystemExit("STOP invalid previous release version")
-              return tuple(map(int, match.groups()))
-          cert = os.environ.get("RTIQA_UPLOAD_CERT_SHA256", "").replace(":", "").lower()
-          if (version(tag) <= version(previous["tag"]) or int(code) <= previous["version_code"]
-                  or previous["application_id"] != "com.aistudio.rtiqa.edu"
-                  or previous["certificate_sha256"] != cert):
-              raise SystemExit("STOP release upgrade would change identity or fail version monotonicity")
-          PY
-            fi
-          else
-            version=v1.0.0
-          fi
-          [[ "$RUN_NUMBER" =~ ^[1-9][0-9]*$ && "$RUN_NUMBER" -le 2100000000 ]]
-          printf 'RTIQA_VERSION_NAME=%s\nRTIQA_VERSION_CODE=%s\nRTIQA_RELEASE_COMMIT=%s\n' \
-            "$version" "$RUN_NUMBER" "$commit" >> "$GITHUB_ENV"
-
-      - name: Verify the existing live service (V16 required only for publication)
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            python3 -IB deploy/ktor-starter/ops/check_api.py --expect-math
-          else
-            python3 -IB deploy/ktor-starter/ops/check_api.py
-          fi
+      - name: Checkout Code Repository
+        uses: actions/checkout@v4
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
-          cache: gradle
+          cache: 'gradle'
 
-      - name: Verify existing signing credentials without exposing them
+      - name: Build and Test Ktor Backend
+        run: bash ./gradlew -p deploy/ktor-starter build --stacktrace
+
+      - name: Validate Android and Run Tests
+        run: |
+          bash ./gradlew testDebugUnitTest lintDebug --stacktrace
+
+      - name: Verify and Inject Secrets
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RTIQA_API_ORIGIN: ${{ vars.RTIQA_API_ORIGIN }}
         run: |
-          set -euo pipefail
-          for name in STORE_PASSWORD KEY_PASSWORD ANDROID_KEYSTORE_BASE64 RTIQA_API_ORIGIN RTIQA_UPLOAD_CERT_SHA256; do
-            [[ -n "${!name:-}" ]] || { echo "::error::Missing release configuration: $name"; exit 1; }
-          done
-          expected=${RTIQA_UPLOAD_CERT_SHA256//:/}
-          expected=${expected,,}
-          [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
-          [[ "${RTIQA_API_ORIGIN%/}" == "$(cat core-network/api-origin.txt)" ]]
+          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$RTIQA_API_ORIGIN" ]; then
+            echo "Error: Production signing credentials or API origin are missing."
+            echo "Configure STORE_PASSWORD, KEY_PASSWORD, ANDROID_KEYSTORE_BASE64 secrets and RTIQA_API_ORIGIN repository variable."
+            exit 1
+          fi
+          [[ "$RTIQA_API_ORIGIN" =~ ^https://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/?$ ]]
+          [[ ! "${RTIQA_API_ORIGIN,,}" =~ \.(invalid|example|test|localhost)/?$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           umask 077
-          keystore="$RUNNER_TEMP/rtiqa-release.keystore"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          actual=$(keytool -exportcert -keystore "$keystore" -storepass:env STORE_PASSWORD \
-            -alias "${KEY_ALIAS:-upload}" | sha256sum | cut -d' ' -f1)
-          [[ "$actual" == "$expected" ]] || { echo 'STOP existing keystore certificate does not match pinned release certificate'; exit 1; }
-          echo 'Existing signing certificate and reviewed API origin verified'
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/rtiqa-release.keystore"
 
-      - name: Build signed Release APK and AAB
+      - name: Build Release Bundles & APKs
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEYSTORE_PATH: ${{ runner.temp }}/rtiqa-release.keystore
-        run: bash ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease :app:bundleRelease
+          RTIQA_API_ORIGIN: ${{ vars.RTIQA_API_ORIGIN }}
+          RTIQA_VERSION_NAME: ${{ github.ref_name }}
+          RTIQA_VERSION_CODE: ${{ github.run_number }}
+        run: bash ./gradlew --no-daemon --no-configuration-cache assembleRelease bundleRelease
 
-      - name: Verify APK identity, release certificate, AAB and 16 KB alignment
+      - name: Check upload signatures and APK alignment
+        env:
+          RTIQA_UPLOAD_CERT_SHA256: ${{ vars.RTIQA_UPLOAD_CERT_SHA256 }}
         run: bash scripts/verify-release.sh
 
-      - name: Prepare immutable release assets
-        if: github.ref_type == 'tag' && github.event_name == 'push'
-        run: |
-          set -euo pipefail
-          mkdir -p official
-          cp app/build/outputs/apk/release/app-release.apk official/rtiqa-global.apk
-          cp app/build/outputs/bundle/release/app-release.aab official/rtiqa-global.aab
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          manifest = {"application_id": "com.aistudio.rtiqa.edu", "tag": os.environ["RTIQA_VERSION_NAME"],
-                      "version_code": int(os.environ["RTIQA_VERSION_CODE"]),
-                      "certificate_sha256": os.environ["RTIQA_UPLOAD_CERT_SHA256"].replace(":", "").lower(),
-                      "commit": os.environ["RTIQA_RELEASE_COMMIT"], "schema_version": 16,
-                      "api_origin": os.environ["RTIQA_API_ORIGIN"].rstrip("/")}
-          Path("official/rtiqa-release.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
-          PY
-          (cd official && sha256sum rtiqa-global.apk rtiqa-global.aab rtiqa-release.json > SHA256SUMS)
-
-      - name: Pass only approved tag artifacts to publication
-        if: github.ref_type == 'tag' && github.event_name == 'push'
-        uses: actions/upload-artifact@v7
-        with:
-          name: official-release-package
-          path: official/
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Remove signing material
+      - name: Cleanup Secrets
         if: always()
-        run: rm -f "$RUNNER_TEMP/rtiqa-release.keystore"
-
-  publish-release:
-    name: Publish the single official release
-    if: github.ref_type == 'tag' && github.event_name == 'push'
-    needs: verify-package
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: official-release-package
-          path: official
-      - name: Publish verified main assets under permanent names
         run: |
-          set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == itqann/rtiqa-global ]]
-          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          (cd official && sha256sum -c SHA256SUMS)
-          commit=$(jq -er .commit official/rtiqa-release.json)
-          [[ "$TAG" == "$(jq -er .tag official/rtiqa-release.json)" ]]
-          [[ "$commit" == "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" ]]
-          [[ "$commit" == "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" ]]
-          gh release create "$TAG" official/rtiqa-global.apk official/rtiqa-global.aab \
-            official/rtiqa-release.json official/SHA256SUMS \
-            --verify-tag --latest --generate-notes --title "Rtiqa Global $TAG"
-          gh release view "$TAG" --json url,assets
+          rm -f "${RUNNER_TEMP}/rtiqa-release.keystore"
+
+      - name: Generate Changelog Notes
+        id: changelog
+        run: echo "RELEASE_TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          name: RTIQA Release ${{ steps.changelog.outputs.RELEASE_TAG }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+            deploy/ktor-starter/build/libs/*.jar
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

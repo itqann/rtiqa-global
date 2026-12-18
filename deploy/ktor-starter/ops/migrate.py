@@ -65,6 +65,7 @@ print("""
 DO $guard$
 BEGIN
  IF EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace AND relkind IN ('r','p') AND NOT relrowsecurity)
+ OR EXISTS (SELECT * FROM pg_temp.expected EXCEPT SELECT version,filename,sha256 FROM mobile.schema_history)
  OR has_schema_privilege('rtiqa_runtime','mobile','CREATE')
  OR EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
             AND has_schema_privilege(oid,'mobile','USAGE'))

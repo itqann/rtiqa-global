@@ -60,7 +60,8 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
     private val submitMutex = Mutex()
     private val cloudSyncMutex = Mutex()
     private val _selectedDifficulty = MutableStateFlow(GameDifficulty.MEDIUM)
-    private val _lastSubmissionResult = MutableStateFlow<GameSubmissionResult?>(null)
+    private data class OwnedResult(val owner: String, val result: GameSubmissionResult)
+    private val _lastSubmissionResult = MutableStateFlow<OwnedResult?>(null)
     private val _isSyncing = MutableStateFlow(false)
     private val _lastSyncFailed = MutableStateFlow(false)
 
@@ -81,7 +82,7 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
             val saved = progressRepository.submitCompletedRound(expectedOwner, expectedOwner != GUEST_OWNER_ID, submission)
             val currentOwner = diContainer.authRepository.getCurrentUserId()?.takeIf { it.isNotBlank() } ?: GUEST_OWNER_ID
             check(currentOwner == expectedOwner) { "Math round owner changed" }
-            _lastSubmissionResult.value = saved
+            _lastSubmissionResult.value = OwnedResult(expectedOwner, saved)
             saved
         }
         // Guest results stay in the guest's local game history. Only the server can
@@ -93,13 +94,6 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        diContainer.offlineSyncManager.setGameSyncReconciler { syncedOwnerId, response ->
-            if (diContainer.authRepository.getCurrentUserId() == syncedOwnerId) {
-                progressRepository.reconcileServerSyncBatch(syncedOwnerId, response)
-                reconcileProfileTotals(syncedOwnerId, response.totalXp, response.totalCoins)
-            }
-        }
-
         viewModelScope.launch {
             activeOwnerFlow.collectLatest { session ->
                 val userId = session?.id?.takeIf { it.isNotBlank() }
@@ -161,7 +155,8 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = values[0] as OwnerGameSnapshot
         val prefs = values[1] as com.rtiqa.core.data.datastore.UserPreferences
         val difficulty = values[2] as GameDifficulty
-        val lastResult = values[3] as GameSubmissionResult?
+        val lastResult = (values[3] as OwnedResult?)?.takeIf { it.owner == snapshot.ownerKey }?.result
+        val recent = snapshot.recentRecords.firstOrNull { it.sessionId == lastResult?.record?.sessionId }
         val isSyncing = values[4] as Boolean
         val lastSyncFailed = values[5] as Boolean
         val ageGroup = AgeGroup.fromCode(prefs.gameAgeGroup)
@@ -179,7 +174,8 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
             ),
             pendingSyncCount = snapshot.pendingSyncCount,
             isAuthenticated = snapshot.isAuthenticated,
-            lastSubmissionResult = lastResult,
+            lastSubmissionResult = if (recent?.syncStatus == GameSyncStatus.SYNCED)
+                lastResult?.copy(record = recent) else lastResult,
             isSyncing = isSyncing,
             lastSyncFailed = lastSyncFailed
         )
@@ -252,16 +248,6 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
             coreDao.insertOrUpdateProfile(existingCore.copy(levelXp = totalXp.coerceAtLeast(0)))
         }
         appUserRepository.applyAuthoritativeRewards(ownerUserId, totalXp, totalCoins)
-        // Refresh the visible math result from the same owner's persisted authoritative record.
-        val previous = _lastSubmissionResult.value
-        if (previous?.record?.gameType == GameType.MATH_SPEED) {
-            val refreshed = progressRepository.observeRecentRecords(ownerUserId, limit = 25).firstOrNull()
-                ?.firstOrNull { it.sessionId == previous.record.sessionId }
-            if (refreshed != null && diContainer.authRepository.getCurrentUserId() == ownerUserId &&
-                _lastSubmissionResult.value?.record?.sessionId == previous.record.sessionId) {
-                _lastSubmissionResult.value = previous.copy(record = refreshed)
-            }
-        }
     }
 
     fun submitCompletedRound(
@@ -281,7 +267,7 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
                     isAuthenticated = isAuth,
                     submission = submission
                 )
-                _lastSubmissionResult.value = result
+                _lastSubmissionResult.value = OwnedResult(ownerKey, result)
                 // Authenticated math rewards remain estimates until the existing server reconciliation.
                 if (result.isNewlyRecorded && (result.record.xpEarned > 0 || result.record.coinsEarned > 0) &&
                     !(submission.gameType == GameType.MATH_SPEED && isAuth)) {

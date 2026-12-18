@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
-expected=${RTIQA_UPLOAD_CERT_SHA256:?Missing upload certificate fingerprint}
+# Only the manually dispatched main workflow can authorize an official package.
+# The legacy tag workflow must never publish, even if older secrets still exist.
+if [[ ${1:-} == --rehearsal ]]; then
+    [[ $# == 1 && ${KEY_ALIAS:-} == rehearsal && ${GITHUB_REF_TYPE:-} != tag ]]
+elif [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    [[ $# == 0 && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
+       "$GITHUB_REPOSITORY" == itqann/rtiqa-global &&
+       "$GITHUB_WORKFLOW_REF" == itqann/rtiqa-global/.github/workflows/release.yml@refs/heads/main ]]
+fi
+# The direct channel passes the application certificate under the historical
+# verifier input name. A future Play upload key is not an APK identity.
+expected=${RTIQA_APP_SIGNING_CERT_SHA256:-${RTIQA_UPLOAD_CERT_SHA256:?Missing application certificate fingerprint}}
 expected=${expected//:/}
 expected=${expected,,}
 [[ $expected =~ ^[0-9a-f]{64}$ ]]
@@ -15,9 +26,12 @@ actual=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: //p' <<<"$certs"
 # Keep the production application identity, increasing version code, and the one reviewed HTTPS origin.
 : "${RTIQA_VERSION_CODE:?Missing release version code}"
 : "${RTIQA_VERSION_NAME:?Missing release version name}"
-: "${RTIQA_API_ORIGIN:?Missing production API origin}"
+export RTIQA_API_ORIGIN="${RTIQA_API_ORIGIN:-$(cat core-network/api-origin.txt)}"
 badging=$("$tools/aapt" dump badging "$apk")
-grep -F "package: name='com.aistudio.rtiqa.edu' versionCode='$RTIQA_VERSION_CODE' versionName='${RTIQA_VERSION_NAME#v}'" <<<"$badging"
+[[ "$RTIQA_VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ && "$RTIQA_VERSION_CODE" -le 2100000000 ]]
+[[ "${RTIQA_VERSION_NAME#v}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+expected_package="package: name='com.aistudio.rtiqa.edu' versionCode='$RTIQA_VERSION_CODE' versionName='${RTIQA_VERSION_NAME#v}'"
+[[ "$badging" == "$expected_package"* ]] || { echo 'Unexpected Android package or version' >&2; exit 1; }
 if grep -q '^application-debuggable' <<<"$badging"; then
     echo 'STOP release APK is debuggable' >&2; exit 1
 fi

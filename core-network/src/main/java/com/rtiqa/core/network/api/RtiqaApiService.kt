@@ -8,6 +8,13 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Tag
+
+/** Local OkHttp metadata. Never put the session ID into a URL, header or body. */
+class GameSyncSession(val id: String) {
+    init { require(id.isNotBlank()) }
+    override fun toString() = "GameSyncSession(redacted)"
+}
 
 data class NetworkUserDto(
     val id: String,
@@ -352,11 +359,13 @@ interface RtiqaApiService {
 
     @POST("api/v1/games/records/sync")
     suspend fun syncGameRecords(
-        @Body request: NetworkGameSyncBatchRequestDto
+        @Body request: NetworkGameSyncBatchRequestDto,
+        @Tag session: GameSyncSession
     ): Response<NetworkGameSyncBatchResponseDto>
 
     @GET("api/v1/games/records")
     suspend fun getGameRecords(
+        @Tag session: GameSyncSession,
         @Query("limit") limit: Int = 50
     ): Response<NetworkGameHistoryResponseDto>
 }

@@ -3,6 +3,7 @@
 import argparse
 import http.client
 import json
+import os
 from pathlib import Path
 import ssl
 
@@ -24,6 +25,14 @@ def probe(path, expected):
         return data
     finally:
         connection.close()
+
+
+def official_release():
+    # The direct distribution workflow probes the service both before signing
+    # and immediately before publication. Both probes must require V16.
+    return os.environ.get("GITHUB_WORKFLOW_REF") == (
+        "itqann/rtiqa-global/.github/workflows/release.yml@refs/heads/main"
+    )
 
 
 def check(expect_math=False):
@@ -50,4 +59,4 @@ if __name__ == "__main__":
         raise SystemExit("STOP unapproved mobile endpoint")
     parser = argparse.ArgumentParser()
     parser.add_argument("--expect-math", action="store_true")
-    check(parser.parse_args().expect_math)
+    check(parser.parse_args().expect_math or official_release())

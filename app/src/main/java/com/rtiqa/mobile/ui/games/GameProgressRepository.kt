@@ -169,7 +169,7 @@ class GameProgressRepository(
 
             if (enqueueResult is RtiqaResult.Error) {
                 // Initial enqueue failed: mark as QUEUED_PENDING_INSERT so syncWithServer knows it is NOT yet in syncDao and will re-enqueue it.
-                gameRecordDao.updateSyncStatus(entity.sessionId, GameSyncStatus.QUEUED_PENDING_INSERT.code)
+                gameRecordDao.updateSyncStatus(entity.sessionId, ownerUserId, GameSyncStatus.QUEUED_PENDING_INSERT.code)
                 RtiqaLog.w(tag, "Initial offline queue insertion failed for ${entity.sessionId}, marked for self-healing: $enqueueResult")
             }
         }
@@ -282,7 +282,7 @@ class GameProgressRepository(
             }.toString()
             val enqRes = syncMgr.enqueueOfflineAction("GAME_SESSION_RECORD", payloadJson)
             if (enqRes is RtiqaResult.Success) {
-                gameRecordDao.updateSyncStatus(rec.sessionId, GameSyncStatus.QUEUED_FOR_SYNC.code)
+                gameRecordDao.updateSyncStatus(rec.sessionId, ownerUserId, GameSyncStatus.QUEUED_FOR_SYNC.code)
             }
         }
         return mathFailure
@@ -315,7 +315,9 @@ class GameProgressRepository(
             // Existing queued items were given a chance to sync, but do not report
             // a successful math recovery if a durable outbox entry could not be queued.
             if (recoveryFailure != null) return recoveryFailure
-            val historyResponse = apiService.getGameRecords(limit = 50)
+            val session = offlineSyncManager.gameSyncSession(ownerUserId)
+                ?: return RtiqaResult.Error(RtiqaError.AuthError("Session changed before history sync"))
+            val historyResponse = apiService.getGameRecords(session, limit = 50)
             if (!historyResponse.isSuccessful) {
                 val code = historyResponse.code()
                 return if (code == 401 || code == 403) {
@@ -327,14 +329,12 @@ class GameProgressRepository(
             val body = historyResponse.body()
                 ?: return RtiqaResult.Error(RtiqaError.NetworkError("Empty game history response"))
 
-            if (!isActiveOwnerStillValid()) {
+            if (!isActiveOwnerStillValid() || offlineSyncManager.gameSyncSession(ownerUserId)?.id != session.id) {
                 return RtiqaResult.Error(RtiqaError.AuthError("Session changed during history sync"))
             }
 
-            val stillQueued = gameRecordDao.getQueuedSessionIds(ownerUserId).toHashSet()
             for (rec in body.records) {
-                if (rec.sessionId in stillQueued) continue
-                gameRecordDao.upsertRecord(
+                gameRecordDao.mergeHistoryRecord(
                     GameRecordEntity(
                         sessionId = rec.sessionId,
                         ownerUserId = ownerUserId,

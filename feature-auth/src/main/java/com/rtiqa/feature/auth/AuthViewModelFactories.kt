@@ -14,7 +14,8 @@ class LoginViewModelFactory(
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         val loginUseCase = LoginUseCase(authRepository)
         val resetPasswordUseCase = ResetPasswordUseCase(authRepository)
-        return LoginViewModel(loginUseCase, resetPasswordUseCase) as T
+        return LoginViewModel(loginUseCase, resetPasswordUseCase,
+            authRepository as? com.rtiqa.core.domain.repository.GoogleLoginContract) as T
     }
 }
 

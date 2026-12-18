@@ -274,6 +274,7 @@ class GameSyncRoutesTest {
         application { installTestEnv(userA, handler) }
 
         val invalidPayloads = listOf(
+            """{"rounds":[{"sessionId":"private_round","gameType":"PRIVATE_INPUT"}""",
             """{"rounds":[]}""",
             """{"rounds":[{"sessionId":"bad","gameType":"MATH_SPEED","difficulty":"EASY","correctCount":1,"totalCount":5,"durationSeconds":20}]}""",
             """{"rounds":[{"sessionId":"valid_session_1","gameType":"UNKNOWN","difficulty":"EASY","correctCount":1,"totalCount":5,"durationSeconds":20}]}""",
@@ -289,6 +290,7 @@ class GameSyncRoutesTest {
                 setBody(payload)
             }
             assertEquals(HttpStatusCode.BadRequest, res.status, "Expected 400 for payload: $payload")
+            assertFalse(res.bodyAsText().contains("PRIVATE_INPUT"))
         }
     }
 

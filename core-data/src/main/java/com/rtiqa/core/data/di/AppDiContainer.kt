@@ -126,7 +126,9 @@ class AppDiContainer(val context: Context) {
             },
             userProfileDao = database.userProfileDao(),
             remoteMathOnly = true
-        )
+        ).also { manager ->
+            manager.setGameSyncReconciler(context.applicationContext as? com.rtiqa.core.data.sync.GameSyncReconciler)
+        }
     }
 
     val offlineSyncContract: OfflineSyncContract by lazy {
@@ -138,6 +140,14 @@ class AppDiContainer(val context: Context) {
     val authRepository: AuthRepositoryImpl by lazy {
         AuthRepositoryImpl(
             identity = RetrofitNetworkClient.identity(okHttpClient),
+            google = RetrofitNetworkClient.googleIdentity(okHttpClient),
+            clearGoogleCredentialState = {
+                kotlinx.coroutines.withTimeoutOrNull(3000L) {
+                    androidx.credentials.CredentialManager.create(context.applicationContext)
+                        .clearCredentialState(androidx.credentials.ClearCredentialStateRequest())
+                }
+                Unit
+            },
             database = database,
             apiService = apiService,
             userProfileDao = database.userProfileDao(),

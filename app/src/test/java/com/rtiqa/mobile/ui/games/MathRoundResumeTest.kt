@@ -118,6 +118,45 @@ class MathRoundResumeTest {
         } finally { db.close() }
     }
 
+    @Test fun upgradePreservesQueuedAnswersAndIsolatesIdenticalRoundIds() {
+        val name = "math-owner-migration-" + UUID.randomUUID()
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        fun helper(version: Int) = factory.create(SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name).callback(object : SupportSQLiteOpenHelper.Callback(version) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                    RtiqaDatabase.MIGRATION_1_2.migrate(db)
+                    db.execSQL("""INSERT INTO game_records VALUES(
+                        'same-id','owner-a','MATH_SPEED','MEDIUM','JUNIORS',720,1000,2,3,67,0,0,
+                        9,1,1770000000000,'2026-02-02','QUEUED_FOR_SYNC')""")
+                    RtiqaDatabase.MIGRATION_2_3.migrate(db)
+                    RtiqaDatabase.MIGRATION_3_4.migrate(db)
+                    db.execSQL("UPDATE game_records SET mathSyncPayload='original answers'")
+                    RtiqaDatabase.MIGRATION_4_5.migrate(db)
+                    RtiqaDatabase.MIGRATION_5_6.migrate(db)
+                }
+            }).build())
+        try {
+            helper(1).use { it.writableDatabase }
+            helper(6).use { helper ->
+                val db = helper.writableDatabase
+                db.execSQL("""INSERT OR REPLACE INTO game_records VALUES(
+                    'same-id','owner-b','MATH_SPEED','EASY','KIDS',1000,1000,3,3,100,30,2,
+                    9,3,1770000000000,'2026-02-02','SYNCED',1,'VERIFIED_ACHIEVEMENT',NULL)""")
+                db.query("SELECT ownerUserId,score,mathSyncPayload FROM game_records ORDER BY ownerUserId").use {
+                    assertEquals(2, it.count)
+                    assertTrue(it.moveToFirst())
+                    assertEquals("owner-a", it.getString(0))
+                    assertEquals(720, it.getInt(1))
+                    assertEquals("original answers", it.getString(2))
+                    assertTrue(it.moveToNext())
+                    assertEquals("owner-b", it.getString(0))
+                    assertEquals(1000, it.getInt(1))
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun versionFourToFiveMigrationPreservesExistingRecords() {
         val name = "math-migration-" + UUID.randomUUID()
         val factory = FrameworkSQLiteOpenHelperFactory()

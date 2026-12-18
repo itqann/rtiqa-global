@@ -195,7 +195,22 @@ class OfflineSyncManager(
         }
     }
 
-    suspend fun syncPendingItemsNow(): RtiqaResult<Unit> {
+    // A foreground refresh and WorkManager can wake together. Serialize drains
+    // without holding the account mutex during network I/O.
+    private val uploadMutex = Mutex()
+
+    fun gameSyncSession(owner: String): com.rtiqa.core.network.api.GameSyncSession? =
+        synchronized(sessionStore) {
+            if (securityManager?.getEncryptedString("user_id") != owner ||
+                sessionStore.getSessionToken().isNullOrBlank()) return@synchronized null
+            sessionStore.getSessionId()?.takeIf { it.isNotBlank() }?.let {
+                com.rtiqa.core.network.api.GameSyncSession(it)
+            }
+        }
+
+    suspend fun syncPendingItemsNow(): RtiqaResult<Unit> = uploadMutex.withLock { drainPendingItems() }
+
+    private suspend fun drainPendingItems(): RtiqaResult<Unit> {
         val session = sessionStore.getSessionId() ?: return RtiqaResult.Success(Unit)
         val owner = securityManager?.getEncryptedString("user_id") ?: return RtiqaResult.Success(Unit)
         val org = sessionStore.getActiveOrganizationId()
@@ -307,7 +322,7 @@ class OfflineSyncManager(
                     return RtiqaResult.Error(RtiqaError.DatabaseError("Math round exceeds sync request limit"))
                 }
                 val request = buildGameRequest(batch)
-                val response = apiService.syncGameRecords(request)
+                val response = apiService.syncGameRecords(request, com.rtiqa.core.network.api.GameSyncSession(session))
                 if (!response.isSuccessful) {
                     val code = response.code()
                     return if (code == 401 || code == 403) {
@@ -339,7 +354,11 @@ class OfflineSyncManager(
                     }
                     // 1. MUST perform local reconciliation FIRST before deleting any sync queue items.
                     // If local reconciliation fails or throws, the items remain in syncDao to be retried safely.
-                    gameSyncReconciler?.onGameBatchSynced(owner, body)
+                    val reconciler = gameSyncReconciler
+                    if (expectedMathIds.isNotEmpty() && reconciler == null) {
+                        return@withLock RtiqaResult.Error(RtiqaError.SyncError("Missing math result storage"))
+                    }
+                    reconciler?.onGameBatchSynced(owner, body)
 
                     val existingProfile = userProfileDao?.getUserProfile()?.firstOrNull()
                     if (existingProfile != null && existingProfile.id == owner) {

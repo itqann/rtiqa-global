@@ -163,8 +163,8 @@ interface GameRecordDao {
     @Query("SELECT DISTINCT dayKeyUtc FROM game_records WHERE ownerUserId = :ownerUserId ORDER BY dayKeyUtc DESC LIMIT 30")
     fun observeActiveDaysDesc(ownerUserId: String): Flow<List<String>>
 
-    @Query("UPDATE game_records SET syncStatus = :status WHERE sessionId = :sessionId")
-    suspend fun updateSyncStatus(sessionId: String, status: String)
+    @Query("UPDATE game_records SET syncStatus = :status WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId")
+    suspend fun updateSyncStatus(sessionId: String, ownerUserId: String, status: String)
 
     @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus IN ('QUEUED_FOR_SYNC', 'QUEUED_PENDING_INSERT')")
     fun observePendingSyncCount(ownerUserId: String): Flow<Int>
@@ -231,6 +231,14 @@ interface GameRecordDao {
         coinsEarned: Int, durationSeconds: Int, comboPeak: Int, playedAt: Long,
         dayKeyUtc: String, isVerified: Boolean, recordType: String
     )
+
+    // Check pending status inside the same transaction as the write. Another
+    // coroutine may have saved a new offline round since the history request.
+    @androidx.room.Transaction
+    suspend fun mergeHistoryRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity) {
+        val local = findOwnedRecord(record.sessionId, record.ownerUserId)
+        if (local == null || local.syncStatus == "SYNCED") upsertRecord(record)
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity)

@@ -88,7 +88,7 @@ fun Route.gameSyncRoutes(
                 } catch (e: Exception) {
                     return@post call.respond(
                         HttpStatusCode.BadRequest,
-                        mapOf("error" to (e.message ?: "Invalid game sync payload"))
+                        mapOf("error" to "Invalid game sync payload")
                     )
                 }
 

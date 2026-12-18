@@ -509,6 +509,14 @@ class DeployedRuntimeTests(unittest.TestCase):
 
 
 class MathReleaseProbeTests(unittest.TestCase):
+    def test_direct_release_requires_math_even_without_an_explicit_flag(self):
+        with patch.dict(check_api.os.environ, {"GITHUB_WORKFLOW_REF":
+                "itqann/rtiqa-global/.github/workflows/release.yml@refs/heads/main"}):
+            self.assertTrue(check_api.official_release())
+        with patch.dict(check_api.os.environ, {"GITHUB_WORKFLOW_REF":
+                "itqann/rtiqa-global/.github/workflows/android-phone.yml@refs/heads/main"}):
+            self.assertFalse(check_api.official_release())
+
     def test_publication_requires_exact_math_contract_and_authentication(self):
         health = json.dumps({"status":"UP","service":"RTIQA Microservice Gateway Engine","database":"UP"}).encode()
         for status in (

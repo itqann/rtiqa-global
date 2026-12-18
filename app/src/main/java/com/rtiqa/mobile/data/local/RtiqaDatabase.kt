@@ -7,11 +7,13 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.rtiqa.mobile.data.local.dao.CourseDao
 import com.rtiqa.mobile.data.local.dao.GameRecordDao
+import com.rtiqa.mobile.data.local.dao.MathRoundDraftDao
 import com.rtiqa.mobile.data.local.dao.LessonDao
 import com.rtiqa.mobile.data.local.dao.SyncQueueDao
 import com.rtiqa.mobile.data.local.dao.UserProfileDao
 import com.rtiqa.mobile.data.local.entity.CourseEntity
 import com.rtiqa.mobile.data.local.entity.GameRecordEntity
+import com.rtiqa.mobile.data.local.entity.MathRoundDraftEntity
 import com.rtiqa.mobile.data.local.entity.LessonEntity
 import com.rtiqa.mobile.data.local.entity.SyncQueueEntity
 import com.rtiqa.mobile.data.local.entity.UserProfileEntity
@@ -25,9 +27,10 @@ import kotlinx.coroutines.launch
         LessonEntity::class,
         UserProfileEntity::class,
         SyncQueueEntity::class,
-        GameRecordEntity::class
+        GameRecordEntity::class,
+        MathRoundDraftEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class RtiqaDatabase : RoomDatabase() {
@@ -37,6 +40,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
     abstract fun userProfileDao(): UserProfileDao
     abstract fun syncQueueDao(): SyncQueueDao
     abstract fun gameRecordDao(): GameRecordDao
+    abstract fun mathRoundDraftDao(): MathRoundDraftDao
 
     companion object {
         @Volatile
@@ -88,6 +92,18 @@ abstract class RtiqaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS math_round_drafts (
+                        ownerUserId TEXT NOT NULL, difficulty TEXT NOT NULL, ageGroup TEXT NOT NULL,
+                        sessionId TEXT NOT NULL, revision INTEGER NOT NULL, payloadJson TEXT NOT NULL,
+                        PRIMARY KEY(ownerUserId, difficulty, ageGroup)
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun getDatabase(context: Context): RtiqaDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -95,7 +111,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
                     RtiqaDatabase::class.java,
                     "rtiqa_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .addCallback(DatabaseCallback(context))
                 .build()

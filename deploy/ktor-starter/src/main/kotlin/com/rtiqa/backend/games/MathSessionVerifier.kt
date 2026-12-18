@@ -23,8 +23,13 @@ object MathSessionVerifier {
         // Older clients recorded a constant 2500 ms. Keep their already-issued rounds compatible;
         // modern clients use measured monotonic times. Neither proves an untampered device.
         val legacy = timings.isNotEmpty() && timings.all { it == 2500L }
-        val plausible = durationMs >= 3000L && durationMs >= item.totalCount * 200L &&
-            timings.all { it in 200L..7_200_000L } &&
+        val limitMs = when (item.difficulty) {
+            "EASY", "MEDIUM" -> 60_000L
+            "HARD", "EXPERT" -> 75_000L
+            else -> 0L
+        }
+        val plausible = durationMs in 3000L..limitMs && durationMs >= item.totalCount * 200L &&
+            timings.all { it in 200L..limitMs } && timings.sum() <= limitMs &&
             (legacy || kotlin.math.abs(timings.sum() - durationMs) <= 2000L)
         val verified = item.recordType == "VERIFIED_ACHIEVEMENT" && valid && plausible &&
             item.items.size == item.totalCount && correct == item.correctCount &&

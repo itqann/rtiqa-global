@@ -446,6 +446,7 @@ class GamesCloudSyncIntegrationTest {
     @Test
     fun `math outbox survives failed enqueue and session replacement without losing answer telemetry`() = runBlocking {
         var offline = true
+        var incompleteAck = false
         var calls = 0
         var received: NetworkGameSyncBatchRequestDto? = null
         val api = object : StubRtiqaApiService() {
@@ -453,6 +454,9 @@ class GamesCloudSyncIntegrationTest {
                 calls++
                 received = request
                 if (offline) throw IOException("Offline")
+                if (incompleteAck) return Response.success(NetworkGameSyncBatchResponseDto(
+                    success = true, results = emptyList(), totalXp = 30, totalCoins = 2,
+                    todayGameXp = 30, syncedAt = 1_770_000_005_000L))
                 val result = request.rounds.single()
                 return Response.success(NetworkGameSyncBatchResponseDto(
                     success = true,
@@ -511,6 +515,11 @@ class GamesCloudSyncIntegrationTest {
         assertTrue(!restored.submitCompletedRound("user_a", true, round).isNewlyRecorded)
         assertEquals(1, syncDao.items.size)
         offline = false
+        incompleteAck = true
+        assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        assertEquals(original, db.gameRecordDao().findOwnedRecord(round.sessionId, "user_a")?.mathSyncPayload)
+        incompleteAck = false
         assertTrue(restored.syncWithServer("user_a") is RtiqaResult.Success)
         assertTrue(syncDao.items.isEmpty())
         val verified = requireNotNull(db.gameRecordDao().findOwnedRecord(round.sessionId, "user_a"))
@@ -522,6 +531,55 @@ class GamesCloudSyncIntegrationTest {
         val replay = restored.submitCompletedRound("user_a", true, round)
         assertTrue(!replay.isNewlyRecorded)
         assertEquals(GameSyncStatus.SYNCED, replay.record.syncStatus)
+        assertTrue(syncDao.items.isEmpty())
+    }
+
+    @Test
+    fun `long offline math backlog splits requests at actual UTF8 limit and acknowledges each session once`() = runBlocking {
+        val adapter = com.rtiqa.core.network.RetrofitNetworkClient.createMoshi()
+            .adapter(NetworkGameSyncBatchRequestDto::class.java)
+        val requests = mutableListOf<NetworkGameSyncBatchRequestDto>()
+        val api = object : StubRtiqaApiService() {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> {
+                requests.add(request)
+                assertTrue(adapter.toJson(request).toByteArray(Charsets.UTF_8).size <= 32_768)
+                return Response.success(NetworkGameSyncBatchResponseDto(success = true,
+                    results = request.rounds.map { r ->
+                        NetworkGameSyncedSessionResultDto(sessionId = r.sessionId, gameType = r.gameType,
+                            difficulty = r.difficulty, ageGroup = r.ageGroup, newlyRecorded = true,
+                            score = 900, maxScore = 1000, correctCount = r.correctCount, totalCount = r.totalCount,
+                            mistakesCount = r.mistakesCount, durationSeconds = r.durationSeconds, comboPeak = r.comboPeak,
+                            accuracyPercent = 100, xpEarned = 0, coinsEarned = 0, capReachedToday = true,
+                            diminishedRewardApplied = false, dayKeyUtc = "2026-12-17", playedAt = 1_770_000_000_000L,
+                            isVerified = true, recordType = "VERIFIED_ACHIEVEMENT")
+                    }, totalXp = 600, totalCoins = 0, todayGameXp = 600, syncedAt = 1_770_000_005_000L))
+            }
+        }
+        val manager = OfflineSyncManager(apiService = api, courseDao = NoopCourseDao(), syncDao = syncDao,
+            syncMutex = Mutex(), sessionStore = sessionStore, securityManager = securityManager)
+        val ids = (1..25).map { "math_backlog_session_$it" }
+        for (id in ids) {
+            val items = org.json.JSONArray()
+            for (i in 1..10) items.put(org.json.JSONObject().apply {
+                put("itemId", "(x ÷ 5) + 234 = ${234+i} → x = ?")
+                put("selectedAnswer", (i * 5).toString())
+                put("isCorrect", true); put("responseTimeMs", 3000)
+            })
+            val payload = org.json.JSONObject().apply {
+                put("sessionId", id); put("gameType", "MATH_SPEED"); put("difficulty", "EXPERT")
+                put("ageGroup", "TEENS_ADULTS"); put("correctCount", 10); put("totalCount", 10)
+                put("mistakesCount", 0); put("durationSeconds", 30); put("comboPeak", 10)
+                put("playedAt", 1_770_000_000_000L); put("recordType", "VERIFIED_ACHIEVEMENT")
+                put("items", items)
+            }.toString()
+            assertTrue(manager.enqueueMathRoundForOwner("user_a", payload) is RtiqaResult.Success)
+        }
+        // A legacy duplicate must not cause the whole batch to fail validation or remain queued.
+        syncDao.items.add(syncDao.items.first().copy(id = "legacy-math-copy"))
+        assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Success)
+        assertTrue(requests.size > 1)
+        assertEquals(ids.toSet(), requests.flatMap { it.rounds }.map { it.sessionId }.toSet())
+        assertEquals(ids.size, requests.sumOf { it.rounds.size })
         assertTrue(syncDao.items.isEmpty())
     }
 

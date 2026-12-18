@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -196,6 +197,40 @@ class GamesPersistenceAndUiRobolectricTest {
         assertEquals(1, submitCount)
         assertEquals(totalQuestions, lastSubmission?.totalCount)
         assertEquals(totalQuestions, (lastSubmission?.correctCount ?: 0) + (lastSubmission?.mistakesCount ?: 0))
+    }
+
+    @Test
+    fun `math screen restores confirmed answer and advances the existing session`() {
+        val key = MathDraftKey("resume-ui-owner", GameDifficulty.EASY, AgeGroup.KIDS)
+        val store = MathRoundDraftStore(db.mathRoundDraftDao())
+        val first = MathRoundCheckpoint(java.util.UUID.randomUUID().toString(), 123, MathPlayMode.PRACTICE,
+            startedAt = 1000L, bootCount = -1)
+        val questions = AdaptiveGameEngine.generateMathRound(key.difficulty, key.ageGroup, kotlin.random.Random(first.seed))
+        val answered = first.recordAnswer(questions.first().correctAnswer, 2000L)
+        runBlocking {
+            store.save(key, null, first)
+            store.save(key, first, answered)
+        }
+        composeRule.setContent {
+            MaterialTheme {
+                MathGameScreen(difficulty = key.difficulty, ageGroup = key.ageGroup, isArabic = false,
+                    onBack = {}, onSubmitRound = { error("Unfinished round must not submit") },
+                    draftStore = store, draftKey = key)
+            }
+        }
+        composeRule.waitUntil(5000) {
+            composeRule.onAllNodesWithTag("math_next_btn").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("math_option_0").assertIsNotEnabled()
+        composeRule.onNodeWithTag("math_next_btn").performClick()
+        composeRule.waitUntil(5000) {
+            runBlocking { store.load(key)?.index == 1 }
+        }
+        val continued = runBlocking { requireNotNull(store.load(key)) }
+        assertEquals(first.sessionId, continued.sessionId)
+        assertEquals(answered.answers, continued.answers)
+        assertEquals(answered.times, continued.times)
+        assertEquals(1, continued.index)
     }
 
     @Test

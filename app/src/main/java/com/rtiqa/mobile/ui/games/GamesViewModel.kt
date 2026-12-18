@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -64,6 +65,32 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
     private val _lastSyncFailed = MutableStateFlow(false)
 
     private val activeOwnerFlow = diContainer.authRepository.observeUserSession()
+
+    val mathDraftStore = MathRoundDraftStore(database.mathRoundDraftDao())
+    // Null means the initial session lookup has not completed, not an anonymous player.
+    val mathOwnerKey: StateFlow<String?> = activeOwnerFlow.map {
+        diContainer.authRepository.getCurrentUserId()?.takeIf { id -> id.isNotBlank() } ?: GUEST_OWNER_ID
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The displayed checkpoint owner, not whichever account happens to be active later. */
+    suspend fun submitMathRound(expectedOwner: String, submission: GameRoundSubmission): GameSubmissionResult {
+        require(submission.gameType == GameType.MATH_SPEED)
+        val result = submitMutex.withLock {
+            val activeOwner = diContainer.authRepository.getCurrentUserId()?.takeIf { it.isNotBlank() } ?: GUEST_OWNER_ID
+            check(activeOwner == expectedOwner) { "Math round owner changed" }
+            val saved = progressRepository.submitCompletedRound(expectedOwner, expectedOwner != GUEST_OWNER_ID, submission)
+            val currentOwner = diContainer.authRepository.getCurrentUserId()?.takeIf { it.isNotBlank() } ?: GUEST_OWNER_ID
+            check(currentOwner == expectedOwner) { "Math round owner changed" }
+            _lastSubmissionResult.value = saved
+            saved
+        }
+        // Guest results stay in the guest's local game history. Only the server can
+        // credit the signed-in account, including a resumed or replayed round.
+        if (expectedOwner != GUEST_OWNER_ID && result.record.syncStatus != GameSyncStatus.SYNCED) {
+            viewModelScope.launch(Dispatchers.IO) { syncWithCloudInternal(expectedOwner) }
+        }
+        return result
+    }
 
     init {
         diContainer.offlineSyncManager.setGameSyncReconciler { syncedOwnerId, response ->

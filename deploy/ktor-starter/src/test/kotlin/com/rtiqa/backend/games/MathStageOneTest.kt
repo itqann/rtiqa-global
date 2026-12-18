@@ -1,9 +1,9 @@
 package com.rtiqa.backend.games
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 
 class MathStageOneTest {
     @Test fun supportedEquationFormsAreVerified() {
@@ -32,4 +32,21 @@ class MathStageOneTest {
         assertFalse(duplicate.isVerified)
         assertEquals(0, duplicate.coinsEarned)
     }
+    @Test fun expiredTimedRoundCannotEarnVerifiedRewards() {
+        val round = GameSessionSyncItemDto("math-timeout-001", "MATH_SPEED", "EASY",
+            correctCount = 3, totalCount = 3, mistakesCount = 0, durationSeconds = 61, comboPeak = 3,
+            items = listOf(
+                GameItemTelemetryDto("2+2=?", "4", true, 20000),
+                GameItemTelemetryDto("3+3=?", "6", true, 20000),
+                GameItemTelemetryDto("4+4=?", "8", true, 21000)))
+        val result = GameScoringPolicy.evaluate(round, 0, 0)
+        assertFalse(result.isVerified)
+        assertEquals("TRAINING", result.recordType)
+        assertEquals(0, result.coinsEarned)
+        val legacyExpired = GameScoringPolicy.evaluate(round.copy(items = round.items.map { it.copy(responseTimeMs = 2500L) }),0,0)
+        assertFalse(legacyExpired.isVerified)
+        val valid = round.copy(durationSeconds=60,items=round.items.map { it.copy(responseTimeMs=20000L) })
+        assertTrue(GameScoringPolicy.evaluate(valid,0,0).isVerified)
+    }
+
 }

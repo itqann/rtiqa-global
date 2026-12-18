@@ -72,7 +72,7 @@ class GameProgressRepository(
         val now = currentTimeMillisProvider()
         val dayKey = currentUtcDayKey(now)
         val todayXp = gameRecordDao.getTodayXp(ownerUserId, dayKey)
-        val todaySameGameCount = gameRecordDao.getTodayGameCount(ownerUserId, submission.gameType.name, dayKey)
+        val todaySameGameCount = gameRecordDao.getTodayRewardRoundCount(ownerUserId, submission.gameType.name, dayKey)
 
         val math = submission.gameType == GameType.MATH_SPEED
         val memory = submission.gameType == GameType.MEMORY_MATRIX

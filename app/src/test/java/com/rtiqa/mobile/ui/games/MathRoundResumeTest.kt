@@ -113,6 +113,8 @@ class MathRoundResumeTest {
             assertEquals(0, replay.record.coinsEarned)
             assertEquals(1, db.gameRecordDao().getTodayGameCount(key.owner, GameType.MATH_SPEED.name,
                 repository.currentUtcDayKey(result.record.timestamp)))
+            assertEquals(0, db.gameRecordDao().getTodayRewardRoundCount(key.owner, GameType.MATH_SPEED.name,
+                repository.currentUtcDayKey(result.record.timestamp)))
             store.remove(key, restored)
             assertNull(store.load(key))
         } finally { db.close() }

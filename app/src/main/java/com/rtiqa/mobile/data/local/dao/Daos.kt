@@ -151,13 +151,17 @@ interface GameRecordDao {
     @Query("SELECT COALESCE(SUM(xpEarned), 0) FROM game_records WHERE ownerUserId = :ownerUserId AND dayKeyUtc = :dayKeyUtc")
     suspend fun getTodayXp(ownerUserId: String, dayKeyUtc: String): Int
 
+    @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId AND gameType = :gameType AND dayKeyUtc = :dayKeyUtc")
+    suspend fun getTodayGameCount(ownerUserId: String, gameType: String, dayKeyUtc: String): Int
+
+    // Practice belongs in the played count but never consumes a full-reward slot.
     @Query("""
         SELECT COUNT(*) FROM game_records
         WHERE ownerUserId = :ownerUserId AND gameType = :gameType AND dayKeyUtc = :dayKeyUtc
           AND (gameType NOT IN ('MEMORY_MATRIX', 'MATH_SPEED') OR
                (recordType = 'VERIFIED_ACHIEVEMENT' AND (syncStatus != 'SYNCED' OR isVerified = 1)))
     """)
-    suspend fun getTodayGameCount(ownerUserId: String, gameType: String, dayKeyUtc: String): Int
+    suspend fun getTodayRewardRoundCount(ownerUserId: String, gameType: String, dayKeyUtc: String): Int
 
     @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId")
     fun observeTotalCompletedCount(ownerUserId: String): Flow<Int>

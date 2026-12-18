@@ -68,8 +68,6 @@ abstract class RtiqaDatabase : RoomDatabase() {
                         `playedAt` INTEGER NOT NULL,
                         `dayKeyUtc` TEXT NOT NULL,
                         `syncStatus` TEXT NOT NULL,
-                        `isVerified` INTEGER NOT NULL DEFAULT 0,
-                        `recordType` TEXT NOT NULL DEFAULT 'TRAINING',
                         PRIMARY KEY(`sessionId`)
                     )
                     """.trimIndent()
@@ -81,7 +79,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
 
         val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Fresh 1 -> 2 upgrades already contain these columns.
+                // A prior V2 build already included these columns. Keep both historical layouts readable.
                 val columns = mutableSetOf<String>()
                 db.query("PRAGMA table_info(game_records)").use { cursor ->
                     val nameIndex = cursor.getColumnIndexOrThrow("name")

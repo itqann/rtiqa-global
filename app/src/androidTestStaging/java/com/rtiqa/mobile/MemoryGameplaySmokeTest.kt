@@ -115,6 +115,28 @@ class MemoryGameplaySmokeTest {
             assertEquals(0, saved.coinsEarned)
             assertFalse(repository.submitCompletedRound("guest", false, round).isNewlyRecorded)
             assertEquals(1, repository.observeTotalCompletedCount("guest").first())
+
+            // The same device can keep a guest history and two pending game types
+            // without sending any requests from this isolated database.
+            val owner = "offline-owner"
+            val memory = round.copy(expectedOwnerKey = owner)
+            val math = GameRoundSubmission(sessionId = "offline-math-01", gameType = GameType.MATH_SPEED,
+                difficulty = GameDifficulty.EASY, ageGroup = AgeGroup.KIDS, correctCount = 1, totalCount = 1,
+                mistakesCount = 0, durationSeconds = 5, comboPeak = 1, recordType = "TRAINING",
+                items = listOf(GameItemTelemetry("2 + 3 = ?", "5", true, 5000L)), expectedOwnerKey = owner)
+            assertTrue(repository.submitCompletedRound(owner, true, memory).isNewlyRecorded)
+            val result = repository.submitCompletedRound(owner, true, math)
+            assertTrue(result.isNewlyRecorded)
+            assertFalse(repository.submitCompletedRound(owner, true, math).isNewlyRecorded)
+            val dao = db.gameRecordDao()
+            val day = repository.currentUtcDayKey(result.record.timestamp)
+            assertEquals(1, dao.getTodayGameCount(owner, "MATH_SPEED", day))
+            assertEquals(0, dao.getTodayRewardRoundCount(owner, "MATH_SPEED", day))
+            val pending = dao.getPendingInsertRecords(owner)
+            assertEquals(2, pending.size)
+            assertNotNull(pending.single { it.sessionId == memory.sessionId }.pendingPayloadJson)
+            assertNotNull(pending.single { it.sessionId == math.sessionId }.mathSyncPayload)
+            assertTrue(dao.getPendingInsertRecords("guest").isEmpty())
         }
         compose.onNodeWithTag("game_result_card_MEMORY_MATRIX").assertIsDisplayed()
         compose.onNodeWithTag("memory_round_summary").performScrollTo().assertIsDisplayed()

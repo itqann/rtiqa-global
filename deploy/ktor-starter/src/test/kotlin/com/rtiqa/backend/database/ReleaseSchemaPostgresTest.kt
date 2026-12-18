@@ -96,6 +96,10 @@ class ReleaseSchemaPostgresTest {
                 if (!ReleaseSchema.gameSync) {
                     assertNull(javaClass.getResource("/db/migration/V15__games_server_sync_and_rls.sql"))
                     assertFalse(probe("GRANT SELECT ON mobile.user_game_records TO rtiqa_runtime"))
+                } else {
+                    assertFalse(probe("GRANT UPDATE(coins) ON mobile.profiles TO rtiqa_runtime"))
+                    assertFalse(probe("GRANT INSERT ON mobile.user_game_records TO rtiqa_runtime"))
+                    assertFalse(probe("REVOKE EXECUTE ON FUNCTION mobile.record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text) FROM rtiqa_runtime"))
                 }
                 assertTrue(probe())
             } finally {

@@ -60,6 +60,25 @@ class MemoryRoundEngineTest {
         assertEquals(50, GameScoringEngine.evaluate(submission, 0, 0).accuracyPercent)
     }
 
+    @Test fun previewStartsOnlyOnRequestAndUntimedModeCannotEarnVerifiedRewards() {
+        val ready = MemoryRoundState.create(GameDifficulty.EASY, AgeGroup.KIDS, Random(20))
+        assertFalse(ready.faceVisible(0))
+        assertEquals(ready, ready.advance(9000))
+        val timed = ready.beginPreview()
+        assertTrue(timed.faceVisible(0))
+        assertEquals(0L, timed.advance(timed.previewMs).previewMs)
+        var practice = ready.beginPreview(untimed = true)
+        assertEquals(practice, practice.advance(90_000))
+        assertEquals(practice, MemoryRoundState.restore(practice.snapshot()))
+        practice = practice.start()
+        for (pair in practice.deck.indices.groupBy { practice.deck[it].pairId }.values) {
+            practice = practice.tap(pair[0]).advance(1000).tap(pair[1])
+        }
+        assertEquals("TRAINING", practice.submission().recordType)
+        assertEquals(0, GameScoringEngine.evaluate(practice.submission(), 0, 0).coinsEarned)
+        assertEquals(practice, MemoryRoundState.restore(practice.snapshot()))
+    }
+
     @Test fun timeLimitEndsAsPracticeWithoutFabricatingMatches() {
         val state = MemoryRoundState.create(GameDifficulty.EXPERT, AgeGroup.TEENS_ADULTS).start()
             .advance(MemoryRoundState.MAX_DURATION_MS)

@@ -162,7 +162,9 @@ fun GameVerifiedResultCard(
     isArabic: Boolean,
     gameType: GameType,
     onPlayAgain: () -> Unit,
-    onReturnToHub: () -> Unit
+    onReturnToHub: () -> Unit,
+    memoryDetails: String? = null,
+    onRetrySave: (() -> Unit)? = null
 ) {
     AnimatedVisibility(visible = true, enter = fadeIn()) {
         Column(
@@ -192,6 +194,12 @@ fun GameVerifiedResultCard(
                             text = if (isArabic) "جارٍ التحقق من النتيجة وحفظها..." else "Verifying and saving round...",
                             fontWeight = FontWeight.Medium
                         )
+                        if (onRetrySave != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(onClick = onRetrySave) {
+                                Text(if (isArabic) "إعادة محاولة الحفظ" else "Retry saving")
+                            }
+                        }
                     }
                 } else {
                     val rec = submissionResult.record
@@ -270,6 +278,10 @@ fun GameVerifiedResultCard(
                             }
 
                             if (gameType == GameType.MEMORY_MATRIX) {
+                                memoryDetails?.let {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(it, modifier = Modifier.testTag("memory_round_summary"), style = MaterialTheme.typography.bodyMedium)
+                                }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     if (isArabic) "الدقة تقيس الأزواج الصحيحة مقارنة بالمحاولات؛ أما عدد الأزواج فيقيس اكتمال الجولة."
@@ -277,7 +289,11 @@ fun GameVerifiedResultCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (!rec.isVerified) Text(
+                                if (rec.isVerified) Text(
+                                    if (isArabic) "اعتمد الخادم اتساق الجولة للتقدم الشخصي." else "Round consistency validated for personal progress.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                ) else Text(
                                     if (rec.syncStatus == GameSyncStatus.SYNCED || rec.recordType == "TRAINING") {
                                         if (isArabic) "نتيجة تدريبية؛ ليست إنجازًا معتمدًا." else "Practice result; not a verified achievement."
                                     } else if (rec.syncStatus == GameSyncStatus.LOCAL_ONLY) {

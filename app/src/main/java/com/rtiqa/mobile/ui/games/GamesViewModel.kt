@@ -264,10 +264,15 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (diContainer.authRepository.getCurrentUserId() != activeUserId) return@withLock
                 _lastSubmissionResult.value = result
-                if (result.isNewlyRecorded && (result.record.xpEarned > 0 || result.record.coinsEarned > 0)) {
+                val memory = submission.gameType == GameType.MEMORY_MATRIX
+                // Account-wide balances are authoritative. Local memory rewards remain visible in
+                // round history but are not credited to an authenticated profile before sync.
+                if (result.isNewlyRecorded && (!memory || !isAuth) &&
+                    (result.record.xpEarned > 0 || result.record.coinsEarned > 0)) {
                     onRewardsEarned(result.record.xpEarned, result.record.coinsEarned)
                 }
-                if (result.isNewlyRecorded && isAuth) {
+                if (isAuth && (result.isNewlyRecorded ||
+                    (memory && result.record.syncStatus != GameSyncStatus.SYNCED))) {
                     shouldTriggerCloudSync = true
                     syncOwnerId = ownerKey
                 }

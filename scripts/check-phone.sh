@@ -76,6 +76,11 @@ adb shell input keyevent 82
 adb install app/build/outputs/apk/staging/app-staging.apk 2>&1 | tee "$RUNNER_TEMP/install.log"
 adb install -t app/build/outputs/apk/androidTest/staging/app-staging-androidTest.apk 2>&1 | tee -a "$RUNNER_TEMP/install.log"
 echo '::notice::App and instrumentation APKs installed'
+stage=memory-instrumentation
+adb shell am instrument -w -e class com.rtiqa.mobile.MemoryGameplaySmokeTest \
+    "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/instrumentation.log"
+grep -Fq 'OK (1 test)' "$RUNNER_TEMP/instrumentation.log"
+echo '::notice::Offline memory gameplay, result and replay passed on Android'
 stage=network
 for i in {1..40}; do
     if adb shell dumpsys connectivity | grep -w VALIDATED >/dev/null; then break; fi

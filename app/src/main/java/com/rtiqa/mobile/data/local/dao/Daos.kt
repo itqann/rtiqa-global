@@ -183,6 +183,10 @@ interface GameRecordDao {
         UPDATE game_records
         SET score = :score,
             maxScore = :maxScore,
+            correctCount = COALESCE(:correctCount, correctCount),
+            totalCount = COALESCE(:totalCount, totalCount),
+            durationSeconds = COALESCE(:durationSeconds, durationSeconds),
+            comboPeak = COALESCE(:comboPeak, comboPeak),
             accuracyPercent = :accuracyPercent,
             xpEarned = :xpEarned,
             coinsEarned = :coinsEarned,
@@ -206,7 +210,11 @@ interface GameRecordDao {
         playedAt: Long,
         dayKeyUtc: String,
         isVerified: Boolean = true,
-        recordType: String = "VERIFIED_ACHIEVEMENT"
+        recordType: String = "VERIFIED_ACHIEVEMENT",
+        correctCount: Int? = null,
+        totalCount: Int? = null,
+        durationSeconds: Int? = null,
+        comboPeak: Int? = null
     )
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

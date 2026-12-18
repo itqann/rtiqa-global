@@ -190,7 +190,11 @@ class GameProgressRepository(
                 playedAt = item.playedAt,
                 dayKeyUtc = item.dayKeyUtc,
                 isVerified = item.isVerified,
-                recordType = item.recordType
+                recordType = item.recordType,
+                correctCount = item.correctCount.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
+                totalCount = item.totalCount.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
+                durationSeconds = item.durationSeconds.takeIf { item.gameType == GameType.MEMORY_MATRIX.name },
+                comboPeak = item.comboPeak.takeIf { item.gameType == GameType.MEMORY_MATRIX.name }
             )
         }
     }
@@ -238,7 +242,9 @@ class GameProgressRepository(
             return RtiqaResult.Error(RtiqaError.AuthError("Cloud sync requires an authenticated account"))
         }
         return try {
+            if (!isActiveOwnerStillValid()) return RtiqaResult.Error(RtiqaError.AuthError("Game owner changed"))
             recoverMissingQueuedItems(ownerUserId)
+            if (!isActiveOwnerStillValid()) return RtiqaResult.Error(RtiqaError.AuthError("Game owner changed"))
 
             when (val pushResult = offlineSyncManager.syncPendingItemsNow()) {
                 is RtiqaResult.Error -> return pushResult

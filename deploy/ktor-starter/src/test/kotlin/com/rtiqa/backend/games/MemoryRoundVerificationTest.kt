@@ -47,14 +47,31 @@ class MemoryRoundVerificationTest {
             assertFalse(result.isVerified)
             assertEquals("TRAINING", result.recordType)
             assertEquals(0, result.coinsEarned)
-            assertTrue(result.xpEarned <= 5)
+            assertEquals(0, result.xpEarned)
+            assertEquals(0, result.verifiedCorrectCount)
         }
     }
 
     @Test fun partialPracticeAccuracyCountsAttemptsNotUnseenPairs() {
         val partial = valid().copy(correctCount = 1, mistakesCount = 1, comboPeak = 1,
             recordType = "TRAINING", items = valid().items.take(2))
-        assertEquals(50, GameScoringPolicy.evaluate(partial, 0, 0).accuracyPercent)
+        val result = GameScoringPolicy.evaluate(partial, 0, 0)
+        assertEquals(50, result.accuracyPercent)
+        assertEquals(2, result.xpEarned)
+        assertFalse(result.isVerified)
+        val fabricated = partial.copy(correctCount = 4)
+        assertEquals(0, GameScoringPolicy.evaluate(fabricated, 0, 0).xpEarned)
+    }
+
+    @Test fun enforcesMismatchDelayAndKnownBoardEvenInTraining() {
+        val round = valid()
+        val rapid = round.copy(items = round.items.mapIndexed { index, item ->
+            if (index == 1) item.copy(responseTimeMs = 699) else item
+        })
+        assertEquals(0, GameScoringPolicy.evaluate(rapid, 0, 0).xpEarned)
+        val badTraining = round.copy(recordType = "TRAINING", items = round.items.dropLast(1) +
+            attempt(6, "water", 7, "bee", true))
+        assertEquals(0, GameScoringPolicy.evaluate(badTraining, 0, 0).xpEarned)
     }
 
     @Test fun olderClientsRemainUsableAsTraining() {

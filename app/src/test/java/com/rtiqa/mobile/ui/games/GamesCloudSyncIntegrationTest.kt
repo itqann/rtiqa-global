@@ -487,6 +487,40 @@ class GamesCloudSyncIntegrationTest {
         assertEquals(1, repo.observeTotalCompletedCount("user_a").first())
     }
 
+    @Test
+    fun `memory reconciliation persists the canonical server metrics and clears recovered payload`() = runBlocking {
+        val repo = GameProgressRepository(db.gameRecordDao(), currentTimeMillisProvider = { 1_770_000_000_000L })
+        var round = MemoryRoundState.create(GameDifficulty.EASY, AgeGroup.KIDS).start()
+        for (pair in round.deck.indices.groupBy { round.deck[it].pairId }.values) {
+            round = round.tap(pair[0]).advance(1000).tap(pair[1])
+        }
+        val sub = round.submission("user_a")
+        repo.submitCompletedRound("user_a", true, sub)
+        val response = NetworkGameSyncBatchResponseDto(
+            success = true,
+            results = listOf(NetworkGameSyncedSessionResultDto(
+                sessionId = sub.sessionId, gameType = "MEMORY_MATRIX", difficulty = "EASY", ageGroup = "KIDS",
+                newlyRecorded = true, score = 0, maxScore = 1000, correctCount = 0, totalCount = 4,
+                mistakesCount = 0, durationSeconds = 4, comboPeak = 0, accuracyPercent = 0,
+                xpEarned = 0, coinsEarned = 0, capReachedToday = false, diminishedRewardApplied = false,
+                dayKeyUtc = "2026-12-18", playedAt = 1_770_000_000_000L,
+                isVerified = false, recordType = "TRAINING"
+            )), totalXp = 0, totalCoins = 0, todayGameXp = 0, syncedAt = 1_770_000_000_000L
+        )
+        repo.reconcileServerSyncBatch("user_b", response)
+        val pending = checkNotNull(db.gameRecordDao().getRecord(sub.sessionId, "user_a"))
+        assertEquals(4, pending.correctCount)
+        assertTrue(pending.pendingPayloadJson != null)
+        repo.reconcileServerSyncBatch("user_a", response)
+        val stored = checkNotNull(db.gameRecordDao().getRecord(sub.sessionId, "user_a"))
+        assertEquals("SYNCED", stored.syncStatus)
+        assertEquals(0, stored.correctCount)
+        assertEquals(0, stored.comboPeak)
+        assertEquals(0, stored.xpEarned)
+        assertEquals(null, stored.pendingPayloadJson)
+        assertTrue(repo.observeRecentRecords("user_b").first().isEmpty())
+    }
+
     private class InMemorySyncDao : SyncDao {
         val items = mutableListOf<SyncQueueEntity>()
         override fun getAllPendingSyncItems(userId: String, sessionId: String): Flow<List<SyncQueueEntity>> =

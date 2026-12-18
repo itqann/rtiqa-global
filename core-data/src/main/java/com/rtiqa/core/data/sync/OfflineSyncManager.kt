@@ -228,7 +228,11 @@ class OfflineSyncManager(
                     if (parsed != null && parsed.sessionId.isNotBlank()) entity to parsed else null
                 }
 
-            for (batch in gamePairs.chunked(25)) {
+            // A full offline memory round can contain 100 attempts. Limit the encoded
+            // payload as well as the round count, otherwise a backlog can exceed the 32 KiB API limit.
+            for (batch in boundedGameBatches(gamePairs) { (_, game) ->
+                QueuedGameSession.adapter.toJson(game).toByteArray(Charsets.UTF_8).size
+            }) {
                 if (sessionStore.getSessionId() != session ||
                     securityManager?.getEncryptedString("user_id") != owner ||
                     sessionStore.getSessionToken().isNullOrBlank()
@@ -253,6 +257,13 @@ class OfflineSyncManager(
                         )
                     }
                 )
+                // Hold the same account-transition mutex used by login/logout while the
+                // interceptor selects the bearer and sends this bounded batch.
+                syncMutex.withLock {
+                if (sessionStore.getSessionId() != session ||
+                    securityManager?.getEncryptedString("user_id") != owner ||
+                    sessionStore.getSessionToken().isNullOrBlank()
+                ) return RtiqaResult.Error(RtiqaError.AuthError())
                 val response = apiService.syncGameRecords(request)
                 if (!response.isSuccessful) {
                     val code = response.code()
@@ -267,12 +278,15 @@ class OfflineSyncManager(
                     return RtiqaResult.Error(RtiqaError.NetworkError(statusCode = response.code()))
                 }
                 val ackedSessionIds = body.results.mapTo(mutableSetOf()) { it.sessionId }
-                syncMutex.withLock {
+                if (ackedSessionIds != batch.map { it.second.sessionId }.toSet() ||
+                    body.results.size != ackedSessionIds.size) {
+                    return RtiqaResult.Error(RtiqaError.SyncError("Unexpected game acknowledgement"))
+                }
                     if (sessionStore.getSessionId() != session ||
                         securityManager?.getEncryptedString("user_id") != owner ||
                         sessionStore.getSessionToken().isNullOrBlank()
                     ) {
-                        return@withLock RtiqaResult.Error(RtiqaError.AuthError())
+                        return RtiqaResult.Error(RtiqaError.AuthError())
                     }
                     // 1. MUST perform local reconciliation FIRST before deleting any sync queue items.
                     // If local reconciliation fails or throws, the items remain in syncDao to be retried safely.
@@ -311,4 +325,24 @@ class OfflineSyncManager(
         }
         return syncDao.getAllPendingSyncItems(userId, sessionId).map { it.size }
     }
+}
+
+/** Reserve JSON envelope overhead; keep each request below the server limit of 32768 bytes. */
+internal fun <T> boundedGameBatches(items: List<T>, encodedSize: (T) -> Int): List<List<T>> {
+    val result = mutableListOf<List<T>>()
+    var batch = mutableListOf<T>()
+    var size = 32
+    for (item in items) {
+        val cost = encodedSize(item) + 2
+        require(cost <= 30_000) { "Game record exceeds safe request size" }
+        if (batch.isNotEmpty() && (batch.size >= 25 || size + cost > 30_000)) {
+            result.add(batch)
+            batch = mutableListOf()
+            size = 32
+        }
+        batch.add(item)
+        size += cost
+    }
+    if (batch.isNotEmpty()) result.add(batch)
+    return result
 }

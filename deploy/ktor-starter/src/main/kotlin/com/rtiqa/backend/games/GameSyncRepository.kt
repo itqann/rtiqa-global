@@ -28,17 +28,26 @@ class GameSyncRepository {
         conn.prepareStatement(sql).use { stmt ->
             for (round in rounds) {
                 val evaluated = GameScoringPolicy.evaluate(round, latestTodayXp, 0)
+                // SQL, rather than the Kotlin preview score, awards and persists rewards under its
+                // per-actor lock. For memory, persist ONLY the metrics produced by the verifier.
+                val metrics = if (round.gameType == "MEMORY_MATRIX") round.copy(
+                    correctCount = evaluated.verifiedCorrectCount,
+                    totalCount = evaluated.verifiedTotalCount,
+                    mistakesCount = evaluated.verifiedMistakesCount,
+                    durationSeconds = evaluated.verifiedDurationSeconds,
+                    comboPeak = evaluated.verifiedComboPeak
+                ) else round
                 val playedAtInstant = round.playedAt?.takeIf { it > 0L }?.let { Instant.ofEpochMilli(it) }
                     ?: Instant.now()
                 stmt.setString(1, round.sessionId)
                 stmt.setString(2, round.gameType)
                 stmt.setString(3, round.difficulty)
                 stmt.setString(4, round.ageGroup)
-                stmt.setInt(5, round.correctCount)
-                stmt.setInt(6, round.totalCount)
-                stmt.setInt(7, round.mistakesCount)
-                stmt.setInt(8, round.durationSeconds)
-                stmt.setInt(9, round.comboPeak)
+                stmt.setInt(5, metrics.correctCount)
+                stmt.setInt(6, metrics.totalCount)
+                stmt.setInt(7, metrics.mistakesCount)
+                stmt.setInt(8, metrics.durationSeconds)
+                stmt.setInt(9, metrics.comboPeak)
                 stmt.setTimestamp(10, Timestamp.from(playedAtInstant))
                 stmt.setBoolean(11, evaluated.isVerified)
                 stmt.setString(12, evaluated.recordType)
@@ -48,20 +57,39 @@ class GameSyncRepository {
                     latestTotalXp = rs.getInt("total_xp")
                     latestTotalCoins = rs.getInt("total_coins")
                     latestTodayXp = rs.getInt("today_game_xp")
+                    val newlyRecorded = rs.getBoolean("newly_recorded")
+                    // A replay with changed metrics must return the original stored record, not
+                    // echo attacker-controlled or stale retry fields. RLS still scopes the lookup.
+                    val acknowledged = if (newlyRecorded) metrics else conn.prepareStatement("""
+                        SELECT game_type, difficulty, age_group, correct_count, total_count,
+                               mistakes_count, duration_seconds, combo_peak
+                        FROM mobile.user_game_records WHERE user_id = ? AND session_id = ?
+                    """.trimIndent()).use { stored ->
+                        stored.setObject(1, userId)
+                        stored.setString(2, round.sessionId)
+                        stored.executeQuery().use { row ->
+                            check(row.next()) { "Missing previously recorded game session" }
+                            metrics.copy(gameType = row.getString("game_type"),
+                                difficulty = row.getString("difficulty"), ageGroup = row.getString("age_group"),
+                                correctCount = row.getInt("correct_count"), totalCount = row.getInt("total_count"),
+                                mistakesCount = row.getInt("mistakes_count"), durationSeconds = row.getInt("duration_seconds"),
+                                comboPeak = row.getInt("combo_peak"))
+                        }
+                    }
                     results.add(
                         GameSyncedSessionResultDto(
                             sessionId = rs.getString("session_id"),
-                            gameType = round.gameType,
-                            difficulty = round.difficulty,
-                            ageGroup = round.ageGroup,
-                            newlyRecorded = rs.getBoolean("newly_recorded"),
+                            gameType = acknowledged.gameType,
+                            difficulty = acknowledged.difficulty,
+                            ageGroup = acknowledged.ageGroup,
+                            newlyRecorded = newlyRecorded,
                             score = rs.getInt("score"),
                             maxScore = rs.getInt("max_score"),
-                            correctCount = round.correctCount,
-                            totalCount = round.totalCount,
-                            mistakesCount = round.mistakesCount,
-                            durationSeconds = round.durationSeconds,
-                            comboPeak = round.comboPeak,
+                            correctCount = acknowledged.correctCount,
+                            totalCount = acknowledged.totalCount,
+                            mistakesCount = acknowledged.mistakesCount,
+                            durationSeconds = acknowledged.durationSeconds,
+                            comboPeak = acknowledged.comboPeak,
                             accuracyPercent = rs.getInt("accuracy_percent"),
                             xpEarned = rs.getInt("xp_earned"),
                             coinsEarned = rs.getInt("coins_earned"),

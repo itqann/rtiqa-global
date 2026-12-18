@@ -12,7 +12,8 @@ class RestAuthInterceptor(private val sessionStore: RestSessionStore) : Intercep
         val anonymous = originalRequest.url.encodedPath in setOf(
             "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/reset-password",
             "/api/v1/auth/confirm", "/api/v1/auth/resend", "/api/v1/auth/refresh",
-            "/api/v1/auth/forgot-password", "/api/v1/auth/recover/complete"
+            "/api/v1/auth/forgot-password", "/api/v1/auth/recover/complete",
+            "/api/v1/auth/google/config", "/api/v1/auth/google/challenge", "/api/v1/auth/google"
         )
         if (anonymous || originalRequest.header(NO_AUTH_HEADER) != null) {
             val newRequest = originalRequest.newBuilder().removeHeader(NO_AUTH_HEADER)

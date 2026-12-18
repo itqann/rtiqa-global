@@ -51,8 +51,18 @@ fun Route.authRoutes(
     startSession: suspend (String, String, String) -> SessionProfile = com.rtiqa.backend.database.DatabaseFactory::startSession,
     validateGrant: suspend (SupabaseTokenResponse) -> Boolean = { false }
 ) {
+    authRoutes(authClient, startSession, null, validateGrant)
+}
+
+internal fun Route.authRoutes(
+    authClient: SupabaseAuthClient,
+    startSession: suspend (String, String, String) -> SessionProfile,
+    google: GoogleSignInResolver?,
+    validateGrant: suspend (SupabaseTokenResponse) -> Boolean
+) {
     val budget = AuthBudget()
-    suspend fun ApplicationCall.issue(result: Result<SupabaseTokenResponse>, email: String?) {
+    val googleBudget = AuthBudget()
+    suspend fun ApplicationCall.issue(result: Result<SupabaseTokenResponse>, email: String?, googleDigest: String? = null) {
         val grant = result.getOrNull() ?: return problem(result, HttpStatusCode.Unauthorized, "Invalid login credentials")
         if (!grant.confirmedFor(email)) {
             if (grant.access_token.isNotBlank()) authClient.logout(grant.access_token)
@@ -65,7 +75,8 @@ fun Route.authRoutes(
             (metadata?.get(it) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf(::validName)
         }.firstOrNull() ?: address.substringBefore("@")
         val profile = try {
-            if (!validateGrant(grant)) {
+            if (!validateGrant(grant) || (googleDigest != null &&
+                    com.auth0.jwt.JWT.decode(grant.access_token).getClaim("rtiqa_google_session").asString() != googleDigest)) {
                 authClient.logout(grant.access_token)
                 return respond(HttpStatusCode.Unauthorized)
             }
@@ -100,6 +111,36 @@ fun Route.authRoutes(
                     else call.problem(result, HttpStatusCode.BadRequest, "Invalid or expired code")
                 }
             }
+        }
+
+        get("/google/config") {
+            call.respond(GoogleAvailability(google?.resolve() != null))
+        }
+
+        post("/google/challenge") {
+            // Shared DB caps outstanding challenges; this budget additionally caps each instance.
+            if (!googleBudget.accept("google-challenge", java.util.UUID.randomUUID().toString()))
+                return@post call.respond(HttpStatusCode.TooManyRequests)
+            val service = google?.resolve() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
+            try {
+                val challenge = service.challenge() ?: return@post call.respond(HttpStatusCode.TooManyRequests)
+                call.respond(challenge)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable) }
+        }
+
+        post("/google") {
+            val service = google?.resolve() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
+            val request = call.input<GoogleLoginRequest>() ?: return@post call.bad("Invalid Google sign-in")
+            if (!GoogleNonce.valid(request.nonce) || request.id_token.length !in 64..6144 ||
+                request.id_token.any { it.isWhitespace() || it.isISOControl() })
+                return@post call.bad("Invalid Google sign-in")
+            if (!googleBudget.accept("google-login", request.nonce))
+                return@post call.respond(HttpStatusCode.TooManyRequests)
+            val exchanged = try { service.login(request) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { return@post call.respond(HttpStatusCode.ServiceUnavailable) }
+            call.issue(exchanged.result, exchanged.email, exchanged.digest)
         }
 
         post("/login") {

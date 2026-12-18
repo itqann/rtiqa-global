@@ -38,10 +38,11 @@ class AuthRepositoryImplTest {
 
     private companion object {
         const val sid = "11111111-1111-4111-8111-111111111111"
-        fun token(id: String = "u1", lifetime: Long = 3600): String {
+        fun token(id: String = "u1", lifetime: Long = 3600, googleDigest: String? = null): String {
             val expiry = System.currentTimeMillis() / 1000 + lifetime
             val claims = java.util.Base64.getUrlEncoder().withoutPadding()
-                .encodeToString("""{"exp":$expiry,"session_id":"$sid","sub":"$id"}""".toByteArray())
+                .encodeToString(("""{"exp":$expiry,"session_id":"$sid","sub":"$id"""" +
+                    (googleDigest?.let { ""","rtiqa_google_session":"$it"""" } ?: "") + "}").toByteArray())
             return "header.$claims.signature"
         }
     }
@@ -275,7 +276,9 @@ class AuthRepositoryImplTest {
         userProfileDao: DynamicFakeUserProfileDao,
         securityManager: FakeSecurityManager,
         dataStore: FakeDataStore,
-        identity: Identity = Identity()
+        identity: Identity = Identity(),
+        google: com.rtiqa.core.network.api.GoogleIdentityApi? = null,
+        clearGoogle: suspend () -> Unit = {}
     ) = AuthRepositoryImpl(
         database = object : com.rtiqa.core.database.RtiqaDatabase() { override fun createOpenHelper(config: androidx.room.DatabaseConfiguration): androidx.sqlite.db.SupportSQLiteOpenHelper { throw NotImplementedError() } override fun createInvalidationTracker(): androidx.room.InvalidationTracker { throw NotImplementedError() } override fun clearAllTables() {} override fun userProfileDao(): com.rtiqa.core.database.dao.UserProfileDao { throw NotImplementedError() } override fun courseDao(): com.rtiqa.core.database.dao.CourseDao { throw NotImplementedError() } override fun lessonDao(): com.rtiqa.core.database.dao.LessonDao { throw NotImplementedError() } override fun aiInsightDao(): com.rtiqa.core.database.dao.AiInsightDao { throw NotImplementedError() } override fun syncDao(): com.rtiqa.core.database.dao.SyncDao { throw NotImplementedError() } override fun enterpriseDao(): com.rtiqa.core.database.dao.EnterpriseDao { throw NotImplementedError() } override fun schoolClassDao(): com.rtiqa.core.database.dao.SchoolClassDao { throw NotImplementedError() } override fun academicDao(): com.rtiqa.core.database.dao.AcademicDao { throw NotImplementedError() } override fun schoolManagementCoreDao(): com.rtiqa.core.database.dao.SchoolManagementCoreDao { throw NotImplementedError() } override fun clearSensitiveData() { } },
         apiService = apiService,
@@ -284,8 +287,63 @@ class AuthRepositoryImplTest {
         securityManager = securityManager,
         sessionStore = com.rtiqa.core.network.session.RestSessionStoreImpl(securityManager),
         syncMutex = kotlinx.coroutines.sync.Mutex(),
-        identity = identity
+        identity = identity,
+        google = google,
+        clearGoogleCredentialState = clearGoogle
     )
+
+    private class FakeGoogleApi : com.rtiqa.core.network.api.GoogleIdentityApi {
+        private val raw = "ab".repeat(32)
+        var wrongMarker = false
+        var requests = 0
+        override suspend fun availability() = Response.success(com.rtiqa.core.network.api.GoogleAvailabilityDto(true))
+        override suspend fun challenge() = Response.success(com.rtiqa.core.network.api.GoogleChallengeDto(
+            raw, System.currentTimeMillis()/1000+300, "1234-web.apps.googleusercontent.com"))
+        override suspend fun login(request: com.rtiqa.core.network.api.GoogleLoginRequestDto): Response<AuthResponseDto> {
+            requests++
+            assertEquals(raw,request.nonce)
+            val marker = java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            return Response.success(AuthResponseDto(token("google-user",googleDigest = if(wrongMarker) "cd".repeat(32) else marker),
+                NetworkUserDto("google-user","learner@gmail.com","Learner",1,0), refresh_token="google-refresh"))
+        }
+    }
+
+    @Test fun googleUsesExistingEncryptedStoreAndClearsOldProfileAndPickerOnLogout() = runTest {
+        val sec = FakeSecurityManager()
+        val dao = DynamicFakeUserProfileDao()
+        val ds = FakeDataStore(ApplicationProvider.getApplicationContext())
+        val google = FakeGoogleApi()
+        var cleared = false
+        val repo = createRepository(DynamicFakeApiService(),dao,sec,ds,google=google,clearGoogle={ cleared=true })
+        repo.login("alex@rtiqa.com","password123")
+        val challenge = checkNotNull(repo.googleChallenge().getOrNull())
+        assertTrue(repo.loginWithGoogle("a".repeat(128),challenge) is RtiqaResult.Success)
+        assertEquals("google-user",repo.getCurrentUserId())
+        assertEquals("google-user",ds.activeUserId)
+        assertEquals("google-user",dao.getUserProfile().first()?.id)
+        assertEquals("google-refresh",sec.getEncryptedString("rtiqa_refresh_token"))
+        assertTrue(repo.logout() is RtiqaResult.Success)
+        assertNull(ds.activeUserId)
+        assertNull(dao.getUserProfile().first())
+        assertTrue(cleared)
+    }
+
+    @Test fun wrongMarkerOrStalePickerCannotReplaceExistingAccount() = runTest {
+        val sec = FakeSecurityManager()
+        val dao = DynamicFakeUserProfileDao()
+        val ds = FakeDataStore(ApplicationProvider.getApplicationContext())
+        val google = FakeGoogleApi().apply { wrongMarker=true }
+        val repo = createRepository(DynamicFakeApiService(),dao,sec,ds,google=google)
+        repo.login("alex@rtiqa.com","password123")
+        val challenge = checkNotNull(repo.googleChallenge().getOrNull())
+        assertTrue(repo.loginWithGoogle("a".repeat(128),challenge) is RtiqaResult.Error)
+        assertEquals("u1",repo.getCurrentUserId())
+        repo.logout()
+        assertTrue(repo.loginWithGoogle("a".repeat(128),challenge) is RtiqaResult.Error)
+        assertEquals(1,google.requests)
+        assertNull(repo.getCurrentUserId())
+    }
 
     @Test fun concurrentRotationConsumesOneGrantAndKeepsItsOwner() = runTest {
         val identity = Identity()

@@ -29,3 +29,7 @@
 # DataStore & Security
 -keep class androidx.datastore.** { *; }
 -keep class androidx.security.crypto.** { *; }
+
+# Native Google sign-in through Credential Manager.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

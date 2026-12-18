@@ -100,6 +100,10 @@ fun grantSessionId(token: String, subject: String): String? {
     return sessionClaim(token, subject)
 }
 
+/** Local consistency check only; the backend verifies the signed claim. */
+fun grantGoogleChallengeDigest(token: String): String? =
+    (claims(token)?.get("rtiqa_google_session") as? String)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+
 private fun sessionClaim(token: String, subject: String): String? {
     val data = claims(token) ?: return null
     if (data["sub"] != subject || data["is_anonymous"] == true) return null

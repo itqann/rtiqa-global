@@ -52,13 +52,14 @@ object GameScoringEngine {
         }
 
         // Accuracy reflects both correct answers and penalty for wasted guesses/mistakes (e.g. memory flips).
-        val effectiveAttempts = (total + mistakes).coerceAtLeast(total)
+        val effectiveAttempts = if (submission.gameType == GameType.MATH_SPEED) total else (total + mistakes).coerceAtLeast(total)
         val accuracyRatio = (correct.toFloat() / effectiveAttempts.toFloat()).coerceIn(0f, 1f)
         val accuracyPercent = (accuracyRatio * 100f).roundToInt().coerceIn(0, 100)
 
         val completionRatio = (correct.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         val comboBonus = ((combo.toFloat() / total.toFloat()) * 150f).roundToInt()
-        val timeBonus = if (duration >= MIN_PLAUSIBLE_DURATION_SECONDS && completionRatio >= 0.5f) {
+        val timeBonus = if (duration >= MIN_PLAUSIBLE_DURATION_SECONDS && completionRatio >= 0.5f &&
+            !(submission.gameType == GameType.MATH_SPEED && submission.recordType == "TRAINING")) {
             // Reasonable pace yields up to 150 bonus points; impossible <3s speed receives 0 speed bonus.
             ((90 - duration).coerceIn(0, 60) * 2.5f).roundToInt()
         } else {

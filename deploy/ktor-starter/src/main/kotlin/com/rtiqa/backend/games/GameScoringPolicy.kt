@@ -3,8 +3,6 @@ package com.rtiqa.backend.games
 import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlin.math.floor
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 object GameScoringPolicy {
     const val DAILY_GAME_XP_CAP = 600
@@ -93,6 +91,19 @@ object GameScoringPolicy {
     }
 
     fun verifySessionTelemetry(item: GameSessionSyncItemDto): VerificationResult {
+        // Preserve the old no-telemetry training fallback; independently recount math telemetry when present.
+        if (item.gameType == "MATH_SPEED" && item.items.isNotEmpty()) {
+            val math = MathSessionVerifier.evaluate(item)
+            return VerificationResult(
+                isVerified = math.verified,
+                recordType = if (math.verified) "VERIFIED_ACHIEVEMENT" else "TRAINING",
+                verifiedCorrectCount = math.correct,
+                verifiedTotalCount = item.totalCount,
+                verifiedMistakesCount = math.mistakes,
+                verifiedComboPeak = math.peak,
+                verifiedDurationSeconds = item.durationSeconds
+            )
+        }
         // If explicitly requested as local training or without item telemetry:
         if (item.recordType == "TRAINING" || item.items.isEmpty()) {
             return VerificationResult(
@@ -213,134 +224,8 @@ object GameScoringPolicy {
         return answers.any { it.equals(cleanAns, ignoreCase = true) }
     }
 
-    fun verifyMathProblem(expression: String, answerStr: String): Boolean {
-        val userAns = answerStr.trim().toIntOrNull() ?: return false
-        val clean = expression
-            .replace("= ?", "")
-            .replace("=?", "")
-            .replace("?", "")
-            .replace("=", "")
-            .replace("→", "")
-            .replace("−", "-")
-            .replace("×", "*")
-            .replace("÷", "/")
-            .trim()
-
-        // 1. Missing factor equation: e.g. "4 * = 20" or "4 * x = 20"
-        val missingFactorRegex = Regex("""^(\d+)\s*\*.*=\s*(\d+)$""")
-        missingFactorRegex.find(clean)?.let { match ->
-            val factor = match.groupValues[1].toIntOrNull() ?: return false
-            val prod = match.groupValues[2].toIntOrNull() ?: return false
-            if (factor != 0 && prod % factor == 0) {
-                return (prod / factor) == userAns
-            }
-        }
-
-        // 2. Linear equation: e.g. "3x + 5 = 20 x" or "3x - 5 = 10 x"
-        val linearRegex = Regex("""^(\d+)x\s*([\+\-])\s*(\d+)\s*=\s*(\d+).*$""")
-        linearRegex.find(clean)?.let { match ->
-            val coef = match.groupValues[1].toIntOrNull() ?: return false
-            val sign = match.groupValues[2]
-            val c = match.groupValues[3].toIntOrNull() ?: return false
-            val total = match.groupValues[4].toIntOrNull() ?: return false
-            val target = if (sign == "+") total - c else total + c
-            if (coef != 0 && target % coef == 0) {
-                return (target / coef) == userAns
-            }
-        }
-
-        // 3. Division linear equation: e.g. "(x / 3) + 4 = 10 x"
-        val divLinearRegex = Regex("""^\(x\s*\/\s*(\d+)\)\s*([\+\-])\s*(\d+)\s*=\s*(\d+).*$""")
-        divLinearRegex.find(clean)?.let { match ->
-            val div = match.groupValues[1].toIntOrNull() ?: return false
-            val sign = match.groupValues[2]
-            val offset = match.groupValues[3].toIntOrNull() ?: return false
-            val rhs = match.groupValues[4].toIntOrNull() ?: return false
-            val diff = if (sign == "+") rhs - offset else rhs + offset
-            return (diff * div) == userAns
-        }
-
-        // 4. Powers with additions: e.g. "3² + 4 + 5" or "3^2 + 4 + 5"
-        val powerMultiRegex = Regex("""^(\d+)[²\^2]\s*\+\s*(\d+)\s*\+\s*(\d+)$""")
-        powerMultiRegex.find(clean)?.let { match ->
-            val base = match.groupValues[1].toIntOrNull() ?: return false
-            val b = match.groupValues[2].toIntOrNull() ?: return false
-            val c = match.groupValues[3].toIntOrNull() ?: return false
-            return (base * base + b + c) == userAns
-        }
-
-        // 5. Simple square: e.g. "5²" or "5^2"
-        val squareRegex = Regex("""^(\d+)[²\^2]$""")
-        squareRegex.find(clean)?.let { match ->
-            val base = match.groupValues[1].toIntOrNull() ?: return false
-            return (base * base) == userAns
-        }
-
-        // 6. Square root plus extra: e.g. "√64 + 5"
-        val sqrtRegex = Regex("""^[√]\s*(\d+)\s*\+\s*(\d+)$""")
-        sqrtRegex.find(clean)?.let { match ->
-            val sq = match.groupValues[1].toDoubleOrNull() ?: return false
-            val extra = match.groupValues[2].toIntOrNull() ?: return false
-            val root = sqrt(sq).roundToInt()
-            if (root * root == sq.toInt()) {
-                return (root + extra) == userAns
-            }
-        }
-
-        // 7. Percentages: e.g. "25% * 200" or "25% of 200"
-        val pctRegex = Regex("""^(\d+)%\s*(?:\*|of)\s*(\d+)$""")
-        pctRegex.find(clean)?.let { match ->
-            val pct = match.groupValues[1].toIntOrNull() ?: return false
-            val base = match.groupValues[2].toIntOrNull() ?: return false
-            return ((base * pct) / 100) == userAns
-        }
-
-        // 8. Three operands with mixed ops:
-        // 8a. "a + b * c" (multiplication first)
-        val mixedAddMulRegex = Regex("""^(\d+)\s*\+\s*(\d+)\s*\*\s*(\d+)$""")
-        mixedAddMulRegex.find(clean)?.let { match ->
-            val a = match.groupValues[1].toIntOrNull() ?: return false
-            val b = match.groupValues[2].toIntOrNull() ?: return false
-            val c = match.groupValues[3].toIntOrNull() ?: return false
-            return (a + (b * c)) == userAns
-        }
-
-        // 8b. "a * b - c"
-        val mixedMulSubRegex = Regex("""^(\d+)\s*\*\s*(\d+)\s*-\s*(\d+)$""")
-        mixedMulSubRegex.find(clean)?.let { match ->
-            val a = match.groupValues[1].toIntOrNull() ?: return false
-            val b = match.groupValues[2].toIntOrNull() ?: return false
-            val c = match.groupValues[3].toIntOrNull() ?: return false
-            return ((a * b) - c) == userAns
-        }
-
-        // 8c. "a + b - c"
-        val mixedAddSubRegex = Regex("""^(\d+)\s*\+\s*(\d+)\s*-\s*(\d+)$""")
-        mixedAddSubRegex.find(clean)?.let { match ->
-            val a = match.groupValues[1].toIntOrNull() ?: return false
-            val b = match.groupValues[2].toIntOrNull() ?: return false
-            val c = match.groupValues[3].toIntOrNull() ?: return false
-            return (a + b - c) == userAns
-        }
-
-        // 9. Standard binary operation: "a op b"
-        val binaryRegex = Regex("""^(-?\d+)\s*([\+\-\*\/])\s*(-?\d+)$""")
-        binaryRegex.find(clean)?.let { match ->
-            val a = match.groupValues[1].toIntOrNull() ?: return false
-            val op = match.groupValues[2]
-            val b = match.groupValues[3].toIntOrNull() ?: return false
-            val expected = when (op) {
-                "+" -> a + b
-                "-" -> a - b
-                "*" -> a * b
-                "/" -> if (b != 0) a / b else null
-                else -> null
-            }
-            return expected != null && expected == userAns
-        }
-
-        return false
-    }
+    fun verifyMathProblem(expression: String, answerStr: String): Boolean =
+        MathAnswerVerifier.verify(expression, answerStr)
 
     fun evaluate(
         item: GameSessionSyncItemDto,
@@ -375,13 +260,14 @@ object GameScoringPolicy {
             )
         }
 
-        val effectiveAttempts = total + mistakes
+        val effectiveAttempts = if (item.gameType == "MATH_SPEED") total else total + mistakes
         val accuracyRatio = correct.toDouble() / effectiveAttempts.toDouble()
         val accuracyPercent = floor(accuracyRatio * 100.0 + 0.5).toInt().coerceIn(0, 100)
 
         val completionRatio = correct.toDouble() / total.toDouble()
         val comboBonus = floor((combo.toDouble() / total.toDouble()) * 150.0 + 0.5).toInt()
-        val timeBonus = if (duration >= MIN_PLAUSIBLE_DURATION_SECONDS && completionRatio >= 0.5) {
+        val timeBonus = if (duration >= MIN_PLAUSIBLE_DURATION_SECONDS && completionRatio >= 0.5 &&
+            !(item.gameType == "MATH_SPEED" && !verification.isVerified)) {
             floor(((90 - duration).coerceIn(0, 60) * 2.5) + 0.5).toInt()
         } else {
             0

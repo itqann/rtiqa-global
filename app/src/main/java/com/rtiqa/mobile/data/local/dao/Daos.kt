@@ -163,8 +163,8 @@ interface GameRecordDao {
     @Query("SELECT DISTINCT dayKeyUtc FROM game_records WHERE ownerUserId = :ownerUserId ORDER BY dayKeyUtc DESC LIMIT 30")
     fun observeActiveDaysDesc(ownerUserId: String): Flow<List<String>>
 
-    @Query("UPDATE game_records SET syncStatus = :status WHERE sessionId = :sessionId")
-    suspend fun updateSyncStatus(sessionId: String, status: String)
+    @Query("UPDATE game_records SET syncStatus = :status WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId")
+    suspend fun updateSyncStatus(sessionId: String, ownerUserId: String, status: String)
 
     @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus IN ('QUEUED_FOR_SYNC', 'QUEUED_PENDING_INSERT')")
     fun observePendingSyncCount(ownerUserId: String): Flow<Int>
@@ -204,6 +204,41 @@ interface GameRecordDao {
         isVerified: Boolean = true,
         recordType: String = "VERIFIED_ACHIEVEMENT"
     )
+
+    @Query("SELECT * FROM game_records WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId LIMIT 1")
+    suspend fun findOwnedRecord(sessionId: String, ownerUserId: String): com.rtiqa.mobile.data.local.entity.GameRecordEntity?
+
+    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId AND gameType = 'MATH_SPEED' AND mathSyncPayload IS NOT NULL AND syncStatus IN ('QUEUED_PENDING_INSERT', 'QUEUED_FOR_SYNC') ORDER BY playedAt ASC")
+    suspend fun getRecoverableMathRecords(ownerUserId: String): List<com.rtiqa.mobile.data.local.entity.GameRecordEntity>
+
+    @Query("UPDATE game_records SET syncStatus = 'QUEUED_FOR_SYNC' WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId AND gameType = 'MATH_SPEED' AND syncStatus = 'QUEUED_PENDING_INSERT'")
+    suspend fun markMathQueued(sessionId: String, ownerUserId: String)
+
+    // Acknowledgement atomically installs the server result and retires the durable payload.
+    @Query("""
+        UPDATE game_records SET score = :score, maxScore = :maxScore,
+            correctCount = :correctCount, totalCount = :totalCount,
+            accuracyPercent = :accuracyPercent, xpEarned = :xpEarned,
+            coinsEarned = :coinsEarned, durationSeconds = :durationSeconds,
+            comboPeak = :comboPeak, playedAt = :playedAt, dayKeyUtc = :dayKeyUtc,
+            isVerified = :isVerified, recordType = :recordType,
+            syncStatus = 'SYNCED', mathSyncPayload = NULL
+        WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId AND gameType = 'MATH_SPEED'
+    """)
+    suspend fun acknowledgeMathRecord(
+        sessionId: String, ownerUserId: String, score: Int, maxScore: Int,
+        correctCount: Int, totalCount: Int, accuracyPercent: Int, xpEarned: Int,
+        coinsEarned: Int, durationSeconds: Int, comboPeak: Int, playedAt: Long,
+        dayKeyUtc: String, isVerified: Boolean, recordType: String
+    )
+
+    // Check pending status inside the same transaction as the write. Another
+    // coroutine may have saved a new offline round since the history request.
+    @androidx.room.Transaction
+    suspend fun mergeHistoryRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity) {
+        val local = findOwnedRecord(record.sessionId, record.ownerUserId)
+        if (local == null || local.syncStatus == "SYNCED") upsertRecord(record)
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity)

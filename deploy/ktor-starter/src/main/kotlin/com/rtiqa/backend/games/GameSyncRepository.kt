@@ -28,17 +28,24 @@ class GameSyncRepository {
         conn.prepareStatement(sql).use { stmt ->
             for (round in rounds) {
                 val evaluated = GameScoringPolicy.evaluate(round, latestTodayXp, 0)
+                // For math, only independently recounted metrics reach the scoring function.
+                val math = round.gameType == "MATH_SPEED"
+                val correct = if (math) evaluated.verifiedCorrectCount else round.correctCount
+                val total = if (math) evaluated.verifiedTotalCount else round.totalCount
+                val mistakes = if (math) evaluated.verifiedMistakesCount else round.mistakesCount
+                val duration = if (math) evaluated.verifiedDurationSeconds else round.durationSeconds
+                val combo = if (math) evaluated.verifiedComboPeak else round.comboPeak
                 val playedAtInstant = round.playedAt?.takeIf { it > 0L }?.let { Instant.ofEpochMilli(it) }
                     ?: Instant.now()
                 stmt.setString(1, round.sessionId)
                 stmt.setString(2, round.gameType)
                 stmt.setString(3, round.difficulty)
                 stmt.setString(4, round.ageGroup)
-                stmt.setInt(5, round.correctCount)
-                stmt.setInt(6, round.totalCount)
-                stmt.setInt(7, round.mistakesCount)
-                stmt.setInt(8, round.durationSeconds)
-                stmt.setInt(9, round.comboPeak)
+                stmt.setInt(5, correct)
+                stmt.setInt(6, total)
+                stmt.setInt(7, mistakes)
+                stmt.setInt(8, duration)
+                stmt.setInt(9, combo)
                 stmt.setTimestamp(10, Timestamp.from(playedAtInstant))
                 stmt.setBoolean(11, evaluated.isVerified)
                 stmt.setString(12, evaluated.recordType)
@@ -48,20 +55,23 @@ class GameSyncRepository {
                     latestTotalXp = rs.getInt("total_xp")
                     latestTotalCoins = rs.getInt("total_coins")
                     latestTodayXp = rs.getInt("today_game_xp")
+                    // Even a replay with different client metrics must return the originally
+                    // committed math row. RLS and the explicit user predicate both apply.
+                    val stored = if (math) readStoredMetrics(conn, userId, round.sessionId) else null
                     results.add(
                         GameSyncedSessionResultDto(
                             sessionId = rs.getString("session_id"),
-                            gameType = round.gameType,
-                            difficulty = round.difficulty,
-                            ageGroup = round.ageGroup,
+                            gameType = stored?.gameType ?: round.gameType,
+                            difficulty = stored?.difficulty ?: round.difficulty,
+                            ageGroup = stored?.ageGroup ?: round.ageGroup,
                             newlyRecorded = rs.getBoolean("newly_recorded"),
                             score = rs.getInt("score"),
                             maxScore = rs.getInt("max_score"),
-                            correctCount = round.correctCount,
-                            totalCount = round.totalCount,
-                            mistakesCount = round.mistakesCount,
-                            durationSeconds = round.durationSeconds,
-                            comboPeak = round.comboPeak,
+                            correctCount = stored?.correct ?: correct,
+                            totalCount = stored?.total ?: total,
+                            mistakesCount = stored?.mistakes ?: mistakes,
+                            durationSeconds = stored?.duration ?: duration,
+                            comboPeak = stored?.combo ?: combo,
                             accuracyPercent = rs.getInt("accuracy_percent"),
                             xpEarned = rs.getInt("xp_earned"),
                             coinsEarned = rs.getInt("coins_earned"),
@@ -87,6 +97,24 @@ class GameSyncRepository {
             syncedAt = System.currentTimeMillis()
         )
     }
+
+    private data class StoredMetrics(val gameType: String, val difficulty: String, val ageGroup: String,
+        val correct: Int, val total: Int, val mistakes: Int, val duration: Int, val combo: Int)
+
+    private fun readStoredMetrics(conn: Connection, userId: UUID, sessionId: String): StoredMetrics =
+        conn.prepareStatement("""
+            SELECT game_type, difficulty, age_group, correct_count, total_count, mistakes_count, duration_seconds, combo_peak
+            FROM mobile.user_game_records WHERE user_id = ? AND session_id = ?
+        """.trimIndent()).use { query ->
+            query.setObject(1, userId)
+            query.setString(2, sessionId)
+            query.executeQuery().use { row ->
+                check(row.next()) { "Missing committed math record" }
+                StoredMetrics(row.getString("game_type"), row.getString("difficulty"), row.getString("age_group"),
+                    row.getInt("correct_count"), row.getInt("total_count"), row.getInt("mistakes_count"),
+                    row.getInt("duration_seconds"), row.getInt("combo_peak"))
+            }
+        }
 
     fun getGameHistory(
         conn: Connection,

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -971,14 +972,25 @@ fun RtiqaApp(
 
                 when (gameType) {
                     com.rtiqa.mobile.ui.games.GameType.MATH_SPEED -> {
-                        com.rtiqa.mobile.ui.games.MathGameScreen(
-                            difficulty = difficulty,
-                            ageGroup = ageGroup,
-                            isArabic = isArabic,
-                            submissionResult = gamesUiState.lastSubmissionResult,
-                            onBack = onExitGame,
-                            onSubmitRound = onSubmitRound
-                        )
+                        val mathOwner by gamesViewModel.mathOwnerKey.collectAsState()
+                        val owner = mathOwner
+                        if (owner == null) {
+                            androidx.compose.material3.CircularProgressIndicator()
+                        } else {
+                            key(owner, difficulty, ageGroup) {
+                                com.rtiqa.mobile.ui.games.MathGameScreen(
+                                    difficulty = difficulty,
+                                    ageGroup = ageGroup,
+                                    isArabic = isArabic,
+                                    submissionResult = gamesUiState.lastSubmissionResult,
+                                    onBack = onExitGame,
+                                    onSubmitRound = onSubmitRound,
+                                    draftStore = gamesViewModel.mathDraftStore,
+                                    draftKey = com.rtiqa.mobile.ui.games.MathDraftKey(owner, difficulty, ageGroup),
+                                    onSubmitPersistedRound = { submission -> gamesViewModel.submitMathRound(owner, submission) }
+                                )
+                            }
+                        }
                     }
                     com.rtiqa.mobile.ui.games.GameType.MEMORY_MATRIX -> {
                         com.rtiqa.mobile.ui.games.MemoryGameScreen(

@@ -47,7 +47,7 @@ sourceSets {
 // Package only the approved schema. Adding a candidate SQL file cannot change a release.
 val releaseFiles = providers.fileContents(layout.projectDirectory.file("src/main/resources/db/release.txt"))
     .asText.get().trim().lines()
-check(releaseFiles.size in 14..15 && releaseFiles.withIndex().all { (index, name) ->
+check(releaseFiles.size in 14..16 && releaseFiles.withIndex().all { (index, name) ->
     name.matches(Regex("V${index + 1}__[a-z0-9_]+[.]sql")) &&
         file("src/main/resources/db/migration/$name").isFile
 }) { "Invalid database release manifest" }

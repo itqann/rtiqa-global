@@ -417,4 +417,30 @@ class GameSyncRoutesTest {
         assertEquals(1, handler.getHistory(user, 50)?.totalRounds)
     }
 
+    @Test
+    fun `V17 accepts a mixed batch once and rejects unreleased games atomically`() = testApplication {
+        val user = UUID.randomUUID()
+        val handler = InMemoryGameSyncHandler().apply { seedUser(user) }
+        val games = com.rtiqa.backend.database.ReleaseSchema.supportedGames
+        assertEquals(setOf("MATH_SPEED", "MEMORY_MATRIX"), games)
+        application { installTestEnv(user, handler, supportedGameTypes = games) }
+        val mixed = """{"rounds":[
+            {"sessionId":"unified_math","gameType":"MATH_SPEED","difficulty":"EASY","correctCount":1,"totalCount":1,"durationSeconds":5},
+            {"sessionId":"unified_memory","gameType":"MEMORY_MATRIX","difficulty":"EASY","correctCount":4,"totalCount":4,"durationSeconds":10}
+        ]}"""
+        val blocked = client.post("/api/v1/games/records/sync") {
+            contentType(ContentType.Application.Json)
+            setBody(mixed.replace("MEMORY_MATRIX", "LOGIC_PUZZLE"))
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, blocked.status)
+        assertEquals(0, handler.getHistory(user, 50)?.totalRounds)
+        repeat(2) {
+            val accepted = client.post("/api/v1/games/records/sync") {
+                contentType(ContentType.Application.Json)
+                setBody(mixed)
+            }
+            assertEquals(HttpStatusCode.OK, accepted.status)
+            assertEquals(2, handler.getHistory(user, 50)?.totalRounds)
+        }
+    }
 }

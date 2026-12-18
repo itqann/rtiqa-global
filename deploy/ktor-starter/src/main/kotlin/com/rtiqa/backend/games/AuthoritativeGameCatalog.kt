@@ -2,14 +2,13 @@ package com.rtiqa.backend.games
 
 object AuthoritativeGameCatalog {
 
-    val MEMORY_CONCEPT_IDS: Set<String> = setOf(
-        // Kids
-        "sun", "earth", "tree", "water", "bee", "book", "compass", "rocket", "triangle", "light",
-        // Juniors
-        "atom", "dna", "magnet", "microscope", "telescope", "battery", "gear", "globe", "prism", "balance",
-        // Teens & Adults
-        "cpu", "lock", "orbit", "neural", "flask", "sigma", "pi", "binary", "sat", "infinity"
+    val MEMORY_CONCEPT_IDS_BY_AGE: Map<String, Set<String>> = mapOf(
+        "KIDS" to setOf("sun", "earth", "tree", "water", "bee", "book", "compass", "rocket", "triangle", "light", "moon", "fish", "seed", "clock", "snow", "ear"),
+        "JUNIORS" to setOf("atom", "dna", "magnet", "microscope", "telescope", "battery", "gear", "globe", "prism", "balance", "volcano", "heart", "thermometer", "wave", "ruler", "seedling"),
+        "TEENS_ADULTS" to setOf("cpu", "lock", "orbit", "neural", "flask", "sigma", "pi", "binary", "sat", "infinity", "vector", "probability", "database", "frequency", "circuit", "ecosystem")
     )
+
+    val MEMORY_CONCEPT_IDS: Set<String> = MEMORY_CONCEPT_IDS_BY_AGE.values.flatten().toSet()
 
     val LOGIC_PUZZLE_ANSWERS: Map<String, Set<String>> = mapOf(
         // Kids

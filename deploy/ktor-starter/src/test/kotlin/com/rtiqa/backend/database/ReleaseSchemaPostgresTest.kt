@@ -54,10 +54,16 @@ internal fun applyReleaseSchema(connection: Connection, migrations: List<String>
             val sql = checkNotNull(ReleaseSchema::class.java.getResourceAsStream("/db/migration/$file")) {
                 "Missing migration: $file"
             }.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            statement.execute(sql)
-            statement.execute(
-                "INSERT INTO mobile.schema_history(version, filename, sha256) VALUES ($version, '$file', 'test')"
-            )
+            try {
+                statement.execute(sql)
+                statement.execute(
+                    "INSERT INTO mobile.schema_history(version, filename, sha256) VALUES ($version, '$file', 'test')"
+                )
+            } catch (failure: SQLException) {
+                // This fixture uses only local synthetic data. Preserve the exact failing
+                // migration and PostgreSQL error so a shared setup failure is diagnosable.
+                throw IllegalStateException("Release fixture failed at $file (SQLSTATE ${failure.sqlState})", failure)
+            }
         }
     }
 }
@@ -99,6 +105,7 @@ class ReleaseSchemaPostgresTest {
                 } else {
                     assertFalse(probe("GRANT UPDATE(coins) ON mobile.profiles TO rtiqa_runtime"))
                     assertFalse(probe("GRANT INSERT ON mobile.user_game_records TO rtiqa_runtime"))
+                    assertFalse(probe("REVOKE EXECUTE ON FUNCTION mobile.record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text) FROM rtiqa_runtime"))
                     assertFalse(probe("GRANT DELETE ON mobile.user_game_records TO rtiqa_runtime"))
                     assertFalse(probe("GRANT EXECUTE ON FUNCTION mobile.record_verified_game_session(text,text,text,text,integer,integer,integer,integer,integer,timestamptz,boolean,text) TO PUBLIC"))
                 }

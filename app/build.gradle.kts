@@ -141,6 +141,10 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
+  // The empty Compose test activity exists only in the opt-in isolated phone build.
+  if (providers.gradleProperty("phoneTest").orNull == "true") {
+    add("stagingImplementation", libs.androidx.compose.ui.test.manifest)
+  }
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)

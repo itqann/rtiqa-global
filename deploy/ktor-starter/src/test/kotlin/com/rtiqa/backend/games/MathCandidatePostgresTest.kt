@@ -11,11 +11,11 @@ import java.nio.file.Path
 import java.sql.Connection
 import java.util.UUID
 
-/** Exercise the real V14 -> V16 upgrade as well as math persistence on the resulting schema. */
+/** Exercise the real V14 -> V17 upgrade as well as math persistence on the resulting schema. */
 @Tag("postgres-integration")
 class MathCandidatePostgresTest {
     private fun candidate(connection: Connection, version: Int, filename: String) {
-        require(version in 15..16)
+        require(version in 15..17)
         val source = Path.of("src/main/resources/db/migration", filename)
         check(Files.isRegularFile(source)) { "Missing isolated candidate migration: $filename" }
         connection.createStatement().use { statement ->
@@ -47,11 +47,12 @@ class MathCandidatePostgresTest {
                 }
                 candidate(connection, 15, "V15__games_server_sync_and_rls.sql")
                 candidate(connection, 16, "V16__math_round_scoring.sql")
+                candidate(connection, 17, "V17__unified_game_scoring.sql")
                 connection.createStatement().use { stmt ->
                     stmt.executeQuery("SELECT count(*) FROM mobile.profiles").use { rows ->
                         assertTrue(rows.next()); assertEquals(2, rows.getInt(1))
                     }
-                    stmt.executeQuery("SELECT array_agg(version ORDER BY version) = ARRAY(SELECT generate_series(1,16)) FROM mobile.schema_history").use { rows ->
+                    stmt.executeQuery("SELECT array_agg(version ORDER BY version) = ARRAY(SELECT generate_series(1,17)) FROM mobile.schema_history").use { rows ->
                         assertTrue(rows.next()); assertTrue(rows.getBoolean(1))
                     }
                 }

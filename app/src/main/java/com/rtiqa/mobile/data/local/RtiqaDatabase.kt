@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
         GameRecordEntity::class,
         MathRoundDraftEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class RtiqaDatabase : RoomDatabase() {
@@ -79,8 +79,14 @@ abstract class RtiqaDatabase : RoomDatabase() {
 
         val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `isVerified` INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE `game_records` ADD COLUMN `recordType` TEXT NOT NULL DEFAULT 'TRAINING'")
+                // A prior V2 build already included these columns. Keep both historical layouts readable.
+                val columns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(game_records)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndexOrThrow("name")
+                    while (cursor.moveToNext()) columns.add(cursor.getString(nameIndex))
+                }
+                if ("isVerified" !in columns) db.execSQL("ALTER TABLE `game_records` ADD COLUMN `isVerified` INTEGER NOT NULL DEFAULT 0")
+                if ("recordType" !in columns) db.execSQL("ALTER TABLE `game_records` ADD COLUMN `recordType` TEXT NOT NULL DEFAULT 'TRAINING'")
             }
         }
 
@@ -133,6 +139,49 @@ abstract class RtiqaDatabase : RoomDatabase() {
             }
         }
 
+        // Both games shipped to testers with overlapping Room versions and different columns.
+        // Inspect the actual source layout before rebuilding the owner-scoped primary key.
+        private fun unifiedGamesMigration(from: Int) = object : androidx.room.migration.Migration(from, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existing = mutableSetOf<String>()
+                db.query("PRAGMA table_info(game_records)").use { cursor ->
+                    val name = cursor.getColumnIndexOrThrow("name")
+                    while (cursor.moveToNext()) existing.add(cursor.getString(name))
+                }
+                fun optional(name: String) = if (name in existing) name else "NULL"
+                MIGRATION_4_5.migrate(db) // CREATE IF NOT EXISTS preserves existing drafts.
+                db.execSQL("""
+                    CREATE TABLE game_records_v7 (
+                        sessionId TEXT NOT NULL, ownerUserId TEXT NOT NULL, gameType TEXT NOT NULL,
+                        difficulty TEXT NOT NULL, ageGroup TEXT NOT NULL, score INTEGER NOT NULL,
+                        maxScore INTEGER NOT NULL, correctCount INTEGER NOT NULL, totalCount INTEGER NOT NULL,
+                        accuracyPercent INTEGER NOT NULL, xpEarned INTEGER NOT NULL, coinsEarned INTEGER NOT NULL,
+                        durationSeconds INTEGER NOT NULL, comboPeak INTEGER NOT NULL, playedAt INTEGER NOT NULL,
+                        dayKeyUtc TEXT NOT NULL, syncStatus TEXT NOT NULL, isVerified INTEGER NOT NULL,
+                        recordType TEXT NOT NULL, pendingPayloadJson TEXT, mistakesCount INTEGER, mathSyncPayload TEXT,
+                        PRIMARY KEY(ownerUserId, sessionId)
+                    )
+                """.trimIndent())
+                // Old rows that have no mistake count remain unknown until server reconciliation.
+                val columns = "sessionId, ownerUserId, gameType, difficulty, ageGroup, score, maxScore, " +
+                    "correctCount, totalCount, accuracyPercent, xpEarned, coinsEarned, durationSeconds, " +
+                    "comboPeak, playedAt, dayKeyUtc, syncStatus, isVerified, recordType"
+                db.execSQL("""
+                    INSERT INTO game_records_v7 ($columns, pendingPayloadJson, mistakesCount, mathSyncPayload)
+                    SELECT $columns, ${optional("pendingPayloadJson")}, ${optional("mistakesCount")},
+                           ${optional("mathSyncPayload")} FROM game_records
+                """.trimIndent())
+                db.execSQL("DROP TABLE game_records")
+                db.execSQL("ALTER TABLE game_records_v7 RENAME TO game_records")
+                db.execSQL("CREATE INDEX index_game_records_ownerUserId_dayKeyUtc ON game_records(ownerUserId, dayKeyUtc)")
+                db.execSQL("CREATE INDEX index_game_records_ownerUserId_playedAt ON game_records(ownerUserId, playedAt)")
+            }
+        }
+
+        val MIGRATION_4_7: androidx.room.migration.Migration = unifiedGamesMigration(4)
+        val MIGRATION_5_7: androidx.room.migration.Migration = unifiedGamesMigration(5)
+        val MIGRATION_6_7: androidx.room.migration.Migration = unifiedGamesMigration(6)
+
         fun getDatabase(context: Context): RtiqaDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = INSTANCE ?: Room.databaseBuilder(
@@ -140,7 +189,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
                     RtiqaDatabase::class.java,
                     "rtiqa_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_7, MIGRATION_5_7, MIGRATION_6_7)
                 .addCallback(DatabaseCallback(context))
                 .build()
                 INSTANCE = instance

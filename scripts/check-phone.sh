@@ -30,7 +30,20 @@ failure() {
 trap 'failure "$LINENO"' ERR
 if [[ ! -w /dev/kvm ]]; then sudo chown "$(id -un)" /dev/kvm; fi
 if [[ ! -s "$image_dir/system.img" ]]; then
-    sdkmanager --sdk_root="$ANDROID_HOME" --install "$image"
+    # Retry a truncated SDK archive once, keeping the signed APKs and the
+    # original SDK source. Never retry a license or instrumentation failure.
+    sdk_log="$HOME/sdk-install.log"
+    if ! sdkmanager --sdk_root="$ANDROID_HOME" --install "$image" 2>&1 | tee "$sdk_log"; then
+        if ! grep -Eqi 'Error reading Zip content|Unexpected end of (file|stream)|timed out|Connection reset|HTTP (429|50[0234])' "$sdk_log"; then
+            failure "$LINENO"
+            exit 1
+        fi
+        echo '::notice::Incomplete Android SDK download. Retrying the SDK install once.'
+        retry_dir=$(mktemp -d "$HOME/sdk-retry.XXXXXXXX")
+        sleep 10
+        SDKMANAGER_OPTS="-Duser.home=$retry_dir -Djava.io.tmpdir=$retry_dir" \
+            sdkmanager --sdk_root="$ANDROID_HOME" --install "$image"
+    fi
 fi
 test -s "$image_dir/system.img"
 stage=AVD-create
@@ -76,6 +89,11 @@ adb shell input keyevent 82
 adb install app/build/outputs/apk/staging/app-staging.apk 2>&1 | tee "$RUNNER_TEMP/install.log"
 adb install -t app/build/outputs/apk/androidTest/staging/app-staging-androidTest.apk 2>&1 | tee -a "$RUNNER_TEMP/install.log"
 echo '::notice::App and instrumentation APKs installed'
+stage=memory-instrumentation
+adb shell am instrument -w -e class com.rtiqa.mobile.MemoryGameplaySmokeTest \
+    "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/instrumentation.log"
+grep -Fq 'OK (1 test)' "$RUNNER_TEMP/instrumentation.log"
+echo '::notice::Offline memory gameplay, result and replay passed on Android'
 stage=network
 for i in {1..40}; do
     if adb shell dumpsys connectivity | grep -w VALIDATED >/dev/null; then break; fi

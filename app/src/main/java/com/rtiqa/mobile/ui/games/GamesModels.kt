@@ -96,7 +96,9 @@ data class GameRoundSubmission(
     val comboPeak: Int,
     val isCompletedNormally: Boolean = true,
     val recordType: String = "VERIFIED_ACHIEVEMENT",
-    val items: List<GameItemTelemetry> = emptyList()
+    val items: List<GameItemTelemetry> = emptyList(),
+    // Local account boundary; never serialized in game sync payloads.
+    val expectedOwnerKey: String? = null
 )
 
 data class GameScoreRecord(
@@ -116,7 +118,8 @@ data class GameScoreRecord(
     val timestamp: Long = System.currentTimeMillis(),
     val syncStatus: GameSyncStatus = GameSyncStatus.LOCAL_ONLY,
     val isVerified: Boolean = false,
-    val recordType: String = "TRAINING"
+    val recordType: String = "TRAINING",
+    val mistakesCount: Int? = null
 )
 
 data class GameDomainStats(

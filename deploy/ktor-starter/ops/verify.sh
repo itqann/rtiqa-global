@@ -9,10 +9,10 @@ sql() { pg psql -Xq -v ON_ERROR_STOP=1 -U rtiqa_test -d "$1"; }
 pg createdb -U rtiqa_test foundation
 echo 'CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,email_confirmed_at timestamptz DEFAULT now(),banned_until timestamptz); CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid,not_after timestamptz);' | sql foundation
 release=$(awk 'END {print NR}' ../src/main/resources/db/release.txt)
-[[ "$release" == 14 || "$release" == 15 || "$release" == 16 ]]
+[[ "$release" == 14 || "$release" == 15 || "$release" == 16 || "$release" == 17 ]]
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-if [[ "$release" == 16 ]]; then
+if [[ "$release" == 16 || "$release" == 17 ]]; then
     # Exercise the operator's exact psql plan from the deployed baseline. The
     # synthetic V14 manifest exists only in this disposable, isolated fixture.
     mkdir -p "$work/ops" "$work/src/main/resources/db"
@@ -21,14 +21,14 @@ if [[ "$release" == 16 ]]; then
     head -n 14 ../src/main/resources/db/release.txt > "$work/src/main/resources/db/release.txt"
     python3 "$work/ops/migrate.py" | sql foundation
     pg psql -Xq -v ON_ERROR_STOP=1 -v release=14 -U rtiqa_test -d foundation <verify-local.sql
-    # A late failure must roll back V15 and V16 together, including their grants.
+    # A late failure must roll back all pending game migrations together, including their grants.
     if python3 migrate.py | sed '/^COMMIT;$/i SELECT 1 / 0;' | sql foundation 2>"$work/rollback"; then
         echo 'Expected the simulated late failure to abort the upgrade' >&2
         exit 1
     fi
     grep -Fq 'division by zero' "$work/rollback"
     pg psql -Xq -v ON_ERROR_STOP=1 -v release=14 -U rtiqa_test -d foundation <verify-local.sql
-    echo 'V14 isolation and transaction rollback after both candidate migrations verified.'
+    echo 'V14 isolation and transaction rollback after the full candidate upgrade verified.'
 fi
 python3 migrate.py | sql foundation
 python3 migrate.py | sql foundation

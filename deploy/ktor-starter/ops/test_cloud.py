@@ -508,8 +508,8 @@ class DeployedRuntimeTests(unittest.TestCase):
             check_api.check()
 
 
-class MathReleaseProbeTests(unittest.TestCase):
-    def test_direct_release_requires_math_even_without_an_explicit_flag(self):
+class UnifiedGameReleaseProbeTests(unittest.TestCase):
+    def test_direct_release_requires_both_games_even_without_an_explicit_flag(self):
         with patch.dict(check_api.os.environ, {"GITHUB_WORKFLOW_REF":
                 "itqann/rtiqa-global/.github/workflows/release.yml@refs/heads/main"}):
             self.assertTrue(check_api.official_release())
@@ -517,19 +517,23 @@ class MathReleaseProbeTests(unittest.TestCase):
                 "itqann/rtiqa-global/.github/workflows/android-phone.yml@refs/heads/main"}):
             self.assertFalse(check_api.official_release())
 
-    def test_publication_requires_exact_math_contract_and_authentication(self):
+    def test_publication_requires_exact_combined_contract_and_authentication(self):
         health = json.dumps({"status":"UP","service":"RTIQA Microservice Gateway Engine","database":"UP"}).encode()
         for status in (
                 {"environment":"production"},
                 {"environment":"production","schema_version":"14","game_sync":"DISABLED"},
                 {"environment":"production","schema_version":"16","game_sync":"GAMES"},
+                {"environment":"production","schema_version":"16","game_sync":"MATH_SPEED"},
+                {"environment":"production","schema_version":"17","game_sync":"MATH_SPEED"},
+                {"environment":"production","schema_version":"17","game_sync":"MEMORY_MATRIX"},
+                {"environment":"production","schema_version":"16","game_sync":"MATH_SPEED,MEMORY_MATRIX"},
                 {"environment":"production","schema_version":"15","game_sync":"MATH_SPEED"}):
             with self.subTest(status=status), patch.object(check_api, "probe",
                     side_effect=[b"OK",health,json.dumps(status).encode(),b""]) as probe:
                 with self.assertRaises(SystemExit):
                     check_api.check(expect_math=True)
                 self.assertEqual(probe.call_count,4)
-        status = {"environment":"production","schema_version":"16","game_sync":"MATH_SPEED"}
+        status = {"environment":"production","schema_version":"17","game_sync":"MATH_SPEED,MEMORY_MATRIX"}
         with patch.object(check_api,"probe",
                 side_effect=[b"OK",health,json.dumps(status).encode(),b"",b""]) as probe:
             check_api.check(expect_math=True)

@@ -94,11 +94,7 @@ fun Application.module() {
                 "auth_provider" to authProvider,
                 "db_provider" to dbProvider,
                 "schema_version" to ReleaseSchema.migrations.size.toString(),
-                "game_sync" to when {
-                    ReleaseSchema.mathRelease -> "MATH_SPEED"
-                    ReleaseSchema.gameSync -> "GAMES"
-                    else -> "DISABLED"
-                }
+                "game_sync" to ReleaseSchema.supportedGames.joinToString(",").ifEmpty { "DISABLED" }
             ))
         }
         
@@ -109,9 +105,8 @@ fun Application.module() {
         courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
         userSyncRoutes()
-        // The first official games release exposes only the reviewed math path.
-        gameSyncRoutes(supportedGameTypes = if (ReleaseSchema.mathRelease) setOf("MATH_SPEED")
-            else com.rtiqa.backend.games.GameScoringPolicy.VALID_GAME_TYPES)
+        gameSyncRoutes(available = ReleaseSchema.supportedGames.isNotEmpty(),
+            supportedGameTypes = ReleaseSchema.supportedGames)
         tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
     }
 }

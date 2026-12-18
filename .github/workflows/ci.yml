@@ -72,4 +72,17 @@ jobs:
       - name: Build Ktor and verify integration, migration, isolation and encrypted recovery
         run: |
           bash deploy/ktor-starter/ops/ci-postgres.sh \
-            bash ./gradlew -p deploy/ktor-starter build postgresIntegrationTest --stacktrace
+            bash ./gradlew -p deploy/ktor-starter build installDist postgresIntegrationTest --stacktrace
+
+      - name: Verify the production container offline as the application user
+        run: |
+          set -euo pipefail
+          server=deploy/ktor-starter
+          docker build --network=none -t global-ktor:ci -f "$server/Dockerfile" "$server/build/install/ktor-starter"
+          docker run --rm --network=none --entrypoint sh global-ktor:ci -ec '
+            test "$(id -u)" = 10001
+            test -x ./bin/ktor-starter && test -r certs/postgresql.crt
+            test ! -w certs/postgresql.crt
+            test "$(cat /etc/ssl/certs/ca-certificates.crt certs/supabase-roots.crt | sha256sum)" = "$(sha256sum < certs/postgresql.crt)"
+            keytool -printcert -file certs/supabase-roots.crt | grep -F "Supabase Root 2021 CA"
+          '

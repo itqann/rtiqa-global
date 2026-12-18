@@ -16,6 +16,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,6 +47,16 @@ fun LoginScreen(
     val uiState by viewModel.uiState.collectAsState()
     var confirmation by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Reevaluate on entry and foreground return: no APK rebuild or persistent
+    // local feature flag is needed when the operator finishes configuration.
+    LaunchedEffect(viewModel, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.loadGoogleAvailability()
+        }
+    }
 
     LaunchedEffect(key1 = viewModel) {
         viewModel.uiEvent.collect { event ->
@@ -124,6 +140,16 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "login_submit_button"
                 )
+                if (uiState.googleEnabled) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    GoogleSignInButton(enabled = !uiState.isLoading) {
+                        scope.launch {
+                            viewModel.signInWithGoogle { challenge ->
+                                requestGoogleIdToken(context, challenge)
+                            }
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))

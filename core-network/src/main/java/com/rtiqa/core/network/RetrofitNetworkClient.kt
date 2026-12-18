@@ -56,6 +56,12 @@ object RetrofitNetworkClient {
             .addConverterFactory(MoshiConverterFactory.create(createMoshi())).build()
             .create(com.rtiqa.core.network.api.IdentityApi::class.java)
 
+    fun googleIdentity(client: OkHttpClient): com.rtiqa.core.network.api.GoogleIdentityApi =
+        Retrofit.Builder().baseUrl(DEFAULT_BASE_URL)
+            .client(client.newBuilder().retryOnConnectionFailure(false).build())
+            .addConverterFactory(MoshiConverterFactory.create(createMoshi())).build()
+            .create(com.rtiqa.core.network.api.GoogleIdentityApi::class.java)
+
     @Volatile
     var activeApiService: RtiqaApiService? = null
         private set

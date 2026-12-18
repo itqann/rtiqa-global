@@ -8,6 +8,9 @@ import com.rtiqa.core.database.entity.UserProfileEntity
 import com.rtiqa.core.domain.error.RtiqaError
 import com.rtiqa.core.domain.model.UserProfile
 import com.rtiqa.core.domain.repository.AuthRepositoryContract
+import com.rtiqa.core.domain.repository.GoogleLoginContract
+import com.rtiqa.core.domain.repository.GoogleLoginChallenge
+import com.rtiqa.core.network.session.grantGoogleChallengeDigest
 import com.rtiqa.core.domain.result.RtiqaResult
 import com.rtiqa.core.network.api.*
 import com.rtiqa.core.network.interceptor.RestAuthInterceptor
@@ -30,8 +33,10 @@ class AuthRepositoryImpl(
     private val securityManager: SecurityManager,
     private val sessionStore: RestSessionStoreImpl,
     private val syncMutex: Mutex,
-    private val identity: IdentityApi
-) : AuthRepositoryContract {
+    private val identity: IdentityApi,
+    private val google: GoogleIdentityApi? = null,
+    private val clearGoogleCredentialState: suspend () -> Unit = {}
+) : AuthRepositoryContract, GoogleLoginContract {
     private val changes = MutableStateFlow(0L)
     private val operations = Mutex()
 
@@ -70,6 +75,42 @@ class AuthRepositoryImpl(
         }
     }
 
+    override suspend fun googleAvailable(): Boolean = try {
+        google?.availability()?.let { it.isSuccessful && it.body()?.enabled == true } == true
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+
+    override suspend fun googleChallenge(): RtiqaResult<GoogleLoginChallenge> = safe {
+        operations.withLock {
+            val client = google ?: return@withLock failure(503)
+            val response = client.challenge()
+            val body = response.body()
+            if (!response.isSuccessful || body == null) return@withLock failure(response.code())
+            if (!body.nonce.matches(Regex("[0-9a-f]{64}")) || body.expires_at <= 0 ||
+                !body.web_client_id.matches(Regex("[0-9]+-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com")))
+                return@withLock failure(502)
+            RtiqaResult.Success(GoogleLoginChallenge(body.nonce, body.web_client_id, body.expires_at, changes.value))
+        }
+    }
+
+    override suspend fun loginWithGoogle(idToken: String, challenge: GoogleLoginChallenge): RtiqaResult<UserProfile> = safe {
+        operations.withLock {
+            val client = google ?: return@withLock failure(503)
+            // A password login, logout or rotation during the account picker invalidates the old attempt.
+            if (challenge.sessionRevision != changes.value || !challenge.nonce.matches(Regex("[0-9a-f]{64}")) ||
+                idToken.length !in 64..6144 || idToken.any { it.isWhitespace() || it.isISOControl() })
+                return@withLock failure(401)
+            val response = client.login(GoogleLoginRequestDto(idToken, challenge.nonce))
+            val grant = response.body()
+            if (!response.isSuccessful || grant == null) return@withLock failure(response.code())
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(challenge.nonce.toByteArray(Charsets.US_ASCII))
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            if (grantGoogleChallengeDigest(grant.token) != digest) return@withLock failure(502)
+            // Never install Google credentials as app credentials: the same validated Supabase grant,
+            // encrypted store, cache cleanup, tenant isolation and refresh path are reused.
+            persist(grant, null, challenge.sessionRevision)
+        }
+    }
+
     // A successful signup is a pending mailbox confirmation, never a local session.
     override suspend fun register(name: String, email: String, pass: String): RtiqaResult<Unit> = safe {
         val response = apiService.register(RegisterRequestDto(name.trim(), email.trim(), pass))
@@ -101,7 +142,7 @@ class AuthRepositoryImpl(
         if (response.code() == 204) RtiqaResult.Success(Unit) else failure(response.code())
     }
 
-    private suspend fun persist(grant: AuthResponseDto, previousSid: String?): RtiqaResult<UserProfile> {
+    private suspend fun persist(grant: AuthResponseDto, previousSid: String?, expectedRevision: Long? = null): RtiqaResult<UserProfile> {
         val user = grant.user ?: return failure(502)
         val sid = grantSessionId(grant.token, user.id) ?: return failure(502)
         val refresh = grant.refresh_token
@@ -110,6 +151,7 @@ class AuthRepositoryImpl(
         val entity = UserProfileEntity(id = user.id, name = user.name, email = user.email,
             levelXp = user.totalXp, streakDays = user.streakCount)
         return syncMutex.withLock {
+            if (expectedRevision != null && changes.value != expectedRevision) return@withLock failure(401)
             if (previousSid != null && (previousSid != sessionStore.getSessionId() || sid != previousSid ||
                     user.id != securityManager.getEncryptedString(KEY_USER_ID))) {
                 if (previousSid == sessionStore.getSessionId()) clearLocalSession()
@@ -238,7 +280,12 @@ class AuthRepositoryImpl(
                 val result = if (everywhere) identity.logoutEverywhere() else identity.logout()
                 if (result.isSuccessful) RtiqaResult.Success(Unit) else failure(result.code())
             } finally {
-                withContext(NonCancellable) { syncMutex.withLock { clearLocalSession() } }
+                withContext(NonCancellable) {
+                    syncMutex.withLock { clearLocalSession() }
+                    // Provider picker state is independent of the encrypted app session.
+                    // A provider failure must never prevent local sign-out.
+                    try { clearGoogleCredentialState() } catch (_: Exception) { }
+                }
             }
         }
     }

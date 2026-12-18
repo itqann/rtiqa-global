@@ -153,7 +153,12 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
             ),
             pendingSyncCount = snapshot.pendingSyncCount,
             isAuthenticated = snapshot.isAuthenticated,
-            lastSubmissionResult = lastResult,
+            lastSubmissionResult = lastResult?.let { result ->
+                if (result.record.gameType == GameType.MEMORY_MATRIX) {
+                    snapshot.recentRecords.firstOrNull { it.sessionId == result.record.sessionId }
+                        ?.let { result.copy(record = it) }
+                } else result
+            },
             isSyncing = isSyncing,
             lastSyncFailed = lastSyncFailed,
             ownerKey = snapshot.ownerKey

@@ -981,15 +981,22 @@ fun RtiqaApp(
                         )
                     }
                     com.rtiqa.mobile.ui.games.GameType.MEMORY_MATRIX -> {
-                        com.rtiqa.mobile.ui.games.MemoryGameScreen(
-                            difficulty = difficulty,
-                            ageGroup = ageGroup,
-                            isArabic = isArabic,
-                            submissionResult = gamesUiState.lastSubmissionResult,
-                            onBack = onExitGame,
-                            onSubmitRound = onSubmitRound,
-                            ownerKey = gamesUiState.ownerKey
-                        )
+                        val owner = gamesUiState.ownerKey
+                        if (owner == null) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                                androidx.compose.material3.CircularProgressIndicator()
+                            }
+                        } else {
+                            com.rtiqa.mobile.ui.games.MemoryGameScreen(
+                                difficulty = difficulty,
+                                ageGroup = ageGroup,
+                                isArabic = isArabic,
+                                submissionResult = gamesUiState.lastSubmissionResult,
+                                onBack = onExitGame,
+                                onSubmitRound = onSubmitRound,
+                                ownerKey = owner
+                            )
+                        }
                     }
                     com.rtiqa.mobile.ui.games.GameType.LOGIC_PUZZLE -> {
                         com.rtiqa.mobile.ui.games.LogicGameScreen(

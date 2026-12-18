@@ -222,7 +222,7 @@ fun GameVerifiedResultCard(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = if (rec.correctCount > 0) {
+                                    text = if (if (gameType == GameType.MEMORY_MATRIX) rec.correctCount == rec.totalCount else rec.correctCount > 0) {
                                         if (isArabic) "اكتملت الجولة بنجاح!" else "Round Completed!"
                                     } else {
                                         if (isArabic) "انتهت الجولة" else "Round Ended"
@@ -280,6 +280,9 @@ fun GameVerifiedResultCard(
                                 if (!rec.isVerified) Text(
                                     if (rec.syncStatus == GameSyncStatus.SYNCED || rec.recordType == "TRAINING") {
                                         if (isArabic) "نتيجة تدريبية؛ ليست إنجازًا معتمدًا." else "Practice result; not a verified achievement."
+                                    } else if (rec.syncStatus == GameSyncStatus.LOCAL_ONLY) {
+                                        if (isArabic) "مكافأة محلية للضيف، غير معتمدة من الخادم."
+                                        else "Local guest reward; not validated by the server."
                                     } else {
                                         if (isArabic) "المكافأة محلية وتقديرية حتى اعتماد الخادم."
                                         else "Local estimated rewards until server validation."

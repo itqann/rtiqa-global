@@ -443,6 +443,50 @@ class GamesCloudSyncIntegrationTest {
         assertEquals(0, syncDao.items.size) // Deleted only AFTER successful reconciliation!
     }
 
+    @Test
+    fun `memory recovery retains exact attempts across enqueue failure and account switch`() = runBlocking {
+        val api = object : StubRtiqaApiService() {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto): Response<NetworkGameSyncBatchResponseDto> {
+                throw IOException("Offline")
+            }
+        }
+        val manager = OfflineSyncManager(
+            apiService = api, courseDao = NoopCourseDao(), syncDao = syncDao,
+            syncMutex = Mutex(), sessionStore = sessionStore, securityManager = securityManager
+        )
+        val repo = GameProgressRepository(db.gameRecordDao(), manager, api) { 1_770_000_000_000L }
+        var round = MemoryRoundState.create(GameDifficulty.EASY, AgeGroup.KIDS).start()
+        val wrong = round.deck.indices.first { round.deck[it].pairId != round.deck[0].pairId }
+        round = round.tap(0).advance(1000).tap(wrong).advance(700)
+        for (pair in round.deck.indices.groupBy { round.deck[it].pairId }.values) {
+            round = round.tap(pair[0]).advance(1000).tap(pair[1])
+        }
+        val sub = round.submission("user_a")
+        // Refuse enqueue if the active account changed after the round was created.
+        securityManager.userId = "user_b"
+        sessionStore.switch("user_b", "sess_b", "jwt_b")
+        val saved = repo.submitCompletedRound("user_a", true, sub)
+        assertEquals(GameSyncStatus.QUEUED_PENDING_INSERT, saved.record.syncStatus)
+        assertTrue(syncDao.items.isEmpty())
+        assertTrue(repo.observeRecentRecords("user_b").first().isEmpty())
+        val stored = checkNotNull(db.gameRecordDao().getRecord(sub.sessionId, "user_a")?.pendingPayloadJson)
+        val json = org.json.JSONObject(stored)
+        assertEquals(1, json.getInt("mistakesCount"))
+        assertEquals(5, json.getJSONArray("items").length())
+
+        securityManager.userId = "user_a"
+        sessionStore.switch("user_a", "sess_a", "jwt_a")
+        assertTrue(repo.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        assertEquals(1, org.json.JSONObject(syncDao.items.single().payloadJson).getInt("mistakesCount"))
+        assertEquals(5, org.json.JSONObject(syncDao.items.single().payloadJson).getJSONArray("items").length())
+        // Recovering again must not create a second queued action or reward the round again.
+        assertTrue(repo.syncWithServer("user_a") is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        assertTrue(!repo.submitCompletedRound("user_a", true, sub).isNewlyRecorded)
+        assertEquals(1, repo.observeTotalCompletedCount("user_a").first())
+    }
+
     private class InMemorySyncDao : SyncDao {
         val items = mutableListOf<SyncQueueEntity>()
         override fun getAllPendingSyncItems(userId: String, sessionId: String): Flow<List<SyncQueueEntity>> =

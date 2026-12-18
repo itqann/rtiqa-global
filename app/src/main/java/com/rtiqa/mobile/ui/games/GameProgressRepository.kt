@@ -65,6 +65,7 @@ class GameProgressRepository(
         isAuthenticated: Boolean,
         submission: GameRoundSubmission
     ): GameSubmissionResult {
+        require(submission.expectedOwnerKey == null || submission.expectedOwnerKey == ownerUserId)
         val now = currentTimeMillisProvider()
         val dayKey = currentUtcDayKey(now)
         val todayXp = gameRecordDao.getTodayXp(ownerUserId, dayKey)

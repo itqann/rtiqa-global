@@ -442,7 +442,9 @@ object GameScoringPolicy {
             )
         }
 
-        val effectiveAttempts = total + mistakes
+        val effectiveAttempts = if (item.gameType == "MEMORY_MATRIX") {
+            (correct + mistakes).coerceAtLeast(1)
+        } else total + mistakes
         val accuracyRatio = correct.toDouble() / effectiveAttempts.toDouble()
         val accuracyPercent = floor(accuracyRatio * 100.0 + 0.5).toInt().coerceIn(0, 100)
 

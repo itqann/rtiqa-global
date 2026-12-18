@@ -52,7 +52,9 @@ object GameScoringEngine {
         }
 
         // Accuracy reflects both correct answers and penalty for wasted guesses/mistakes (e.g. memory flips).
-        val effectiveAttempts = (total + mistakes).coerceAtLeast(total)
+        val effectiveAttempts = if (submission.gameType == GameType.MEMORY_MATRIX) {
+            (correct + mistakes).coerceAtLeast(1)
+        } else (total + mistakes).coerceAtLeast(total)
         val accuracyRatio = (correct.toFloat() / effectiveAttempts.toFloat()).coerceIn(0f, 1f)
         val accuracyPercent = (accuracyRatio * 100f).roundToInt().coerceIn(0, 100)
 

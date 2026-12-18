@@ -1,9 +1,9 @@
 package com.rtiqa.backend.games
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 
 class MemoryRoundVerificationTest {
     private fun attempt(a: Int, x: String, b: Int, y: String, correct: Boolean) =
@@ -49,6 +49,12 @@ class MemoryRoundVerificationTest {
             assertEquals(0, result.coinsEarned)
             assertTrue(result.xpEarned <= 5)
         }
+    }
+
+    @Test fun partialPracticeAccuracyCountsAttemptsNotUnseenPairs() {
+        val partial = valid().copy(correctCount = 1, mistakesCount = 1, comboPeak = 1,
+            recordType = "TRAINING", items = valid().items.take(2))
+        assertEquals(50, GameScoringPolicy.evaluate(partial, 0, 0).accuracyPercent)
     }
 
     @Test fun olderClientsRemainUsableAsTraining() {

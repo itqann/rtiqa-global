@@ -53,6 +53,13 @@ class MemoryRoundEngineTest {
         assertEquals(state, MemoryRoundState.restore(state.snapshot()))
     }
 
+    @Test fun partialPracticeAccuracyCountsAttemptsNotUnseenPairs() {
+        val submission = GameRoundSubmission("partial-memory", GameType.MEMORY_MATRIX,
+            GameDifficulty.EASY, AgeGroup.KIDS, 1, 4, 1, 30, 1,
+            isCompletedNormally = false, recordType = "TRAINING")
+        assertEquals(50, GameScoringEngine.evaluate(submission, 0, 0).accuracyPercent)
+    }
+
     @Test fun timeLimitEndsAsPracticeWithoutFabricatingMatches() {
         val state = MemoryRoundState.create(GameDifficulty.EXPERT, AgeGroup.TEENS_ADULTS).start()
             .advance(MemoryRoundState.MAX_DURATION_MS)

@@ -58,5 +58,6 @@ if __name__ == "__main__":
     if Path(__file__).resolve().parents[3].joinpath("core-network/api-origin.txt").read_text().strip() != ORIGIN:
         raise SystemExit("STOP unapproved mobile endpoint")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--expect-math", action="store_true")
+    parser.add_argument("--expect-games", "--expect-math", dest="expect_math", action="store_true",
+                        help="Verify the combined V17 math and memory contract before rollout")
     check(parser.parse_args().expect_math or official_release())

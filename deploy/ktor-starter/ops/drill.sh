@@ -13,6 +13,12 @@ export GNUPGHOME
 GNUPGHOME=$(mktemp -d)
 trap 'gpgconf --kill gpg-agent; rm -rf -- "$GNUPGHOME"' EXIT
 gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'CI <restore@example.invalid>' rsa2048 encr 1d
+if [[ "$db" == foundation ]]; then
+    fingerprint=$(gpg --batch --with-colons --fingerprint restore@example.invalid | awk -F: '/^fpr:/{print $10; exit}')
+    [[ "$fingerprint" =~ ^[[:xdigit:]]{40}$ ]]
+    RTIQA_DRILL_RECIPIENT="$fingerprint" python3 -B ../../../scripts/test-release-signing.py \
+        SigningGatesTest.test_owner_backup_roundtrip_on_disposable_fixture
+fi
 snapshot="$GNUPGHOME/mobile.gpg"
 pg pg_dump -U "$user" -Fc --schema=mobile --no-owner -d "$db" |
     gpg --batch --encrypt --recipient restore@example.invalid --output "$snapshot"

@@ -54,6 +54,7 @@ DECLARE
     v_diminished boolean := false;
     v_is_verified boolean := COALESCE(p_is_verified, false);
     v_record_type text := CASE WHEN COALESCE(p_is_verified, false) AND p_record_type = 'VERIFIED_ACHIEVEMENT' THEN 'VERIFIED_ACHIEVEMENT' ELSE 'TRAINING' END;
+    v_expected_memory_pairs integer;
     v_effective_attempts integer;
     v_accuracy_ratio numeric;
     v_completion_ratio numeric;
@@ -106,8 +107,15 @@ BEGIN
     END IF;
 
     IF p_game_type = 'MEMORY_MATRIX' THEN
-        IF p_total_count <> CASE p_difficulty WHEN 'EASY' THEN 4 WHEN 'MEDIUM' THEN 6
-                                WHEN 'HARD' THEN 8 ELSE 10 END
+        -- PL/pgSQL reads IF conditions up to THEN. Resolve the CASE expression
+        -- separately so its internal THEN tokens cannot terminate the condition.
+        v_expected_memory_pairs := CASE p_difficulty
+            WHEN 'EASY' THEN 4
+            WHEN 'MEDIUM' THEN 6
+            WHEN 'HARD' THEN 8
+            ELSE 10
+        END;
+        IF p_total_count <> v_expected_memory_pairs
            OR (v_is_verified AND p_correct_count <> p_total_count) THEN
             RAISE EXCEPTION 'Invalid memory round shape' USING ERRCODE = '22023';
         END IF;

@@ -72,6 +72,11 @@ tasks.register<Test>("postgresIntegrationTest") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("postgres-integration") }
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showCauses = true
+    }
     shouldRunAfter(tasks.test)
     // A real database must be checked on every invocation, even if sources are unchanged.
     outputs.upToDateWhen { false }

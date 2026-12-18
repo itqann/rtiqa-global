@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.flowOf
 interface AuthRepositoryContract {
     fun observeUserSession(): Flow<UserProfile?>
     suspend fun login(email: String, pass: String): RtiqaResult<UserProfile>
-    suspend fun register(name: String, email: String, pass: String): RtiqaResult<UserProfile>
+    suspend fun register(name: String, email: String, pass: String): RtiqaResult<Unit>
     suspend fun logout(): RtiqaResult<Unit>
     suspend fun getCurrentUserId(): String?
     suspend fun resetPassword(email: String): RtiqaResult<Unit>

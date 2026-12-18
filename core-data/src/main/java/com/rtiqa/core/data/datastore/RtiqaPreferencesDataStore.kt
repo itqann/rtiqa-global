@@ -91,6 +91,11 @@ open class RtiqaPreferencesDataStore(
 
     open suspend fun setActiveUserId(userId: String?) {
         dataStore.edit { preferences ->
+            if (userId == null || preferences[KEY_ACTIVE_USER_ID] != userId) {
+                preferences.remove(KEY_ACTIVE_SCHOOL_ID)
+                preferences.remove(KEY_LAST_SYNC_TIMESTAMP)
+                preferences.remove(KEY_GAME_AGE_GROUP)
+            }
             if (userId != null) {
                 preferences[KEY_ACTIVE_USER_ID] = userId
             } else {

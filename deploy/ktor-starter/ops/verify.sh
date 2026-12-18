@@ -10,7 +10,9 @@ pg createdb -U rtiqa_test foundation
 echo 'CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,email_confirmed_at timestamptz DEFAULT now(),banned_until timestamptz); CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid,not_after timestamptz);' | sql foundation
 python3 migrate.py | sql foundation
 python3 migrate.py | sql foundation
-sql foundation <verify-local.sql
+release=$(awk 'END {print NR}' ../src/main/resources/db/release.txt)
+[[ "$release" == 14 || "$release" == 15 ]]
+pg psql -Xq -v ON_ERROR_STOP=1 -v release="$release" -U rtiqa_test -d foundation <verify-local.sql
 errors=$(mktemp)
 trap 'rm -f "$errors"' EXIT
 if python3 migrate.py | sed 's/initial_schema/tampered_schema/g' | sql foundation 2>"$errors"; then

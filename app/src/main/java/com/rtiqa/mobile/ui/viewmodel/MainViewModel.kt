@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = RtiqaDatabase.getDatabase(application)
@@ -37,11 +39,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Ensure RetrofitNetworkClient.activeApiService is initialized early for all consumers
         diContainer.apiService
         viewModelScope.launch {
-            diContainer.authRepository.observeUserSession().collectLatest { sessionUser ->
-                if (sessionUser != null) {
+            diContainer.authRepository.observeUserSession().map { it?.id }.distinctUntilChanged().collectLatest { userId ->
+                if (userId != null) {
                     refreshRemoteProfile()
                 } else {
-                    userRepository.clearAuthenticatedProfiles()
+                    diContainer.globalSyncMutex.withLock {
+                        if (diContainer.authRepository.getCurrentUserId() == null) userRepository.clearAuthenticatedProfiles()
+                    }
                 }
             }
         }
@@ -126,33 +130,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val activeId = diContainer.authRepository.getCurrentUserId() ?: return@launch
+                val sid = diContainer.restSessionStore.getSessionId() ?: return@launch
                 val response = diContainer.apiService.getUserProfile()
                 if (response.isSuccessful) {
                     val netUser = response.body() ?: return@launch
                     if (netUser.id != activeId) return@launch
-                    val existing = diContainer.database.userProfileDao().getUserProfile().firstOrNull()
-                    diContainer.database.userProfileDao().insertOrUpdateProfile(
-                        UserProfileEntity(
-                            id = netUser.id,
+                    diContainer.globalSyncMutex.withLock {
+                        if (sid != diContainer.restSessionStore.getSessionId() ||
+                            activeId != diContainer.authRepository.getCurrentUserId()) return@withLock
+                        val existing = diContainer.database.userProfileDao().getUserProfile().firstOrNull()?.takeIf { it.id == activeId }
+                        diContainer.database.userProfileDao().insertOrUpdateProfile(
+                            UserProfileEntity(
+                                id = netUser.id,
+                                name = netUser.name,
+                                email = netUser.email,
+                                avatarUrl = existing?.avatarUrl,
+                                levelXp = netUser.totalXp,
+                                streakDays = netUser.streakCount,
+                                isAdmin = existing?.isAdmin ?: false,
+                                isOfflineModeEnabled = existing?.isOfflineModeEnabled ?: false,
+                                schoolId = existing?.schoolId
+                            )
+                        )
+                        userRepository.syncAuthoritativeProfile(
+                            userId = netUser.id,
                             name = netUser.name,
                             email = netUser.email,
-                            avatarUrl = existing?.avatarUrl,
-                            levelXp = netUser.totalXp,
-                            streakDays = netUser.streakCount,
-                            isAdmin = existing?.isAdmin ?: false,
-                            isOfflineModeEnabled = existing?.isOfflineModeEnabled ?: false,
-                            schoolId = existing?.schoolId
+                            totalXp = netUser.totalXp,
+                            totalCoins = netUser.coins,
+                            streakDays = netUser.streakCount
                         )
-                    )
-                    userRepository.syncAuthoritativeProfile(
-                        userId = netUser.id,
-                        name = netUser.name,
-                        email = netUser.email,
-                        totalXp = netUser.totalXp,
-                        totalCoins = netUser.coins,
-                        streakDays = netUser.streakCount
-                    )
+                    }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 // Keep cached Room profile when offline
             }
@@ -210,15 +221,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (xp <= 0 && coins <= 0) return
         viewModelScope.launch {
             val activeId = diContainer.authRepository.getCurrentUserId()
-            if (activeId != null && xp > 0) {
-                val existing = diContainer.database.userProfileDao().getUserProfile().firstOrNull()
-                if (existing != null && existing.id == activeId) {
-                    diContainer.database.userProfileDao().insertOrUpdateProfile(
-                        existing.copy(levelXp = existing.levelXp + xp)
-                    )
+            diContainer.globalSyncMutex.withLock {
+                if (activeId != diContainer.authRepository.getCurrentUserId()) return@withLock
+                if (activeId != null && xp > 0) {
+                    val existing = diContainer.database.userProfileDao().getUserProfile().firstOrNull()
+                    if (existing != null && existing.id == activeId) {
+                        diContainer.database.userProfileDao().insertOrUpdateProfile(
+                            existing.copy(levelXp = existing.levelXp + xp)
+                        )
+                    }
                 }
+                userRepository.addRewards(xp, coins)
             }
-            userRepository.addRewards(xp, coins)
         }
     }
 }

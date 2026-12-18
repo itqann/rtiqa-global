@@ -48,6 +48,7 @@ android {
     }
     create("staging") {
       initWith(getByName("debug"))
+      isDebuggable = false
       applicationIdSuffix = ".staging"
       versionNameSuffix = "-staging"
       matchingFallbacks.add("debug")

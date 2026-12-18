@@ -2,53 +2,42 @@ package com.rtiqa.feature.auth
 
 import androidx.lifecycle.viewModelScope
 import com.rtiqa.core.domain.result.RtiqaResult
-import com.rtiqa.core.domain.usecase.ObserveUserSessionUseCase
 import com.rtiqa.core.domain.usecase.RegisterUseCase
 import com.rtiqa.core.ui.base.BaseViewModel
 import com.rtiqa.core.ui.base.ViewUiAction
 import com.rtiqa.core.ui.base.ViewUiEvent
 import com.rtiqa.core.ui.base.ViewUiState
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 data class RegisterUiState(
+    val awaitingConfirmation: Boolean = false,
     val name: String = "",
     val email: String = "",
     val password: String = "",
     val isLoading: Boolean = false,
     val errorMessage: String? = null
-) : ViewUiState
+) : ViewUiState {
+    override fun toString() = "RegisterUiState(redacted)"
+}
 
 sealed interface RegisterUiAction : ViewUiAction {
     data class NameChanged(val name: String) : RegisterUiAction
     data class EmailChanged(val email: String) : RegisterUiAction
-    data class PasswordChanged(val password: String) : RegisterUiAction
+    data class PasswordChanged(val password: String) : RegisterUiAction {
+        override fun toString() = "PasswordChanged(redacted)"
+    }
     object SubmitRegister : RegisterUiAction
     object ClearError : RegisterUiAction
 }
 
-sealed interface RegisterUiEvent : ViewUiEvent {
-    object NavigateToHome : RegisterUiEvent
-    data class ShowMessage(val message: String) : RegisterUiEvent
-}
+sealed interface RegisterUiEvent : ViewUiEvent
 
 class RegisterViewModel(
-    private val registerUseCase: RegisterUseCase,
-    private val observeUserSessionUseCase: ObserveUserSessionUseCase
+    private val registerUseCase: RegisterUseCase
 ) : BaseViewModel<RegisterUiState, RegisterUiAction, RegisterUiEvent>(RegisterUiState()) {
 
-    init {
-        observeUserSessionUseCase()
-            .onEach { profile ->
-                if (profile != null) {
-                    sendEvent(RegisterUiEvent.NavigateToHome)
-                }
-            }
-            .launchIn(viewModelScope)
-    }
-
     override fun onAction(action: RegisterUiAction) {
+        if (currentState.isLoading) return
         when (action) {
             is RegisterUiAction.NameChanged -> setState { copy(name = action.name, errorMessage = null) }
             is RegisterUiAction.EmailChanged -> setState { copy(email = action.email, errorMessage = null) }
@@ -65,14 +54,11 @@ class RegisterViewModel(
         viewModelScope.launch {
             when (val result = registerUseCase(currentState.name, currentState.email, currentState.password)) {
                 is RtiqaResult.Success -> {
-                    setState { copy(isLoading = false) }
-                    sendEvent(RegisterUiEvent.ShowMessage("تم إنشاء الحساب بنجاح! أهلاً بك، ${result.data.name}!"))
-                    sendEvent(RegisterUiEvent.NavigateToHome)
+                    setState { copy(isLoading = false, password = "", awaitingConfirmation = true) }
                 }
                 is RtiqaResult.Error -> {
                     val msg = result.error.message
                     setState { copy(isLoading = false, errorMessage = msg) }
-                    sendEvent(RegisterUiEvent.ShowMessage(msg))
                 }
                 is RtiqaResult.Loading -> {
                     setState { copy(isLoading = true) }

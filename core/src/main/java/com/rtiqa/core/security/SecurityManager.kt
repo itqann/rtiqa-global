@@ -12,6 +12,9 @@ interface SecurityManager {
     fun putEncryptedString(key: String, value: String)
     fun getEncryptedString(key: String, defaultValue: String? = null): String?
     fun removeKey(key: String)
+    fun replaceEncrypted(values: Map<String, String?>) {
+        values.forEach { (key, value) -> if (value == null) removeKey(key) else putEncryptedString(key, value) }
+    }
     fun clearAll()
 }
 
@@ -42,6 +45,14 @@ class EncryptedSecurityManager(context: Context) : SecurityManager {
 
     override fun removeKey(key: String) {
         sharedPreferences.edit().remove(key).apply()
+    }
+
+    override fun replaceEncrypted(values: Map<String, String?>) {
+        val editor = sharedPreferences.edit()
+        values.forEach { (key, value) ->
+            if (value == null) editor.remove(key) else editor.putString(key, value)
+        }
+        check(editor.commit()) { "Encrypted session storage unavailable" }
     }
 
     override fun clearAll() {

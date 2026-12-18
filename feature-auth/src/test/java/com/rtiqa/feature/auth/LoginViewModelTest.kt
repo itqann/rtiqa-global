@@ -4,7 +4,6 @@ import com.rtiqa.core.domain.model.UserProfile
 import com.rtiqa.core.domain.repository.AuthRepositoryContract
 import com.rtiqa.core.domain.result.RtiqaResult
 import com.rtiqa.core.domain.usecase.LoginUseCase
-import com.rtiqa.core.domain.usecase.ObserveUserSessionUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -35,11 +34,8 @@ class LoginViewModelTest {
             return RtiqaResult.Success(user)
         }
 
-        override suspend fun register(name: String, email: String, pass: String): RtiqaResult<UserProfile> {
-            val user = UserProfile("u2", name, email, null, 0, 0, false, false)
-            session.value = user
-            return RtiqaResult.Success(user)
-        }
+        override suspend fun register(name: String, email: String, pass: String): RtiqaResult<Unit> =
+            RtiqaResult.Success(Unit)
 
         override suspend fun logout(): RtiqaResult<Unit> {
             session.value = null
@@ -49,6 +45,19 @@ class LoginViewModelTest {
         override suspend fun getCurrentUserId(): String? = session.value?.id
 
         override suspend fun resetPassword(email: String): RtiqaResult<Unit> = RtiqaResult.Success(Unit)
+    }
+
+    @Test fun successfulSignupClearsPasswordAndWaitsForConfirmation() = runTest {
+        val repo = FakeAuthRepository()
+        val vm = RegisterViewModel(com.rtiqa.core.domain.usecase.RegisterUseCase(repo))
+        vm.onAction(RegisterUiAction.NameChanged("Alex"))
+        vm.onAction(RegisterUiAction.EmailChanged("alex@example.invalid"))
+        vm.onAction(RegisterUiAction.PasswordChanged("Password-1234"))
+        vm.onAction(RegisterUiAction.SubmitRegister)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(true, vm.currentState.awaitingConfirmation)
+        assertEquals("", vm.currentState.password)
+        assertEquals(null, repo.getCurrentUserId())
     }
 
     @Before
@@ -64,7 +73,7 @@ class LoginViewModelTest {
     @Test
     fun loginAction_updatesEmailAndPasswordState() {
         val repo = FakeAuthRepository()
-        val viewModel = LoginViewModel(LoginUseCase(repo), ObserveUserSessionUseCase(repo))
+        val viewModel = LoginViewModel(LoginUseCase(repo))
 
         viewModel.onAction(LoginUiAction.EmailChanged("alex@rtiqa.com"))
         viewModel.onAction(LoginUiAction.PasswordChanged("password123"))
@@ -76,14 +85,15 @@ class LoginViewModelTest {
     @Test
     fun submitLogin_success_triggersUserSession() = runTest {
         val repo = FakeAuthRepository()
-        val viewModel = LoginViewModel(LoginUseCase(repo), ObserveUserSessionUseCase(repo))
+        val viewModel = LoginViewModel(LoginUseCase(repo))
 
         viewModel.onAction(LoginUiAction.EmailChanged("alex@rtiqa.com"))
         viewModel.onAction(LoginUiAction.PasswordChanged("password123"))
         viewModel.onAction(LoginUiAction.SubmitLogin)
 
         testDispatcher.scheduler.advanceUntilIdle()
-
+        assertEquals("u1", repo.getCurrentUserId())
+        assertEquals("", viewModel.currentState.password)
         assertEquals("alex@rtiqa.com", viewModel.currentState.email)
     }
 }

@@ -4,13 +4,19 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
-// Never send credentials to an unverified platform domain.
-val apiOrigin = providers.gradleProperty("RTIQA_API_ORIGIN")
-    .orElse(providers.environmentVariable("RTIQA_API_ORIGIN"))
-    .orNull?.removeSuffix("/") ?: "https://unconfigured.invalid"
-require(Regex("https://[a-zA-Z0-9.-]+").matches(apiOrigin) && URI(apiOrigin).host != null) {
-    "RTIQA_API_ORIGIN must be an HTTPS origin without credentials, paths or query parameters"
+// One reviewed Cloud Run service for every client, including the isolated phone build.
+val apiOrigin = providers.fileContents(layout.projectDirectory.file("api-origin.txt")).asText.get().trim()
+val endpoint = URI(apiOrigin)
+require(endpoint.scheme == "https" && endpoint.host != null && apiOrigin == "https://${endpoint.host}" &&
+    endpoint.host == "rtiqa-ktor-api-34871623051.asia-south1.run.app") {
+    "Expected the verified Global Android service origin"
 }
+listOf(providers.gradleProperty("RTIQA_API_ORIGIN"), providers.environmentVariable("RTIQA_API_ORIGIN"))
+    .forEach { configured ->
+        require(configured.orNull?.removeSuffix("/")?.let { it == apiOrigin } ?: true) {
+            "RTIQA_API_ORIGIN conflicts with the verified Cloud Run service"
+        }
+    }
 android {
     buildFeatures { buildConfig = true }
     namespace = "com.rtiqa.core.network"
@@ -39,10 +45,4 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-}
-
-// A missing deployment URL must never produce a distributable release.
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
-    val configured = apiOrigin != "https://unconfigured.invalid"
-    doFirst { check(configured) { "Set RTIQA_API_ORIGIN to the verified Ktor HTTPS origin" } }
 }

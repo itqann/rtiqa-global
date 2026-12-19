@@ -4,6 +4,9 @@ import com.rtiqa.core.database.dao.CourseDao
 import com.rtiqa.core.database.dao.SyncDao
 import com.rtiqa.core.database.entity.CourseEntity
 import com.rtiqa.core.database.entity.SyncQueueEntity
+import com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto
+import com.rtiqa.core.network.api.NetworkGameSyncBatchResponseDto
+import com.rtiqa.core.network.api.NetworkGameSyncedSessionResultDto
 import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.core.network.api.NetworkSyncPayloadDto
 import com.rtiqa.core.network.api.NetworkSyncResponseDto
@@ -282,5 +285,98 @@ class OfflineSyncManagerIsolationTest {
         assertEquals(0, count)
         // Verify no queries were executed for "legacy_user" or "legacy_session"
         assertTrue(syncDao.items.none { it.ownerUserId == "legacy_user" || it.ownerSessionId == "legacy_session" })
+    }
+
+    @Test
+    fun `game rounds sync globally without orgId, keep queue on network drop, and reconcile on retry`() = runTest {
+        var shouldDropNetwork = true
+        val sentBatches = mutableListOf<NetworkGameSyncBatchRequestDto>()
+        val api = object : RtiqaApiService by FakeRtiqaApiService() {
+            override suspend fun syncGameRecords(request: NetworkGameSyncBatchRequestDto, session: com.rtiqa.core.network.api.GameSyncSession): retrofit2.Response<NetworkGameSyncBatchResponseDto> {
+                if (shouldDropNetwork) throw java.io.IOException("Offline")
+                sentBatches.add(request)
+                return retrofit2.Response.success(
+                    NetworkGameSyncBatchResponseDto(
+                        success = true,
+                        results = request.rounds.map { r ->
+                            NetworkGameSyncedSessionResultDto(
+                                sessionId = r.sessionId,
+                                gameType = r.gameType,
+                                difficulty = r.difficulty,
+                                ageGroup = r.ageGroup,
+                                newlyRecorded = true,
+                                score = 777,
+                                maxScore = 1000,
+                                correctCount = r.correctCount,
+                                totalCount = r.totalCount,
+                                mistakesCount = r.mistakesCount,
+                                durationSeconds = r.durationSeconds,
+                                comboPeak = r.comboPeak,
+                                accuracyPercent = 88,
+                                xpEarned = 110,
+                                coinsEarned = 8,
+                                capReachedToday = false,
+                                diminishedRewardApplied = false,
+                                dayKeyUtc = "2026-12-17",
+                                playedAt = r.playedAt ?: 1000L
+                            )
+                        },
+                        totalXp = 510,
+                        totalCoins = 28,
+                        todayGameXp = 110,
+                        syncedAt = 2000L
+                    )
+                )
+            }
+        }
+
+        val sessionNoOrg = object : RestSessionStore {
+            override fun saveSession(token: String, organizationId: String?) {}
+            override fun getSessionToken() = "jwt_global_user"
+            override fun getActiveOrganizationId(): String? = null
+            override fun updateActiveOrganizationId(organizationId: String?) {}
+            override fun generateAndSaveSessionId() = "sess_global_1"
+            override fun getSessionId() = "sess_global_1"
+            override fun clearSession() {}
+        }
+        val security = object : SecurityManager {
+            override fun putEncryptedString(key: String, value: String) {}
+            override fun getEncryptedString(key: String, defaultValue: String?) = if (key == "user_id") "global_user_1" else defaultValue
+            override fun removeKey(key: String) {}
+            override fun clearAll() {}
+        }
+
+        var uploadTriggered = 0
+        val reconciledOwners = mutableListOf<String>()
+        val manager = OfflineSyncManager(
+            apiService = api,
+            courseDao = com.rtiqa.core.data.repository.FakeCourseDao(),
+            syncDao = syncDao,
+            syncMutex = Mutex(),
+            sessionStore = sessionNoOrg,
+            securityManager = security,
+            scheduleUpload = { uploadTriggered++ }
+        )
+        manager.setGameSyncReconciler { owner, _ -> reconciledOwners.add(owner) }
+
+        val gamePayload = """
+            {"sessionId":"game-off-1","gameType":"MATH_SPEED","difficulty":"MEDIUM","ageGroup":"JUNIORS","correctCount":7,"totalCount":8,"mistakesCount":1,"durationSeconds":29,"comboPeak":5,"playedAt":1000}
+        """.trimIndent()
+        assertTrue(manager.enqueueOfflineAction("GAME_SESSION_RECORD", gamePayload) is RtiqaResult.Success)
+        assertEquals(1, uploadTriggered)
+        assertEquals(1, syncDao.items.size)
+
+        // Attempt 1 while disconnected: must retain item in queue and NOT call reconciler
+        assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Error)
+        assertEquals(1, syncDao.items.size)
+        assertTrue(reconciledOwners.isEmpty())
+
+        // Reconnect: attempt 2 succeeds, drains queue, and triggers reconciler
+        shouldDropNetwork = false
+        assertTrue(manager.syncPendingItemsNow() is RtiqaResult.Success)
+        assertEquals(1, sentBatches.size)
+        assertEquals("game-off-1", sentBatches[0].rounds[0].sessionId)
+        assertTrue(syncDao.items.isEmpty())
+        assertEquals(listOf("global_user_1"), reconciledOwners)
     }
 }

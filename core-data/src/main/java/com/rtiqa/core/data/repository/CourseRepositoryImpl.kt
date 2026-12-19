@@ -48,7 +48,7 @@ class CourseRepositoryImpl(
                 isDownloaded = existing?.isDownloaded ?: false,
                 progressPercent = dto.progressPercent,
                 isEnrolled = existing?.isEnrolled ?: false,
-                isBookmarked = existing?.isBookmarked ?: false,
+                isBookmarked = dto.isBookmarked,
                 schoolId = existing?.schoolId
             )
         }
@@ -500,7 +500,23 @@ class CourseRepositoryImpl(
     override suspend fun toggleBookmark(courseId: String, isBookmarked: Boolean): RtiqaResult<Unit> {
         return try {
             courseDao.updateBookmarkStatus(courseId, isBookmarked)
+            val service = apiService
+            if (service != null) {
+                try {
+                    val response = service.toggleCourseBookmark(courseId)
+                    if (response.isSuccessful) {
+                        val serverBookmarked = response.body()?.isBookmarked ?: isBookmarked
+                        courseDao.updateBookmarkStatus(courseId, serverBookmarked)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    // Offline fallback preserves local Room bookmark toggle
+                }
+            }
             RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.DatabaseError("Failed to update bookmark", e))
         }

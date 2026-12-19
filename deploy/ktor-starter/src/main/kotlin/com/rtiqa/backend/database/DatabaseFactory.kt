@@ -11,7 +11,13 @@ import java.sql.Connection
 import java.util.UUID
 import com.rtiqa.backend.config.GlobalProject
 
-data class SessionProfile(val organizationId: String?, val name: String, val streak: Int, val xp: Int)
+data class SessionProfile(val organizationId: String?, val name: String, val streak: Int, val xp: Int, val coins: Int = 0)
+
+internal fun HikariConfig.configureProductionTls() {
+    // Keep the private roots with pgJDBC. Its default LibPQFactory validates the chain.
+    addDataSourceProperty("sslmode", "verify-full")
+    addDataSourceProperty("sslrootcert", "/app/certs/postgresql.crt")
+}
 
 object DatabaseFactory {
     private val logger = LoggerFactory.getLogger(DatabaseFactory::class.java)
@@ -42,10 +48,7 @@ object DatabaseFactory {
             addDataSourceProperty("prepareThreshold", "0")
             addDataSourceProperty("connectTimeout", "5")
             addDataSourceProperty("socketTimeout", "15")
-            if (GlobalProject.production) {
-                addDataSourceProperty("sslmode", "verify-full")
-                addDataSourceProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory")
-            }
+            if (GlobalProject.production) configureProductionTls()
             // Let Netty bind PORT while the startup probe waits for PostgreSQL.
             initializationFailTimeout = -1
             validate()
@@ -118,18 +121,7 @@ object DatabaseFactory {
     }
 
     suspend fun checkHealth(): Boolean = try {
-        scoped(null) { conn ->
-            conn.createStatement().use { statement ->
-                statement.executeQuery(
-                    """SELECT current_user='rtiqa_runtime' AND NOT rolsuper AND NOT rolbypassrls
-                       AND NOT has_schema_privilege(current_user,'mobile','CREATE')
-                       AND (SELECT count(*) FROM mobile.schema_history WHERE version BETWEEN 1 AND 14)=14
-                       AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace
-                          AND relkind IN ('r','p') AND NOT relrowsecurity)
-                       FROM pg_roles WHERE rolname=current_user"""
-                ).use { it.next() && it.getBoolean(1) }
-            }
-        }
+        scoped(null) { conn -> ReleaseSchema.ready(conn) }
     } catch (e: Exception) {
         logger.error("Database readiness failure: ${e.javaClass.simpleName}")
         false
@@ -157,9 +149,9 @@ object DatabaseFactory {
                        AND m.status='ACTIVE' AND o.status='ACTIVE'
                        ORDER BY m.created_at, m.organization_id LIMIT 1"""
                 ).use { if (it.next()) it.getString(1) else null }
-                stmt.executeQuery("SELECT name,streak_days,level_xp FROM profiles WHERE id=actor()").use {
+                stmt.executeQuery("SELECT name,streak_days,level_xp,${ReleaseSchema.profileCoins} FROM profiles WHERE id=actor()").use {
                     check(it.next())
-                    SessionProfile(organization, it.getString(1), it.getInt(2), it.getInt(3))
+                    SessionProfile(organization, it.getString(1), it.getInt(2), it.getInt(3), it.getInt(4))
                 }
             }
         }

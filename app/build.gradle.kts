@@ -10,6 +10,7 @@ plugins {
 
 android {
   namespace = "com.rtiqa.mobile"
+  if (providers.gradleProperty("phoneTest").orNull == "true") testBuildType = "staging"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
@@ -48,6 +49,7 @@ android {
     }
     create("staging") {
       initWith(getByName("debug"))
+      isDebuggable = false
       applicationIdSuffix = ".staging"
       versionNameSuffix = "-staging"
       matchingFallbacks.add("debug")
@@ -139,6 +141,10 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
+  // The empty Compose test activity exists only in the opt-in isolated phone build.
+  if (providers.gradleProperty("phoneTest").orNull == "true") {
+    add("stagingImplementation", libs.androidx.compose.ui.test.manifest)
+  }
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)

@@ -34,10 +34,10 @@ class RecoveryTest {
         val config = SupabaseConfig("https://example.invalid","local")
         var used = false
         val provider = object : SupabaseAuthClient(config) {
-            override suspend fun completeRecovery(request: Recovery): Boolean {
-                if (used || request.code != "12345678") return false
+            override suspend fun recover(request: Recovery): Result<Unit> {
+                if (used || request.code != "12345678") return Result.failure(AuthFailure(AuthIssue.INVALID))
                 used = true
-                return true
+                return Result.success(Unit)
             }
         }
         application {
@@ -45,7 +45,7 @@ class RecoveryTest {
             configureSecurity(config)
             routing { authRoutes(provider) }
         }
-        suspend fun send(code: String, password: String = "valid-test-password") =
+        suspend fun send(code: String, password: String = "valid-test-password1") =
             client.post("/api/v1/auth/recover/complete") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"email":"test@example.invalid","code":"$code","password":"$password"}""")

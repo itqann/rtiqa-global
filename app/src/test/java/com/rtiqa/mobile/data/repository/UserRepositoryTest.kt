@@ -38,6 +38,7 @@ class UserRepositoryTest {
 
     @Test
     fun rtiqaEduEmail_alone_doesNotMakeUserAdmin() = runTest {
+        fakeAuthDataSource.currentUserId = "user_1"
         val profile = userRepository.createUser(
             id = "user_1",
             name = "Test User",
@@ -48,6 +49,7 @@ class UserRepositoryTest {
 
     @Test
     fun irtiqahqEmail_alone_doesNotMakeUserAdmin() = runTest {
+        fakeAuthDataSource.currentUserId = "user_2"
         val profile = userRepository.createUser(
             id = "user_2",
             name = "Test User",
@@ -58,6 +60,7 @@ class UserRepositoryTest {
 
     @Test
     fun normalEmail_isNonAdmin_whenNoTrustedAdminRoleExists() = runTest {
+        fakeAuthDataSource.currentUserId = "user_3"
         val entity = UserProfileEntity(
             id = "user_3",
             name = "Standard Student",
@@ -80,6 +83,7 @@ class UserRepositoryTest {
 
     @Test
     fun fetchUserProfileFromFirestore_preservesTrustedAdminStatus_whenTrue() = runTest {
+        fakeAuthDataSource.currentUserId = "admin_user"
         val cloudProfile = CoreUserProfile(
             id = "admin_user",
             name = "Real Admin",
@@ -94,6 +98,7 @@ class UserRepositoryTest {
 
     @Test
     fun fetchUserProfileFromFirestore_preservesTrustedAdminStatus_whenFalse() = runTest {
+        fakeAuthDataSource.currentUserId = "regular_user"
         val cloudProfile = CoreUserProfile(
             id = "regular_user",
             name = "Regular Staff",
@@ -106,8 +111,40 @@ class UserRepositoryTest {
         assertFalse("Non-admin status from cloud must be preserved even if email ends with @rtiqa.edu", result?.isAdmin == true)
     }
 
+    @Test fun guestAndDifferentAccountCannotReadStaleProfileOrUseAnUnrelatedResponse() = runTest {
+        fakeAuthDataSource.currentUserId = "a"
+        userRepository.createUser("a", "Member", "private@example.invalid")
+        fakeAuthDataSource.currentUserId = "b"
+        val other = userRepository.userProfile.first()
+        assertEquals("b", other.id)
+        assertEquals("", other.email)
+        fakeSyncDataSource.cloudProfileToReturn = CoreUserProfile(
+            id = "a", name = "Member", email = "private@example.invalid", isAdmin = true
+        )
+        assertEquals(null, userRepository.fetchUserProfileFromFirestore("b"))
+        assertEquals(null, userRepository.fetchUserProfileFromFirestore("a"))
+        fakeAuthDataSource.currentUserId = null
+        assertEquals("", userRepository.userProfile.first().name)
+        userRepository.addRewards(1, 0)
+        assertEquals("", userRepository.userProfile.first().id)
+        assertEquals(1, userRepository.userProfile.first().xp)
+    }
+
+    @Test fun leavingAnAccountRemovesItsProfileWithoutDeletingTheGuest() = runTest {
+        fakeAuthDataSource.currentUserId = "account"
+        userRepository.createUser("account", "Member", "member@example.invalid")
+        fakeAuthDataSource.currentUserId = null
+        userRepository.clearAuthenticatedProfiles()
+        assertEquals("", userRepository.userProfile.first().id)
+        assertEquals("", userRepository.userProfile.first().email)
+        userRepository.createUser("", "Guest", "")
+        userRepository.clearAuthenticatedProfiles()
+        assertEquals("Guest", userRepository.userProfile.first().name)
+    }
+
     @Test
     fun userProfile_localPath_emitsLocalProfile() = runTest {
+        fakeAuthDataSource.currentUserId = "local_123"
         val entity = UserProfileEntity(
             id = "local_123",
             name = "Local User",
@@ -169,6 +206,11 @@ class UserRepositoryTest {
         override suspend fun updateLanguage(id: String, lang: String) {}
         override suspend fun updateTheme(id: String, isDark: Boolean) {}
         override suspend fun updateOfflineAutoSync(id: String, enabled: Boolean) {}
+        override suspend fun setAuthoritativeRewards(id: String, totalXp: Int, totalCoins: Int): Int = 0
+        override suspend fun deleteOtherProfiles(keepId: String) {
+            if (state.value?.id != keepId) state.value = null
+        }
+        override suspend fun clearProfiles() { state.value = null }
     }
 
     private class FakeAuthRemoteDataSource : AuthRemoteDataSource {

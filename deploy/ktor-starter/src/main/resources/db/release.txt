@@ -1,0 +1,17 @@
+V1__initial_schema.sql
+V2__gradebook_foundation.sql
+V3__class_teacher_assignments.sql
+V4__global_user_sync_and_child_protection.sql
+V5__global_tournaments_and_competitions.sql
+V6__tournament_lifecycle_stages_teams_and_appeals.sql
+V7__comprehensive_curriculum_and_interactive_learning.sql
+V8__integrity_and_locales.sql
+V9__runtime_boundary.sql
+V10__localized_catalog.sql
+V11__session_and_safeguarding.sql
+V12__catalog_languages.sql
+V13__privacy_and_usage.sql
+V14__learning_progress.sql
+V15__games_server_sync_and_rls.sql
+V16__math_round_scoring.sql
+V17__unified_game_scoring.sql

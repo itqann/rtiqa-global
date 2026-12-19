@@ -6,6 +6,7 @@ import com.rtiqa.core.domain.model.UserProfile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -26,7 +27,7 @@ class UserRepositoryImplTest {
 
     @Test
     fun getUserProfile_returnsDomainModel() = runTest {
-        val repository = UserRepositoryImpl(FakeUserProfileDao())
+        val repository = UserRepositoryImpl(FakeUserProfileDao(), { "u1" }, Mutex())
         val user = repository.getUserProfile().first()
 
         assertNotNull(user)
@@ -34,10 +35,26 @@ class UserRepositoryImplTest {
         assertEquals(100, user?.levelXp)
     }
 
+    @Test fun unauthenticatedAndCrossAccountAccessIsRejected() = runTest {
+        val dao = FakeUserProfileDao()
+        var owner: String? = null
+        val repository = UserRepositoryImpl(dao, { owner }, Mutex())
+        assertEquals(null, repository.getUserProfile().first())
+        owner = "u2"
+        assertEquals(null, repository.getUserProfile().first())
+        assertEquals(true, repository.addXp(10).isError())
+        owner = "u1"
+        val account = requireNotNull(repository.getUserProfile().first())
+        assertEquals(true, repository.updateUserProfile(account.copy(isAdmin = true)).isError())
+        assertEquals(true, repository.updateUserProfile(account.copy(email = "other@example.invalid")).isError())
+        assertEquals(true, repository.updateUserProfile(account.copy(id = "u2")).isError())
+        assertEquals(account, repository.getUserProfile().first())
+    }
+
     @Test
     fun addXp_incrementsUserXp() = runTest {
         val dao = FakeUserProfileDao()
-        val repository = UserRepositoryImpl(dao)
+        val repository = UserRepositoryImpl(dao, { "u1" }, Mutex())
 
         repository.addXp(50)
 
@@ -48,7 +65,7 @@ class UserRepositoryImplTest {
     @Test
     fun incrementStreak_incrementsStreakDays() = runTest {
         val dao = FakeUserProfileDao()
-        val repository = UserRepositoryImpl(dao)
+        val repository = UserRepositoryImpl(dao, { "u1" }, Mutex())
 
         repository.incrementStreak()
 

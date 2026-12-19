@@ -55,6 +55,15 @@ class AppDiContainer(val context: Context) {
     companion object {
         const val REST_AUTH_ENABLED = true
         private val sharedSyncMutex = Mutex()
+
+        @Volatile
+        private var INSTANCE: AppDiContainer? = null
+
+        fun getInstance(context: Context): AppDiContainer {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: AppDiContainer(context.applicationContext).also { INSTANCE = it }
+            }
+        }
     }
 
     val globalSyncMutex: Mutex get() = sharedSyncMutex
@@ -70,7 +79,7 @@ class AppDiContainer(val context: Context) {
         RtiqaPreferencesDataStore(context)
     }
 
-    val restSessionStore: RestSessionStore by lazy {
+    val restSessionStore: RestSessionStoreImpl by lazy {
         RestSessionStoreImpl(coreDiContainer.securityManager)
     }
 
@@ -96,10 +105,7 @@ class AppDiContainer(val context: Context) {
     }
 
     val authRemoteDataSource: AuthRemoteDataSource by lazy {
-        NodeAuthDataSourceImpl(
-            restApiContract = restNetworkClient.api,
-            sessionStore = restSessionStore
-        )
+        NodeAuthDataSourceImpl(authRepository)
     }
 
     val remoteSyncDataSource: RemoteSyncDataSource by lazy {
@@ -117,8 +123,12 @@ class AppDiContainer(val context: Context) {
             preferences = preferencesDataStore,
             scheduleUpload = {
                 com.rtiqa.core.data.worker.OfflineSyncWorker.triggerImmediateSync(context.applicationContext)
-            }
-        )
+            },
+            userProfileDao = database.userProfileDao(),
+            allowedGames = setOf("MATH_SPEED", "MEMORY_MATRIX")
+        ).also { manager ->
+            manager.setGameSyncReconciler(context.applicationContext as? com.rtiqa.core.data.sync.GameSyncReconciler)
+        }
     }
 
     val offlineSyncContract: OfflineSyncContract by lazy {
@@ -129,12 +139,20 @@ class AppDiContainer(val context: Context) {
 
     val authRepository: AuthRepositoryImpl by lazy {
         AuthRepositoryImpl(
+            identity = RetrofitNetworkClient.identity(okHttpClient),
+            google = RetrofitNetworkClient.googleIdentity(okHttpClient),
+            clearGoogleCredentialState = {
+                kotlinx.coroutines.withTimeoutOrNull(3000L) {
+                    androidx.credentials.CredentialManager.create(context.applicationContext)
+                        .clearCredentialState(androidx.credentials.ClearCredentialStateRequest())
+                }
+                Unit
+            },
             database = database,
             apiService = apiService,
             userProfileDao = database.userProfileDao(),
             preferencesDataStore = preferencesDataStore,
             securityManager = coreDiContainer.securityManager,
-            authRemoteDataSource = authRemoteDataSource,
             sessionStore = restSessionStore,
             syncMutex = globalSyncMutex
         )
@@ -165,6 +183,8 @@ class AppDiContainer(val context: Context) {
 
     val userRepository: UserRepositoryContract by lazy {
         UserRepositoryImpl(
+            currentUserId = authRepository::getCurrentUserId,
+            syncMutex = globalSyncMutex,
             userProfileDao = database.userProfileDao(),
             remoteSyncDataSource = remoteSyncDataSource
         )

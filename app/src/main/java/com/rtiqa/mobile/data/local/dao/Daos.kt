@@ -94,7 +94,7 @@ interface UserProfileDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveUserProfile(profile: UserProfileEntity)
 
-    @Query("UPDATE user_profile SET xp = xp + :xpGained, coins = coins + :coinsGained WHERE id = :id OR :id = ''")
+    @Query("UPDATE user_profile SET xp = xp + :xpGained, coins = coins + :coinsGained WHERE id = :id")
     suspend fun addRewards(id: String, xpGained: Int, coinsGained: Int)
 
     @Query("UPDATE user_profile SET language = :lang WHERE id = :id OR :id = ''")
@@ -105,6 +105,15 @@ interface UserProfileDao {
 
     @Query("UPDATE user_profile SET isOfflineAutoSyncEnabled = :enabled WHERE id = :id OR :id = ''")
     suspend fun updateOfflineAutoSync(id: String, enabled: Boolean)
+
+    @Query("UPDATE user_profile SET xp = :totalXp, coins = :totalCoins, level = CASE WHEN (:totalXp / 100) < 1 THEN 1 ELSE (:totalXp / 100) END WHERE id = :id")
+    suspend fun setAuthoritativeRewards(id: String, totalXp: Int, totalCoins: Int): Int
+
+    @Query("DELETE FROM user_profile WHERE id != :keepId")
+    suspend fun deleteOtherProfiles(keepId: String)
+
+    @Query("DELETE FROM user_profile")
+    suspend fun clearProfiles()
 }
 
 @Dao
@@ -121,3 +130,123 @@ interface SyncQueueDao {
     @Query("DELETE FROM sync_queue WHERE status = 'SYNCED'")
     suspend fun clearSyncedItems()
 }
+
+data class GameBestScoreRow(
+    val gameType: String,
+    val bestScore: Int,
+    val gamesCount: Int
+)
+
+@androidx.room.Dao
+interface GameRecordDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRecordIfAbsent(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity): Long
+
+    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId ORDER BY playedAt DESC LIMIT :limit")
+    fun observeRecentRecords(ownerUserId: String, limit: Int = 25): Flow<List<com.rtiqa.mobile.data.local.entity.GameRecordEntity>>
+
+    @Query("SELECT COALESCE(SUM(xpEarned), 0) FROM game_records WHERE ownerUserId = :ownerUserId AND dayKeyUtc = :dayKeyUtc")
+    fun observeTodayXp(ownerUserId: String, dayKeyUtc: String): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(xpEarned), 0) FROM game_records WHERE ownerUserId = :ownerUserId AND dayKeyUtc = :dayKeyUtc")
+    suspend fun getTodayXp(ownerUserId: String, dayKeyUtc: String): Int
+
+    @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId AND gameType = :gameType AND dayKeyUtc = :dayKeyUtc")
+    suspend fun getTodayGameCount(ownerUserId: String, gameType: String, dayKeyUtc: String): Int
+
+    // Practice belongs in the played count but never consumes a full-reward slot.
+    @Query("""
+        SELECT COUNT(*) FROM game_records
+        WHERE ownerUserId = :ownerUserId AND gameType = :gameType AND dayKeyUtc = :dayKeyUtc
+          AND (gameType NOT IN ('MEMORY_MATRIX', 'MATH_SPEED') OR
+               (recordType = 'VERIFIED_ACHIEVEMENT' AND (syncStatus != 'SYNCED' OR isVerified = 1)))
+    """)
+    suspend fun getTodayRewardRoundCount(ownerUserId: String, gameType: String, dayKeyUtc: String): Int
+
+    @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId")
+    fun observeTotalCompletedCount(ownerUserId: String): Flow<Int>
+
+    @Query("SELECT gameType, COALESCE(MAX(score), 0) AS bestScore, COUNT(*) AS gamesCount FROM game_records WHERE ownerUserId = :ownerUserId GROUP BY gameType")
+    fun observeStatsByGame(ownerUserId: String): Flow<List<GameBestScoreRow>>
+
+    @Query("SELECT DISTINCT dayKeyUtc FROM game_records WHERE ownerUserId = :ownerUserId ORDER BY dayKeyUtc DESC LIMIT 30")
+    fun observeActiveDaysDesc(ownerUserId: String): Flow<List<String>>
+
+    @Query("SELECT * FROM game_records WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId LIMIT 1")
+    suspend fun getRecord(sessionId: String, ownerUserId: String): com.rtiqa.mobile.data.local.entity.GameRecordEntity?
+
+    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId AND sessionId = :sessionId")
+    fun observeRecord(ownerUserId: String, sessionId: String): Flow<com.rtiqa.mobile.data.local.entity.GameRecordEntity?>
+
+    @Query("UPDATE game_records SET syncStatus = :status WHERE ownerUserId = :ownerUserId AND sessionId = :sessionId AND syncStatus != 'SYNCED'")
+    suspend fun updateSyncStatus(ownerUserId: String, sessionId: String, status: String)
+
+    @Query("SELECT COUNT(*) FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus IN ('QUEUED_FOR_SYNC', 'QUEUED_PENDING_INSERT')")
+    fun observePendingSyncCount(ownerUserId: String): Flow<Int>
+
+    @Query("SELECT sessionId FROM game_records WHERE ownerUserId = :ownerUserId AND syncStatus IN ('QUEUED_FOR_SYNC', 'QUEUED_PENDING_INSERT')")
+    suspend fun getQueuedSessionIds(ownerUserId: String): List<String>
+
+    @Query("SELECT * FROM game_records WHERE ownerUserId = :ownerUserId AND (syncStatus = 'QUEUED_PENDING_INSERT' OR (syncStatus = 'QUEUED_FOR_SYNC' AND (pendingPayloadJson IS NOT NULL OR mathSyncPayload IS NOT NULL))) ORDER BY playedAt ASC")
+    suspend fun getPendingInsertRecords(ownerUserId: String): List<com.rtiqa.mobile.data.local.entity.GameRecordEntity>
+
+    @Query(
+        """
+        UPDATE game_records
+        SET score = :score,
+            maxScore = :maxScore,
+            difficulty = COALESCE(:difficulty, difficulty),
+            ageGroup = COALESCE(:ageGroup, ageGroup),
+            mistakesCount = COALESCE(:mistakesCount, mistakesCount),
+            correctCount = COALESCE(:correctCount, correctCount),
+            totalCount = COALESCE(:totalCount, totalCount),
+            durationSeconds = COALESCE(:durationSeconds, durationSeconds),
+            comboPeak = COALESCE(:comboPeak, comboPeak),
+            accuracyPercent = :accuracyPercent,
+            xpEarned = :xpEarned,
+            coinsEarned = :coinsEarned,
+            playedAt = :playedAt,
+            dayKeyUtc = :dayKeyUtc,
+            isVerified = :isVerified,
+            recordType = :recordType,
+            pendingPayloadJson = NULL,
+            mathSyncPayload = NULL,
+            syncStatus = 'SYNCED'
+        WHERE sessionId = :sessionId AND ownerUserId = :ownerUserId AND gameType = :gameType
+        """
+    )
+    suspend fun applyServerVerifiedResult(
+        sessionId: String,
+        ownerUserId: String,
+        gameType: String,
+        score: Int,
+        maxScore: Int,
+        accuracyPercent: Int,
+        xpEarned: Int,
+        coinsEarned: Int,
+        playedAt: Long,
+        dayKeyUtc: String,
+        isVerified: Boolean = true,
+        recordType: String = "VERIFIED_ACHIEVEMENT",
+        correctCount: Int? = null,
+        totalCount: Int? = null,
+        durationSeconds: Int? = null,
+        comboPeak: Int? = null,
+        mistakesCount: Int? = null,
+        difficulty: String? = null,
+        ageGroup: String? = null
+    ): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity)
+
+    @androidx.room.Transaction
+    suspend fun mergeHistoryRecord(record: com.rtiqa.mobile.data.local.entity.GameRecordEntity) {
+        val current = getRecord(record.sessionId, record.ownerUserId)
+        if (current == null || current.syncStatus == "SYNCED") upsertRecord(record)
+    }
+
+    @Query("DELETE FROM game_records WHERE ownerUserId = :ownerUserId")
+    suspend fun clearRecordsForUser(ownerUserId: String)
+}
+

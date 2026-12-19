@@ -29,7 +29,7 @@ open class OfflineSyncWorker(
     override suspend fun doWork(): Result {
         RtiqaLog.i(tag, "Executing background offline synchronization task...")
 
-        val container = AppDiContainer(applicationContext)
+        val container = AppDiContainer.getInstance(applicationContext)
         return when (val result = container.offlineSyncManager.syncPendingItemsNow()) {
             is RtiqaResult.Success -> Result.success()
             is RtiqaResult.Error -> {

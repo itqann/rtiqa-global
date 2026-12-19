@@ -27,9 +27,16 @@ data class Course(
     val isOfflineDownloadable: Boolean = true
 ) {
     /**
+     * Normalizes progressPercent across both 0..1 (local) and 0..100 (backend API) scales into 0f..1f.
+     */
+    fun normalizedProgress(): Float =
+        if (progressPercent > 1.0f) (progressPercent / 100f).coerceIn(0f, 1f)
+        else progressPercent.coerceIn(0f, 1f)
+
+    /**
      * Business rule: Checks whether the course is 100% completed.
      */
-    fun isFullyCompleted(): Boolean = progressPercent >= 1.0f
+    fun isFullyCompleted(): Boolean = normalizedProgress() >= 1.0f
 
     /**
      * Business rule: Returns formatted display string for estimated duration.

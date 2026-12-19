@@ -17,7 +17,11 @@ fun Route.userSyncRoutes(repository: UserSyncRepository = UserSyncRepository()) 
                 ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
                 ?: return@get call.respond(HttpStatusCode.Unauthorized)
             val profile = DatabaseFactory.scoped(id) { repository.getUserProfile(it, id) }
-            if (profile == null) call.respond(HttpStatusCode.NotFound) else call.respond(profile)
+            val display = call.principal<JWTPrincipal>()?.payload?.getClaim("user_metadata")?.asMap()
+                ?.get("display_name") as? String
+            call.response.headers.append("Cache-Control", "no-store")
+            if (profile == null) call.respond(HttpStatusCode.NotFound)
+            else call.respond(profile.copy(name = display?.takeIf { com.rtiqa.backend.auth.validName(it) } ?: profile.name))
         }
         post("/api/v1/user/requests/{action}") {
             val action = call.parameters["action"]

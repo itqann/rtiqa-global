@@ -63,7 +63,7 @@ class PasswordResetRouteTest {
     @Test
     fun `Non-existent user email returns 200 OK without leaking user presence`() = testApplication {
         val clientAuth = FakePasswordResetAuthClient {
-            Result.failure(Exception("User not found"))
+            Result.failure(AuthFailure(AuthIssue.DUPLICATE))
         }
         setupApp(clientAuth)
 
@@ -127,7 +127,7 @@ class PasswordResetRouteTest {
     @Test
     fun `Supabase rate limit returns 429 Too Many Requests`() = testApplication {
         val clientAuth = FakePasswordResetAuthClient {
-            Result.failure(Exception("over_email_send_rate_limit: rate limit exceeded"))
+            Result.failure(AuthFailure(AuthIssue.THROTTLED))
         }
         setupApp(clientAuth)
 
@@ -138,7 +138,7 @@ class PasswordResetRouteTest {
 
         assertEquals(HttpStatusCode.TooManyRequests, response.status)
         val bodyText = response.bodyAsText()
-        assertTrue(bodyText.contains("Too many requests"))
+        assertTrue(bodyText.contains("Too many requests", ignoreCase = true))
     }
 
     @Test

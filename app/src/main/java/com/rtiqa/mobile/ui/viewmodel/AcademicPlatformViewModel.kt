@@ -73,7 +73,7 @@ sealed interface AcademicPlatformUiAction {
 
 class AcademicPlatformViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val container = AppDiContainer(application)
+    private val container = AppDiContainer.getInstance(application)
     private val useCases = container.domainUseCasesContainer
 
     private val _uiState = MutableStateFlow(AcademicPlatformUiState())

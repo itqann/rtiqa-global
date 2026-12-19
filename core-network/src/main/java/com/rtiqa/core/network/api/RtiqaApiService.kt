@@ -8,6 +8,13 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Tag
+
+/** Local OkHttp metadata. Never put the session ID into a URL, header or body. */
+class GameSyncSession(val id: String) {
+    init { require(id.isNotBlank()) }
+    override fun toString() = "GameSyncSession(redacted)"
+}
 
 data class NetworkUserDto(
     val id: String,
@@ -15,25 +22,28 @@ data class NetworkUserDto(
     val name: String,
     val streakCount: Int,
     val totalXp: Int,
+    val coins: Int = 0,
     val childSafety: NetworkChildSafetyDto? = null
 )
 
 data class LoginRequestDto(
     val email: String,
-    val passwordHash: String
-)
+    @param:com.squareup.moshi.Json(name = "password") val passwordHash: String
+) { override fun toString() = "Credentials(redacted)" }
 
 data class RegisterRequestDto(
     val name: String,
     val email: String,
-    val passwordHash: String
-)
+    @param:com.squareup.moshi.Json(name = "password") val passwordHash: String
+) { override fun toString() = "Credentials(redacted)" }
 
 data class AuthResponseDto(
-    val token: String,
-    val user: NetworkUserDto,
-    val organization_id: String? = null
-)
+    val token: String = "",
+    val user: NetworkUserDto? = null,
+    val organization_id: String? = null,
+    val refresh_token: String? = null,
+    val confirmationRequired: Boolean = false
+) { override fun toString() = "AuthResponseDto(redacted)" }
 
 data class NetworkCourseDto(
     val id: String,
@@ -346,6 +356,18 @@ interface RtiqaApiService {
     suspend fun getLearningResume(
         @Path("courseId") courseId: String
     ): Response<NetworkLearningResumeDto>
+
+    @POST("api/v1/games/records/sync")
+    suspend fun syncGameRecords(
+        @Body request: NetworkGameSyncBatchRequestDto,
+        @Tag session: GameSyncSession
+    ): Response<NetworkGameSyncBatchResponseDto>
+
+    @GET("api/v1/games/records")
+    suspend fun getGameRecords(
+        @Tag session: GameSyncSession,
+        @Query("limit") limit: Int = 50
+    ): Response<NetworkGameHistoryResponseDto>
 }
 
 data class NetworkChildSafetyDto(
@@ -506,5 +528,100 @@ data class NetworkTeamRegistrationResponseDto(
     val message: String
 )
 
+data class NetworkGameItemTelemetryDto(
+    val itemId: String = "",
+    val selectedAnswer: String = "",
+    val isCorrect: Boolean = false,
+    val responseTimeMs: Long = 0L
+)
 
+data class NetworkGameSessionSyncItemDto(
+    val sessionId: String,
+    val gameType: String,
+    val difficulty: String,
+    val ageGroup: String = "JUNIORS",
+    val correctCount: Int,
+    val totalCount: Int,
+    val mistakesCount: Int = 0,
+    val durationSeconds: Int,
+    val comboPeak: Int = 0,
+    val playedAt: Long? = null,
+    val recordType: String = "VERIFIED_ACHIEVEMENT",
+    val items: List<NetworkGameItemTelemetryDto> = emptyList()
+)
 
+data class NetworkGameSyncBatchRequestDto(
+    val rounds: List<NetworkGameSessionSyncItemDto> = emptyList()
+)
+
+data class NetworkGameSyncedSessionResultDto(
+    val sessionId: String,
+    val gameType: String,
+    val difficulty: String,
+    val ageGroup: String,
+    val newlyRecorded: Boolean,
+    val score: Int,
+    val maxScore: Int,
+    val correctCount: Int,
+    val totalCount: Int,
+    val mistakesCount: Int,
+    val durationSeconds: Int,
+    val comboPeak: Int,
+    val accuracyPercent: Int,
+    val xpEarned: Int,
+    val coinsEarned: Int,
+    val capReachedToday: Boolean,
+    val diminishedRewardApplied: Boolean,
+    val dayKeyUtc: String,
+    val playedAt: Long,
+    val isVerified: Boolean = true,
+    val recordType: String = "VERIFIED_ACHIEVEMENT"
+)
+
+data class NetworkGameSyncBatchResponseDto(
+    val success: Boolean,
+    val results: List<NetworkGameSyncedSessionResultDto>,
+    val totalXp: Int,
+    val totalCoins: Int,
+    val todayGameXp: Int,
+    val dailyXpCap: Int = 600,
+    val syncedAt: Long
+)
+
+data class NetworkGameBestScoreSummaryDto(
+    val gameType: String,
+    val bestScore: Int,
+    val gamesPlayed: Int
+)
+
+data class NetworkGameHistoryRecordDto(
+    val sessionId: String,
+    val gameType: String,
+    val difficulty: String,
+    val ageGroup: String,
+    val score: Int,
+    val maxScore: Int,
+    val correctCount: Int,
+    val totalCount: Int,
+    val mistakesCount: Int,
+    val accuracyPercent: Int,
+    val xpEarned: Int,
+    val coinsEarned: Int,
+    val durationSeconds: Int,
+    val comboPeak: Int,
+    val playedAt: Long,
+    val dayKeyUtc: String,
+    val isVerified: Boolean = true,
+    val recordType: String = "VERIFIED_ACHIEVEMENT"
+)
+
+data class NetworkGameHistoryResponseDto(
+    val totalXp: Int,
+    val totalCoins: Int,
+    val todayGameXp: Int,
+    val dailyXpCap: Int = 600,
+    val totalRounds: Int,
+    val streakDays: Int,
+    val statsByGame: List<NetworkGameBestScoreSummaryDto>,
+    val records: List<NetworkGameHistoryRecordDto>
+)

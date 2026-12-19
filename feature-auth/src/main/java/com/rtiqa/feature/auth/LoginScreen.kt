@@ -16,6 +16,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -29,6 +35,8 @@ import com.rtiqa.feature.auth.R
 @Composable
 fun LoginScreen(
     viewModel: LoginViewModel,
+    resend: suspend (String) -> com.rtiqa.core.domain.result.RtiqaResult<Unit>,
+    confirm: suspend (String, String) -> com.rtiqa.core.domain.result.RtiqaResult<Unit>,
     onNavigateToHome: () -> Unit,
     onNavigateToRegister: () -> Unit,
     onNavigateToForgotPassword: () -> Unit,
@@ -37,8 +45,18 @@ fun LoginScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    var confirmation by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
-    var isPasswordVisible by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Reevaluate on entry and foreground return: no APK rebuild or persistent
+    // local feature flag is needed when the operator finishes configuration.
+    LaunchedEffect(viewModel, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.loadGoogleAvailability()
+        }
+    }
 
     LaunchedEffect(key1 = viewModel) {
         viewModel.uiEvent.collect { event ->
@@ -61,9 +79,13 @@ fun LoginScreen(
         }
     ) { innerPadding ->
         AuthScreenLayout(innerPadding = innerPadding) {
+            if (confirmation) {
+                EmailConfirmation(uiState.email.trim(), resend, confirm) { confirmation = false }
+                return@AuthScreenLayout
+            }
             AuthHeader(
                 icon = Icons.Default.Lock,
-                iconContentDescription = "قفل",
+                iconContentDescription = stringResource(R.string.login),
                 title = stringResource(R.string.welcome_back),
                 subtitle = stringResource(R.string.login_subtitle),
                 titleFontSize = 26.sp
@@ -74,7 +96,7 @@ fun LoginScreen(
                     value = uiState.email,
                     onValueChange = { viewModel.onAction(LoginUiAction.EmailChanged(it)) },
                     isError = uiState.emailError != null,
-                    errorMessage = uiState.emailError,
+                    errorMessage = authMessage(uiState.emailError),
                     testTag = "login_email_input"
                 )
 
@@ -83,23 +105,28 @@ fun LoginScreen(
                 AuthPasswordField(
                     value = uiState.password,
                     onValueChange = { viewModel.onAction(LoginUiAction.PasswordChanged(it)) },
-                    isPasswordVisible = isPasswordVisible,
                     isError = uiState.passwordError != null,
-                    errorMessage = uiState.passwordError,
+                    errorMessage = authMessage(uiState.passwordError),
                     testTag = "login_password_input"
                 )
 
-                AuthErrorMessage(message = uiState.errorMessage)
+                AuthErrorMessage(message = authMessage(uiState.errorMessage))
 
                 Spacer(modifier = Modifier.height(8.dp))
 
+                if (!uiState.isLoading && com.rtiqa.core.domain.validation.EmailValidator.validate(uiState.email).isValid()) {
+                    RdsTextButton(text = stringResource(R.string.confirm_title), onClick = {
+                        viewModel.onAction(LoginUiAction.PasswordChanged(""))
+                        confirmation = true
+                    }, testTag = "login_confirm_email")
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
                     RdsTextButton(
                         text = stringResource(R.string.forgot_password_question),
-                        onClick = onNavigateToForgotPassword,
+                        onClick = { if (!uiState.isLoading) { viewModel.onAction(LoginUiAction.PasswordChanged("")); onNavigateToForgotPassword() } },
                         testTag = "login_forgot_password_button"
                     )
                 }
@@ -113,6 +140,16 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "login_submit_button"
                 )
+                if (uiState.googleEnabled) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    GoogleSignInButton(enabled = !uiState.isLoading) {
+                        scope.launch {
+                            viewModel.signInWithGoogle { challenge ->
+                                requestGoogleIdToken(context, challenge)
+                            }
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -120,7 +157,7 @@ fun LoginScreen(
             AuthBottomPrompt(
                 promptText = stringResource(R.string.no_account_question),
                 actionText = stringResource(R.string.register_now),
-                onActionClick = onNavigateToRegister,
+                onActionClick = { if (!uiState.isLoading) { viewModel.onAction(LoginUiAction.PasswordChanged("")); onNavigateToRegister() } },
                 testTag = "login_register_link"
             )
         }

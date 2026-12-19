@@ -10,6 +10,8 @@ import com.rtiqa.backend.config.SupabaseConfig
 import com.rtiqa.backend.database.DatabaseFactory
 import com.rtiqa.backend.sync.userSyncRoutes
 import com.rtiqa.backend.tournaments.tournamentRoutes
+import com.rtiqa.backend.games.gameSyncRoutes
+import com.rtiqa.backend.database.ReleaseSchema
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
@@ -60,7 +62,8 @@ fun Application.module() {
     }
     
 
-    configureSecurity(supabaseConfig)
+    val verifier = configureSecurity(supabaseConfig)
+    environment.monitor.subscribe(ApplicationStopped) { authClient.close() }
     
     val environmentName = System.getenv("KTOR_ENV") ?: "development"
     val authProvider = System.getenv("AUTH_PROVIDER_NAME") ?: "Supabase Auth"
@@ -89,14 +92,21 @@ fun Application.module() {
                 "version" to "1.0.0",
                 "environment" to environmentName,
                 "auth_provider" to authProvider,
-                "db_provider" to dbProvider
+                "db_provider" to dbProvider,
+                "schema_version" to ReleaseSchema.migrations.size.toString(),
+                "game_sync" to ReleaseSchema.supportedGames.joinToString(",").ifEmpty { "DISABLED" }
             ))
         }
         
-        authRoutes(authClient, DatabaseFactory::startSession)
+        authRoutes(authClient, DatabaseFactory::startSession,
+            com.rtiqa.backend.auth.GoogleSignInService.configured(authClient)) {
+            com.rtiqa.backend.auth.validateSessionGrant(verifier, it)
+        }
         courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
         userSyncRoutes()
+        gameSyncRoutes(available = ReleaseSchema.supportedGames.isNotEmpty(),
+            supportedGameTypes = ReleaseSchema.supportedGames)
         tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
     }
 }

@@ -32,7 +32,8 @@ data class UserProfileResponseDto(
     val avatarUrl: String? = null,
     val totalXp: Int = 0,
     @kotlinx.serialization.SerialName("streakCount") val streakDays: Int = 0,
-    val childSafety: ChildSafetyDto? = null
+    val childSafety: ChildSafetyDto? = null,
+    val coins: Int = 0
 )
 
 @Serializable

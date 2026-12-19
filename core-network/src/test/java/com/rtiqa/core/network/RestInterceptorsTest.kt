@@ -34,6 +34,41 @@ class RestInterceptorsTest {
             .build()
     }
 
+    @Test fun queuedMathCannotUseAnotherAccountsBearer() = kotlinx.coroutines.runBlocking {
+        val api = RetrofitNetworkClient.createApiService(client, baseUrl = mockWebServer.url("/").toString())
+        val previous = com.rtiqa.core.network.api.GameSyncSession("session-a")
+        sessionStore._sessionId = "session-b"
+        sessionStore.token = "new-account"
+        mockWebServer.enqueue(MockResponse().setResponseCode(204))
+        val batch = com.rtiqa.core.network.api.NetworkGameSyncBatchRequestDto(rounds = emptyList())
+        val failure = runCatching { api.syncGameRecords(batch, previous) }.exceptionOrNull()
+        org.junit.Assert.assertTrue(failure is java.io.IOException)
+        assertEquals(0, mockWebServer.requestCount)
+        sessionStore._sessionId = "session-a"
+        sessionStore.token = "original-account"
+        assertEquals(204, api.syncGameRecords(batch, previous).code())
+        val sent = mockWebServer.takeRequest()
+        assertEquals("Bearer original-account", sent.getHeader("Authorization"))
+        org.junit.Assert.assertFalse(sent.headers.toString().contains(previous.id))
+        org.junit.Assert.assertFalse(sent.body.readUtf8().contains(previous.id))
+    }
+
+    @Test fun publicAuthCallsNeverCarryCachedOrExplicitCredentials() {
+        sessionStore.token = "private"
+        sessionStore.tenantId = "tenant"
+        for (endpoint in listOf("login", "register", "confirm", "resend", "refresh", "reset-password", "recover/complete",
+            "google/config", "google/challenge", "google")) {
+            mockWebServer.enqueue(MockResponse().setResponseCode(401))
+            val request = okhttp3.Request.Builder().url(mockWebServer.url("/api/v1/auth/$endpoint"))
+                .header("Authorization", "Bearer previous").header("X-Tenant-Id", "other").build()
+            client.newCall(request).execute().use { assertEquals(401, it.code) }
+            val recorded = mockWebServer.takeRequest()
+            assertNull(recorded.getHeader("Authorization"))
+            assertNull(recorded.getHeader("X-Tenant-Id"))
+            assertNull(recorded.getHeader("X-No-Tenant"))
+        }
+    }
+
     @After
     fun teardown() {
         mockWebServer.shutdown()

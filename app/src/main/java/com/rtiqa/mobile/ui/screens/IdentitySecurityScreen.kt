@@ -16,6 +16,8 @@ fun IdentitySecurityScreen(
     isArabic: Boolean,
     onBack: () -> Unit,
     loadProfile: suspend () -> NetworkUserDto?,
+    rename: suspend (String) -> Boolean,
+    logoutEverywhere: () -> Unit,
     requestReview: suspend (String) -> Unit
 ) {
     fun label(ar: String, en: String) = if (isArabic) ar else en
@@ -43,6 +45,23 @@ fun IdentitySecurityScreen(
         if (account == null && !busy) Text(label("سجّل الدخول وتحقق من الاتصال", "Sign in and check your connection"))
         account?.let { user ->
             Text(user.email)
+            var name by remember(user.name) { mutableStateOf(user.name) }
+            OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true,
+                enabled = !busy, label = { Text(label("اسم العرض", "Display name")) })
+            Button(enabled = !busy && name.trim() != user.name && name.trim().length in 2..80,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            check(rename(name))
+                            account = loadProfile()
+                            check(account?.name == name.trim())
+                            message = label("حُفظ اسم العرض.", "Display name saved.")
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { message = label("تعذّر تأكيد الحفظ.", "Could not confirm the update.") }
+                        finally { busy = false }
+                    }
+                }) { Text(label("حفظ الاسم", "Save name")) }
             val safety = user.childSafety
             Text(when {
                 safety == null -> label("تعذّر التحقق من حالة الحماية", "Safety status unavailable")
@@ -54,19 +73,28 @@ fun IdentitySecurityScreen(
                 OutlinedButton(enabled = !busy, onClick = { pending = action }) { Text(title) }
             }
         }
+        OutlinedButton(enabled = !busy, onClick = { pending = "SIGN_OUT" }) {
+            Text(label("تسجيل الخروج من كل الأجهزة", "Sign out on all devices"))
+        }
         if (message.isNotEmpty()) Text(message)
     }
     pending?.let { action ->
         AlertDialog(
             onDismissRequest = { pending = null },
-            title = { Text(actions.getValue(action)) },
-            text = { Text(if (action == "REVOKE_CONSENT")
+            title = { Text(actions[action] ?: label("إنهاء كل الجلسات", "End all sessions")) },
+            text = { Text(if (action == "SIGN_OUT")
+                label("ستحتاج إلى تسجيل الدخول مجددًا على كل الأجهزة.", "You will need to sign in again on each device.")
+            else if (action == "REVOKE_CONSENT")
                 label("يتوقف الوصول المرتبط بالموافقات فورًا.", "Linked consent access stops immediately.")
             else label("سيُسجّل طلب للمراجعة والتحقق من الهوية.", "This submits a request for identity verification and review.")) },
             dismissButton = { TextButton(onClick = { pending = null }) { Text(label("إلغاء","Cancel")) } },
             confirmButton = {
                 Button(onClick = {
                     pending = null
+                    if (action == "SIGN_OUT") {
+                        logoutEverywhere()
+                        return@Button
+                    }
                     busy = true
                     scope.launch {
                         try {

@@ -6,6 +6,7 @@ import com.rtiqa.mobile.data.local.dao.UserProfileDao
 import com.rtiqa.mobile.data.local.entity.UserProfileEntity
 import com.rtiqa.mobile.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 
 class UserRepository(
@@ -15,25 +16,12 @@ class UserRepository(
 ) {
 
     val userProfile: Flow<UserProfile> = userProfileDao.getUserProfile().map { entity ->
-        entity?.toDomain() ?: getCurrentRemoteUserProfile() ?: UserProfile()
-    }
-
-    private suspend fun getCurrentRemoteUserProfile(): UserProfile? {
-        val uid = authDataSource.getCurrentUserId() ?: return null
-        return UserProfile(
-            id = uid,
-            name = "",
-            email = "",
-            avatarResName = "img_ai_tutor_avatar_1785095337393",
-            xp = 0,
-            coins = 0,
-            level = 1,
-            streakDays = 1,
-            isAdmin = false
-        )
+        val uid = authDataSource.getCurrentUserId().orEmpty()
+        entity?.takeIf { it.id == uid }?.toDomain() ?: UserProfile(id = uid)
     }
 
     suspend fun createUser(id: String, name: String, email: String): UserProfile {
+        check(id == authDataSource.getCurrentUserId().orEmpty())
         val entity = UserProfileEntity(
             id = id,
             name = name,
@@ -54,9 +42,11 @@ class UserRepository(
     }
 
     suspend fun fetchUserProfileFromFirestore(userId: String): UserProfile? {
+        if (userId.isBlank() || userId != authDataSource.getCurrentUserId()) return null
         val result = syncDataSource.fetchUserProfileFromCloud(userId)
         if (result is com.rtiqa.core.domain.result.RtiqaResult.Success && result.data != null) {
             val coreProfile = result.data!!
+            if (coreProfile.id != userId || authDataSource.getCurrentUserId() != userId) return null
             val entity = UserProfileEntity(
                 id = coreProfile.id,
                 name = coreProfile.name,
@@ -78,6 +68,7 @@ class UserRepository(
     }
 
     suspend fun syncWithFirestore(profile: UserProfile) {
+        if (profile.id.isBlank() || profile.id != authDataSource.getCurrentUserId()) return
         val coreProfile = com.rtiqa.core.domain.model.UserProfile(
             id = profile.id,
             name = profile.name,
@@ -85,13 +76,14 @@ class UserRepository(
             avatarUrl = null,
             levelXp = profile.xp,
             streakDays = profile.streakDays,
-            isAdmin = profile.isAdmin,
+            isAdmin = false,
             isOfflineModeEnabled = profile.isOfflineAutoSyncEnabled
         )
         syncDataSource.syncUserProfileToCloud(coreProfile)
     }
 
     suspend fun updateUserProfile(profile: UserProfile) {
+        check(profile.id == authDataSource.getCurrentUserId().orEmpty())
         val entity = UserProfileEntity(
             id = profile.id,
             name = profile.name,
@@ -111,8 +103,32 @@ class UserRepository(
     }
 
     suspend fun addRewards(xpGained: Int, coinsGained: Int) {
+        if (xpGained <= 0 && coinsGained <= 0) return
+        val safeXp = xpGained.coerceAtLeast(0)
+        val safeCoins = coinsGained.coerceAtLeast(0)
         val activeId = authDataSource.getCurrentUserId() ?: ""
-        userProfileDao.addRewards(activeId, xpGained, coinsGained)
+        val existing = userProfileDao.getUserProfileById(activeId).firstOrNull()
+            ?.takeIf { it.id == activeId }
+        if (existing == null) {
+            userProfileDao.saveUserProfile(
+                UserProfileEntity(
+                    id = activeId,
+                    name = "",
+                    email = "",
+                    avatarResName = "img_ai_tutor_avatar_1785095337393",
+                    xp = safeXp,
+                    coins = safeCoins,
+                    level = (safeXp / 100).coerceAtLeast(1),
+                    streakDays = 1,
+                    currentGoal = "",
+                    language = "ar",
+                    isOfflineAutoSyncEnabled = true,
+                    isDarkMode = false
+                )
+            )
+        } else {
+            userProfileDao.addRewards(existing.id, safeXp, safeCoins)
+        }
     }
 
     suspend fun updateLanguage(language: String) {
@@ -128,6 +144,67 @@ class UserRepository(
     suspend fun updateOfflineAutoSync(enabled: Boolean) {
         val activeId = authDataSource.getCurrentUserId() ?: ""
         userProfileDao.updateOfflineAutoSync(activeId, enabled)
+    }
+
+    suspend fun syncAuthoritativeProfile(
+        userId: String,
+        name: String,
+        email: String,
+        totalXp: Int,
+        totalCoins: Int,
+        streakDays: Int
+    ) {
+        if (userId.isBlank() || userId != authDataSource.getCurrentUserId()) return
+        val existing = userProfileDao.getUserProfileById(userId).firstOrNull()?.takeIf { it.id == userId }
+        userProfileDao.deleteOtherProfiles(userId)
+        val safeXp = totalXp.coerceAtLeast(0)
+        val safeCoins = totalCoins.coerceAtLeast(0)
+        userProfileDao.saveUserProfile(
+            UserProfileEntity(
+                id = userId,
+                name = name,
+                email = email,
+                avatarResName = existing?.avatarResName ?: "img_ai_tutor_avatar_1785095337393",
+                xp = safeXp,
+                coins = safeCoins,
+                level = (safeXp / 100).coerceAtLeast(1),
+                streakDays = streakDays.coerceAtLeast(0),
+                currentGoal = existing?.currentGoal ?: "",
+                language = existing?.language ?: "ar",
+                isOfflineAutoSyncEnabled = existing?.isOfflineAutoSyncEnabled ?: true,
+                isDarkMode = existing?.isDarkMode ?: false
+            )
+        )
+    }
+
+    suspend fun applyAuthoritativeRewards(userId: String, totalXp: Int, totalCoins: Int) {
+        if (userId.isBlank() || userId != authDataSource.getCurrentUserId()) return
+        val safeXp = totalXp.coerceAtLeast(0)
+        val safeCoins = totalCoins.coerceAtLeast(0)
+        val updatedRows = userProfileDao.setAuthoritativeRewards(userId, safeXp, safeCoins)
+        if (updatedRows == 0) {
+            userProfileDao.deleteOtherProfiles(userId)
+            userProfileDao.saveUserProfile(
+                UserProfileEntity(
+                    id = userId,
+                    name = "",
+                    email = "",
+                    avatarResName = "img_ai_tutor_avatar_1785095337393",
+                    xp = safeXp,
+                    coins = safeCoins,
+                    level = (safeXp / 100).coerceAtLeast(1),
+                    streakDays = 0,
+                    currentGoal = "",
+                    language = "ar",
+                    isOfflineAutoSyncEnabled = true,
+                    isDarkMode = false
+                )
+            )
+        }
+    }
+
+    suspend fun clearAuthenticatedProfiles() {
+        userProfileDao.deleteOtherProfiles("")
     }
 
     private fun UserProfileEntity.toDomain(isAdmin: Boolean = false) = UserProfile(

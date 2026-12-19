@@ -4,7 +4,7 @@ package com.rtiqa.core.domain.validation
  * Pure Kotlin email format validator.
  */
 object EmailValidator {
-    private val EMAIL_REGEX = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,6}\$".toRegex()
+    private val EMAIL_REGEX = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,63}\$".toRegex()
 
     fun validate(email: String): ValidationResult {
         val trimmed = email.trim()
@@ -12,7 +12,7 @@ object EmailValidator {
 
         if (trimmed.isEmpty()) {
             errors.add("Email address cannot be empty.")
-        } else if (!EMAIL_REGEX.matches(trimmed)) {
+        } else if (trimmed.length > 254 || trimmed.substringBefore('@').length > 64 || ".." in trimmed || !EMAIL_REGEX.matches(trimmed)) {
             errors.add("Invalid email format.")
         }
 
@@ -27,8 +27,8 @@ object PasswordValidator {
     fun validate(password: String): ValidationResult {
         val errors = mutableListOf<String>()
 
-        if (password.length < 8) {
-            errors.add("Password must be at least 8 characters long.")
+        if (password.length !in 12..128 || password.toByteArray().size > 72) {
+            errors.add("Use at least 12 characters and at most 72 UTF-8 bytes.")
         }
         if (!password.any { it.isDigit() }) {
             errors.add("Password must contain at least one digit.")
@@ -48,8 +48,8 @@ object RegistrationValidator {
     fun validate(name: String, email: String, password: String): ValidationResult {
         val errors = mutableListOf<String>()
 
-        if (name.trim().length < 2) {
-            errors.add("Name must be at least 2 characters.")
+        if (name.trim().length !in 2..80 || name.any(Char::isISOControl)) {
+            errors.add("Use a name between 2 and 80 characters.")
         }
 
         val emailResult = EmailValidator.validate(email)

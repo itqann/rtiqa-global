@@ -246,7 +246,7 @@ fun CourseListItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (course.isFullyCompleted()) "التقدم: 100% (مكتمل)" else "التقدم: ${(course.progressPercent * 100).toInt()}%",
+                    text = if (course.isFullyCompleted()) "التقدم: 100% (مكتمل)" else "التقدم: ${(course.normalizedProgress() * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -265,7 +265,7 @@ fun CourseListItemCard(
             Spacer(modifier = Modifier.height(4.dp))
 
             LinearProgressIndicator(
-                progress = { course.progressPercent },
+                progress = { course.normalizedProgress() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp),

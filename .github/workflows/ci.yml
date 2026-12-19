@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout Code Repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v6
@@ -38,6 +40,10 @@ jobs:
       - name: Build Debug APK
         run: bash ./gradlew assembleDebug --stacktrace
 
+      - name: Verify release APK and bundle with a disposable signing identity
+        if: github.repository == 'itqann/rtiqa-global' && (github.ref == 'refs/heads/main' || github.event.pull_request.number == 20)
+        run: bash scripts/check-release-candidate.sh
+
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v7
         with:
@@ -53,6 +59,8 @@ jobs:
     steps:
       - name: Checkout Code Repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6
@@ -61,8 +69,14 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Verify direct distribution safeguards without credentials
+        run: python3 -B -m unittest discover -s scripts -p test_direct_release.py
+
       - name: Check operator safeguards without credentials
         run: python3 -B deploy/ktor-starter/ops/test_cloud.py
+
+      - name: Check owner signing safeguards without credentials
+        run: python3 -B scripts/test-release-signing.py
 
       - name: Ensure native PostgreSQL 17 is available
         env:
@@ -72,4 +86,17 @@ jobs:
       - name: Build Ktor and verify integration, migration, isolation and encrypted recovery
         run: |
           bash deploy/ktor-starter/ops/ci-postgres.sh \
-            bash ./gradlew -p deploy/ktor-starter build postgresIntegrationTest --stacktrace
+            bash ./gradlew -p deploy/ktor-starter build installDist postgresIntegrationTest --stacktrace
+
+      - name: Verify the production container offline as the application user
+        run: |
+          set -euo pipefail
+          server=deploy/ktor-starter
+          docker build --network=none -t global-ktor:ci -f "$server/Dockerfile" "$server/build/install/ktor-starter"
+          docker run --rm --network=none --entrypoint sh global-ktor:ci -ec '
+            test "$(id -u)" = 10001
+            test -x ./bin/ktor-starter && test -r certs/postgresql.crt
+            test ! -w certs/postgresql.crt
+            test "$(cat /etc/ssl/certs/ca-certificates.crt certs/supabase-roots.crt | sha256sum)" = "$(sha256sum < certs/postgresql.crt)"
+            keytool -printcert -file certs/supabase-roots.crt | grep -F "Supabase Root 2021 CA"
+          '

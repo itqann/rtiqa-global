@@ -4,12 +4,15 @@ import re
 from pathlib import Path
 
 base = Path(__file__).resolve().parents[1] / 'src/main/resources/db/migration'
-files = sorted(base.glob('V*.sql'), key=lambda x: int(x.name.split('__')[0][1:]))
-for n, f in enumerate(files, 1):
-    if not re.fullmatch(fr'V{n}__[a-z0-9_]+\.sql', f.name):
-        raise SystemExit('Unexpected migration name or missing version')
-if len(files) < 14:
-    raise SystemExit('Incomplete baseline')
+# No environment or CLI switch can select an unapproved migration.
+release = (base.parent / "release.txt").read_text(encoding="utf-8").splitlines()
+if len(release) not in (14, 15, 16, 17):
+    raise SystemExit("Unsupported release manifest")
+files = []
+for n, name in enumerate(release, 1):
+    if not re.fullmatch(fr"V{n}__[a-z0-9_]+[.]sql", name) or not (base / name).is_file():
+        raise SystemExit("Unexpected migration name or missing version")
+    files.append(base / name)
 
 print(r"""
 \set ON_ERROR_STOP on
@@ -62,6 +65,7 @@ print("""
 DO $guard$
 BEGIN
  IF EXISTS (SELECT FROM pg_class WHERE relnamespace='mobile'::regnamespace AND relkind IN ('r','p') AND NOT relrowsecurity)
+ OR EXISTS (SELECT * FROM pg_temp.expected EXCEPT SELECT version,filename,sha256 FROM mobile.schema_history)
  OR has_schema_privilege('rtiqa_runtime','mobile','CREATE')
  OR EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
             AND has_schema_privilege(oid,'mobile','USAGE'))

@@ -18,7 +18,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.TimeUnit
 
-fun Application.configureSecurity(config: SupabaseConfig) {
+fun Application.configureSecurity(config: SupabaseConfig): JWTVerifier {
     val jwtAudience = "authenticated"
     val baseUrl = config.url.trimEnd('/')
     val jwtIssuer = "$baseUrl/auth/v1"
@@ -44,6 +44,7 @@ fun Application.configureSecurity(config: SupabaseConfig) {
                     isUUID(credential.payload.subject) && credential.payload.expiresAt != null &&
                     credential.payload.getClaim("role").asString() == "authenticated" &&
                     credential.payload.getClaim("is_anonymous").asBoolean() != true &&
+                    googleSessionAllowed(credential.payload) &&
                     liveSession(credential.payload.subject, credential.payload.getClaim("session_id").asString())) {
                     JWTPrincipal(credential.payload)
                 } else {
@@ -60,6 +61,30 @@ fun Application.configureSecurity(config: SupabaseConfig) {
             }
         }
     }
+    return customVerifier
+}
+
+internal suspend fun validateSessionGrant(verifier: JWTVerifier, grant: SupabaseTokenResponse): Boolean {
+    val jwt = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { verifier.verify(grant.access_token) }
+    return jwt.subject == grant.user.id && isUUID(jwt.subject) &&
+        jwt.getClaim("email").asString()?.equals(grant.user.email, true) == true &&
+        jwt.getClaim("role").asString() == "authenticated" && jwt.getClaim("is_anonymous").asBoolean() != true &&
+        googleSessionAllowed(jwt) &&
+        liveSession(jwt.subject, jwt.getClaim("session_id").asString())
+}
+
+/** The custom access token hook signs this top-level claim only after a verified exchange.
+ * Reject direct OAuth grants, including refreshed grants, if they did not pass that boundary.
+ */
+internal fun googleSessionAllowed(jwt: com.auth0.jwt.interfaces.Payload): Boolean {
+    val methods = try {
+        jwt.getClaim("amr").asList(Map::class.java).orEmpty().mapNotNull { it["method"] as? String }
+    } catch (_: Exception) { return false }
+    if ("oauth" in methods || "oauth_provider/authorization_code" in methods) {
+        return GoogleNonce.valid(jwt.getClaim("rtiqa_google_session").asString().orEmpty())
+    }
+    if (methods.isEmpty() && jwt.getClaim("app_metadata").asMap()?.get("provider") == "google") return false
+    return true
 }
 
 internal fun createCustomVerifier(

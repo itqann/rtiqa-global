@@ -546,7 +546,9 @@ class CourseRepositoryImpl(
                     return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("HTTP ${response.code()}: ${response.message()}", statusCode = response.code()))
                 }
             }
-            offlineSyncManager?.syncRemoteCourses() ?: RtiqaResult.Success(Unit)
+            offlineSyncManager?.syncRemoteCourses() ?: RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Course synchronization is not configured"))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Failed to sync courses with cloud", e))
         }

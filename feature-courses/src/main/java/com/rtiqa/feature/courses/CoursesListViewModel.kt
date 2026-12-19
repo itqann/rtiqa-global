@@ -50,6 +50,7 @@ class CoursesListViewModel(
 ) : BaseViewModel<CoursesListUiState, CoursesListUiAction, CoursesListUiEvent>(CoursesListUiState()) {
 
     private var searchJob: Job? = null
+    private var coursesJob: Job? = null
 
     init {
         loadCourses()
@@ -63,7 +64,8 @@ class CoursesListViewModel(
             searchQuery = currentState.searchQuery.ifBlank { null },
             filterCategory = currentState.selectedCategory
         )
-        getPagedCoursesUseCase(request)
+        coursesJob?.cancel()
+        coursesJob = getPagedCoursesUseCase(request)
             .onEach { paged ->
                 setState {
                     copy(
@@ -80,10 +82,12 @@ class CoursesListViewModel(
     override fun onAction(action: CoursesListUiAction) {
         when (action) {
             is CoursesListUiAction.CategoryFilterSelected -> {
+                searchJob?.cancel()
                 setState { copy(selectedCategory = action.category, currentPage = 1) }
                 loadCourses()
             }
             is CoursesListUiAction.SearchQueryChanged -> {
+                coursesJob?.cancel()
                 setState { copy(searchQuery = action.query, currentPage = 1) }
                 searchJob?.cancel()
                 searchJob = viewModelScope.launch {
@@ -111,9 +115,20 @@ class CoursesListViewModel(
     private fun syncCourses() {
         viewModelScope.launch {
             setState { copy(isLoading = true) }
-            syncCoursesUseCase?.invoke()
-            setState { copy(isLoading = false) }
-            sendEvent(CoursesListUiEvent.ShowMessage("تمت مزامنة المقررات بنجاح"))
+            val sync = syncCoursesUseCase
+            if (sync == null) {
+                setState { copy(isLoading = false) }
+                sendEvent(CoursesListUiEvent.ShowMessage("المزامنة غير متاحة"))
+                return@launch
+            }
+            try {
+                sync.invoke()
+                loadCourses()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setState { copy(isLoading = false, errorMessage = "تعذرت مزامنة المقررات") }
+            }
         }
     }
 

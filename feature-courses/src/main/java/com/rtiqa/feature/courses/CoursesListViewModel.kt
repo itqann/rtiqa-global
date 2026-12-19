@@ -12,7 +12,9 @@ import com.rtiqa.core.ui.base.ViewUiEvent
 import com.rtiqa.core.ui.base.ViewUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
+import com.rtiqa.core.domain.result.RtiqaResult
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
@@ -76,6 +78,10 @@ class CoursesListViewModel(
                     )
                 }
             }
+            .catch { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                setState { copy(isLoading = false, errorMessage = "تعذر تحميل المقررات") }
+            }
             .launchIn(viewModelScope)
     }
 
@@ -100,8 +106,10 @@ class CoursesListViewModel(
             is CoursesListUiAction.CourseClicked -> sendEvent(CoursesListUiEvent.NavigateToCourseDetail(action.courseId))
             is CoursesListUiAction.SyncRequested -> syncCourses()
             is CoursesListUiAction.LoadNextPage -> {
-                setState { copy(currentPage = currentPage + 1) }
-                loadCourses()
+                if (!currentState.isLoading && currentState.currentPage.toLong() * 20 < currentState.totalCount) {
+                    setState { copy(currentPage = currentPage + 1) }
+                    loadCourses()
+                }
             }
         }
     }
@@ -122,8 +130,11 @@ class CoursesListViewModel(
                 return@launch
             }
             try {
-                sync.invoke()
-                loadCourses()
+                when (val result = sync.invoke()) {
+                    is RtiqaResult.Success -> loadCourses()
+                    is RtiqaResult.Error -> setState { copy(isLoading = false, errorMessage = result.error.message) }
+                    is RtiqaResult.Loading -> setState { copy(isLoading = false, errorMessage = "لم تكتمل المزامنة") }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

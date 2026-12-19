@@ -7,7 +7,7 @@ import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,7 +99,7 @@ internal fun ListenButton(phrase: String, arabic: Boolean) {
     }
     TextButton(onClick = { player.read(phrase) }, enabled = !player.loading,
         modifier = Modifier.testTag("garden_listen")) {
-        Icon(Icons.Default.VolumeUp, contentDescription = null)
+        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
         Spacer(Modifier.width(6.dp))
         Text(text.getString(R.string.garden_listen))
     }

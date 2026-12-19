@@ -47,7 +47,8 @@ class GardenUiTest {
         compose.onNodeWithTag("garden_colour_2").assertIsSelected()
         tap("garden_undo")
         compose.onNodeWithTag("garden_clear").assertIsNotEnabled()
-        tap("garden_done")
+        // The Done action is pinned above the scrollable drawing area.
+        compose.onNodeWithTag("garden_done").assertIsDisplayed().performClick()
         compose.onNodeWithTag("garden_answer_0").assertIsNotEnabled()
         tap("garden_next")
         compose.onNodeWithTag("garden_word").assertTextEquals("bear")

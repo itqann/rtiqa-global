@@ -268,9 +268,13 @@ interface RtiqaApiService {
     @DELETE("api/v1/user/account")
     suspend fun deleteUserAccount(): Response<NetworkDeleteAccountResponseDto>
 
+    @GET("api/v1/ai/availability")
+    suspend fun tutorAvailability(@Tag owner: TutorSession): Response<TutorAvailability>
+
     @POST("api/v1/ai/generate")
     suspend fun generateAiGuidance(
-        @Body request: NetworkAiGenerateRequest
+        @Body request: NetworkAiGenerateRequest,
+        @Tag owner: TutorSession
     ): Response<NetworkAiGenerateResponse>
 
     @GET("api/v1/classes/{classId}/gradebook")
@@ -396,17 +400,34 @@ data class NetworkDeleteAccountResponseDto(
     val message: String
 )
 
+/** Local dispatch guard. This metadata never becomes a header or JSON field. */
+class TutorSession(val id: String, val org: String?) {
+    init { require(id.isNotBlank()) }
+    override fun toString() = "TutorSession(redacted)"
+}
+
+data class TutorAvailability(val available: Boolean)
+data class TutorHistoryTurn(val question: String, val answer: String)
+
 data class NetworkAiGenerateRequest(
     val prompt: String,
     val isArabic: Boolean = true,
-    val context: String? = null
-)
+    val level: String = "STANDARD",
+    val lessonId: String? = null,
+    val history: List<TutorHistoryTurn> = emptyList(),
+    val imageJpeg: String? = null,
+    val shareWithTutor: Boolean = false
+) {
+    override fun toString() = "NetworkAiGenerateRequest(redacted)"
+}
 
 data class NetworkAiGenerateResponse(
     val text: String,
-    val model: String = "gemini-1.5-flash",
-    val isServerProcessed: Boolean = true
-)
+    val model: String,
+    val isServerProcessed: Boolean
+) {
+    override fun toString() = "NetworkAiGenerateResponse(redacted)"
+}
 
 data class NetworkTournamentDto(
     val id: String,

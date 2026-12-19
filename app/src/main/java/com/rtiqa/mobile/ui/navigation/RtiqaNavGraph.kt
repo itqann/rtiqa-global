@@ -39,7 +39,6 @@ import com.rtiqa.mobile.ui.components.RtiqaBottomBar
 import com.rtiqa.mobile.ui.screens.AiTutorScreen
 import com.rtiqa.mobile.ui.screens.DownloadsScreen
 import com.rtiqa.mobile.ui.screens.HomeScreen
-import com.rtiqa.mobile.ui.screens.LessonPlayerScreen
 import com.rtiqa.mobile.ui.screens.ProfileScreen
 import com.rtiqa.mobile.ui.screens.QuizScreen
 import com.rtiqa.mobile.ui.screens.SettingsScreen
@@ -199,19 +198,23 @@ fun RtiqaApp(
     val selectedCategory by courseViewModel.selectedCategory.collectAsState()
     val searchQuery by courseViewModel.searchQuery.collectAsState()
 
-    val chatMessages by aiTutorViewModel.messages.collectAsState()
-    val aiInputText by aiTutorViewModel.inputText.collectAsState()
-    val isAiLoading by aiTutorViewModel.isLoading.collectAsState()
-    val aiErrorMessage by aiTutorViewModel.errorMessage.collectAsState()
+    val tutor by aiTutorViewModel.state.collectAsState()
+    val tutorRepository = remember(appDiContainer) { com.rtiqa.mobile.data.repository.AiRepository(appDiContainer) }
+    val tutorOwner = com.rtiqa.mobile.data.repository.TutorOwner(
+        activeSession?.id, sessions.getSessionId(), sessions.getActiveOrganizationId()
+    )
+    LaunchedEffect(tutorOwner) { aiTutorViewModel.bind(tutorRepository, tutorOwner) }
+    fun askAboutLesson(lesson: com.rtiqa.core.domain.model.Lesson) {
+        if (tutor.owner != tutorOwner || !tutorRepository.current(tutorOwner)) return
+        aiTutorViewModel.selectLesson(com.rtiqa.core.ai.StudyLesson(lesson.id, lesson.title, lesson.content))
+        navController.navigate("ai_tutor") { launchSingleTop = true }
+    }
 
     val quizUiState by quizViewModel.uiState.collectAsState()
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: "home"
     val isArabic = userProfile.language == "ar"
-    androidx.compose.runtime.LaunchedEffect(activeSession?.id, appDiContainer.restSessionStore.getSessionId()) {
-        aiTutorViewModel.resetConversation(isArabic)
-    }
     val layoutDirection = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
@@ -459,6 +462,8 @@ fun RtiqaApp(
                 }
 
                 com.rtiqa.feature.lessons.LessonDetailsScreen(
+                    onAskTutor = ::askAboutLesson,
+                    tutorArabic = isArabic,
                     uiState = effectiveUiState,
                     onAction = { viewerViewModel.onAction(it) },
                     onBack = { navController.popBackStack() },
@@ -537,16 +542,13 @@ fun RtiqaApp(
             }
 
             composable("ai_tutor") {
-                AiTutorScreen(
-                    messages = chatMessages,
-                    inputText = aiInputText,
-                    isLoading = isAiLoading,
-                    errorMessage = aiErrorMessage,
-                    onDismissError = { aiTutorViewModel.dismissError() },
-                    onInputTextChange = { text -> aiTutorViewModel.updateInputText(text) },
-                    onSendMessage = { prompt -> aiTutorViewModel.sendMessage(prompt, isArabic) },
-                    isArabic = isArabic
-                )
+                if (tutor.owner == tutorOwner && tutorRepository.current(tutorOwner)) {
+                    key(tutorOwner, tutor.lesson?.id) {
+                        AiTutorScreen(tutor, aiTutorViewModel, isArabic, isOnline)
+                    }
+                } else {
+                    androidx.compose.material3.CircularProgressIndicator()
+                }
             }
 
             composable("quiz") {
@@ -823,6 +825,8 @@ fun RtiqaApp(
                 val uiState by viewModel.uiState.collectAsState()
 
                 com.rtiqa.feature.lessons.LessonDetailsScreen(
+                    onAskTutor = ::askAboutLesson,
+                    tutorArabic = isArabic,
                     uiState = uiState,
                     onAction = { viewModel.onAction(it) },
                     onBack = { navController.popBackStack() },
@@ -852,6 +856,7 @@ fun RtiqaApp(
 
             composable("settings") {
                 SettingsScreen(
+                    tutorOnline = tutor.owner == tutorOwner && tutor.cloud && isOnline,
                     userProfile = userProfile,
                     isOnline = isOnline,
                     onBack = { navController.popBackStack() },

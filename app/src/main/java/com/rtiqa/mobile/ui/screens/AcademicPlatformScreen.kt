@@ -538,9 +538,9 @@ private fun PathsAndOfflineTabContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("توصية ذكية من محرك Gemini الاصطناعي", fontWeight = FontWeight.Bold)
+                        Text("مراجعة بمساعدة المعلم الذكي", fontWeight = FontWeight.Bold)
                     }
-                    Text("بناءً على نتائجك في المناهج، يُوصى بالتسجيل في مقرر: الرؤية الحاسوبية المعمقة (تلاؤم بنسبة 94%)", style = MaterialTheme.typography.bodyMedium)
+                    Text("افتح درسًا واختر «اسأل المعلم عن هذا الدرس» لمراجعة المفاهيم والتدرّب عليها.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

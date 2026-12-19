@@ -1,3 +1,9 @@
+# Disabled until a reviewed trigger supplies both settings and the independent
+# tutor budget has been installed and enabled. No API key is packaged.
+substitutions:
+  _TUTOR_LOCATION: 'disabled'
+  _TUTOR_MODEL: 'disabled'
+
 steps:
   - id: test-and-package
     name: 'eclipse-temurin:21-jdk'
@@ -37,7 +43,7 @@ steps:
       - '--port=8080'
       - '--min-instances=0'
       - '--max-instances=3'
-      - '--set-env-vars=KTOR_ENV=production,DB_MAX_POOL_SIZE=2,DB_MIN_IDLE=0,DB_CONNECTION_TIMEOUT_MS=4000'
+      - '--set-env-vars=KTOR_ENV=production,DB_MAX_POOL_SIZE=2,DB_MIN_IDLE=0,DB_CONNECTION_TIMEOUT_MS=4000,RTIQA_TUTOR_PROJECT=$PROJECT_ID,RTIQA_TUTOR_LOCATION=${_TUTOR_LOCATION},RTIQA_TUTOR_MODEL=${_TUTOR_MODEL}'
       - '--startup-probe=httpGet.path=/health,httpGet.port=8080,initialDelaySeconds=0,timeoutSeconds=6,periodSeconds=10,failureThreshold=12'
       - '--set-secrets=SUPABASE_URL=RTIQA_ANDROID_SUPABASE_URL:1,SUPABASE_PUBLISHABLE_KEY=RTIQA_ANDROID_SUPABASE_PUBLISHABLE_KEY:1,DATABASE_URL=RTIQA_ANDROID_DATABASE_URL:1,DATABASE_USER=RTIQA_ANDROID_DATABASE_USER:1,DATABASE_PASSWORD=RTIQA_ANDROID_DATABASE_PASSWORD:1'
 

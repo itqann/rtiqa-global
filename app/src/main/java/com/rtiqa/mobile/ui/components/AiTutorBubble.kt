@@ -1,105 +1,44 @@
 package com.rtiqa.mobile.ui.components
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.rtiqa.mobile.R
-import com.rtiqa.mobile.ui.viewmodel.ChatMessage
-
-import androidx.compose.ui.res.stringResource
 
 @Composable
 fun AiTutorBubble(
-    message: ChatMessage,
-    modifier: Modifier = Modifier
+    text: String, user: Boolean, arabic: Boolean,
+    cloud: Boolean = false, speak: ((String) -> Unit)? = null
 ) {
-    val isUser = message.sender == ChatMessage.Sender.USER
-    val context = LocalContext.current
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        horizontalArrangement = if (isUser) androidx.compose.foundation.layout.Arrangement.End else androidx.compose.foundation.layout.Arrangement.Start
-    ) {
-        if (!isUser) {
-            // AI Avatar
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_ai_tutor_avatar_1785095337393),
-                    contentDescription = "صورة المعلم الذكي",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-        }
-
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isUser) 18.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 18.dp
-            ),
-            color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth(0.85f)
+            modifier = Modifier.fillMaxWidth(if (user) 0.86f else 0.96f),
+            shape = RoundedCornerShape(18.dp, 18.dp, if (user) 4.dp else 18.dp, if (user) 18.dp else 4.dp),
+            color = if (user) colors.primary else colors.surfaceContainerLow,
+            contentColor = if (user) colors.onPrimary else colors.onSurface
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                if (!isUser) {
-                    Text(
-                        text = stringResource(R.string.ai_tutor_title),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.padding(bottom = 4.dp))
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (!user) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val source = if (cloud) "Gemini" else if (arabic) "على الجهاز" else "On device"
+                        Text(if (arabic) "رتقاء · $source" else "Rtiqa · $source",
+                            Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold, color = colors.primary)
+                        if (speak != null) IconButton(onClick = { speak(text) }) {
+                            Icon(Icons.Default.VolumeUp, if (arabic) "قراءة الرد أو إيقافه" else "Read or stop")
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                 }
-
-                Text(
-                    text = message.text,
-                    fontSize = 14.sp,
-                    color = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 20.sp
-                )
-
-                Spacer(modifier = Modifier.padding(bottom = 4.dp))
-
-                Text(
-                    text = message.timestamp,
-                    fontSize = 10.sp,
-                    color = if (isUser) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.align(Alignment.End)
-                )
+                SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge) }
             }
         }
     }

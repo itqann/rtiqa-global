@@ -58,15 +58,22 @@ data class DeleteAccountResponseDto(
 )
 
 @Serializable
+data class AiHistoryTurn(val question: String, val answer: String)
+
+@Serializable
 data class AiGenerateRequest(
     val prompt: String,
     val isArabic: Boolean = true,
-    val context: String? = null
-)
+    val level: String = "STANDARD",
+    val lessonId: String? = null,
+    val history: List<AiHistoryTurn> = emptyList(),
+    val imageJpeg: String? = null,
+    val shareWithTutor: Boolean = false
+) {
+    override fun toString() = "AiGenerateRequest(redacted)"
+}
 
 @Serializable
-data class AiGenerateResponse(
-    val text: String,
-    val model: String = "gemini-1.5-flash",
-    val isServerProcessed: Boolean = true
-)
+data class AiGenerateResponse(val text: String, val model: String, val isServerProcessed: Boolean) {
+    override fun toString() = "AiGenerateResponse(redacted)"
+}

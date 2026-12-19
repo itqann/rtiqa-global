@@ -45,7 +45,8 @@ fun SettingsScreen(
     onToggleTheme: () -> Unit,
     onToggleOfflineAutoSync: () -> Unit = {},
     isArabic: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tutorOnline: Boolean = false
 ) {
     Column(
         modifier = modifier
@@ -188,7 +189,9 @@ fun SettingsScreen(
                 Column {
                     Text(stringResource(R.string.gemini_status_title), fontWeight = FontWeight.Bold)
                     Text(
-                        text = stringResource(R.string.gemini_offline),
+                        text = if (tutorOnline) {
+                            if (isArabic) "وضع Gemini عبر رتقاء" else "Gemini mode via Rtiqa"
+                        } else if (isArabic) "التعلّم على الجهاز" else "On-device study",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

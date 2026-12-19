@@ -32,12 +32,17 @@ class RestAuthInterceptor(private val sessionStore: RestSessionStore) : Intercep
         if (expected != null && (expected.id != sessionId || token.isNullOrBlank())) {
             throw java.io.IOException("Game sync session expired before dispatch")
         }
+        val tutor = originalRequest.tag(com.rtiqa.core.network.api.TutorSession::class.java)
+        if (tutor != null && (tutor.id != sessionId || tutor.org != org || token.isNullOrBlank())) {
+            throw java.io.IOException("Tutor session changed before dispatch")
+        }
         requestBuilder.removeHeader("Authorization")
         if (!token.isNullOrBlank()) requestBuilder.header("Authorization", "Bearer $token")
         // The tenant interceptor consumes this tag from the same generation as the bearer.
         requestBuilder.tag(TenantSnapshot::class.java, TenantSnapshot(org))
         val response = chain.proceed(requestBuilder.build())
-        if (sessionId != sessionStore.getSessionId()) {
+        if (sessionId != sessionStore.getSessionId() ||
+            (tutor != null && tutor.org != sessionStore.getActiveOrganizationId())) {
             response.close()
             throw java.io.IOException("Session changed during request")
         }

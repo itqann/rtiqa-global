@@ -1,91 +1,145 @@
 package com.rtiqa.mobile.data.repository
 
+import com.rtiqa.core.ai.LocalTutor
+import com.rtiqa.core.ai.Practice
+import com.rtiqa.core.ai.StudyLesson
+import com.rtiqa.core.ai.StudyLevel
+import com.rtiqa.core.ai.StudyReply
+import com.rtiqa.core.data.di.AppDiContainer
 import com.rtiqa.core.network.api.NetworkAiGenerateRequest
-import com.rtiqa.core.network.api.RtiqaApiService
+import com.rtiqa.core.network.api.TutorHistoryTurn
+import com.rtiqa.core.network.api.TutorSession
+import com.rtiqa.core.network.session.RestSessionStoreImpl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 
-data class AiResult(
-    val text: String,
-    val isOfflineFallback: Boolean,
-    val error: Exception? = null
-)
+data class TutorOwner(val user: String?, val session: String?, val org: String?) {
+    val signedIn get() = !user.isNullOrBlank() && !session.isNullOrBlank()
+    override fun toString() = "TutorOwner(redacted)"
+}
 
-class AiRepository(
-    private val apiService: RtiqaApiService? = null
+enum class TutorIssue { SIGN_IN, UNAVAILABLE, OFFLINE, LIMIT, BLOCKED, INVALID, SAVE, IMAGE, SPEECH }
+
+data class TutorTurn(val question: String, val answer: String, val cloud: Boolean, val image: Boolean = false) {
+    override fun toString() = "TutorTurn(redacted)"
+}
+data class TutorResult(val reply: StudyReply?, val cloud: Boolean = false, val issue: TutorIssue? = null)
+
+data class TutorQuery(
+    val owner: TutorOwner, val prompt: String, val arabic: Boolean, val lesson: StudyLesson?,
+    val level: StudyLevel, val practice: Practice?, val number: Int, val online: Boolean,
+    val share: Boolean, val history: List<TutorHistoryTurn>, val jpeg: String?
 ) {
+    override fun toString() = "TutorQuery(redacted)"
+}
 
-    suspend fun askAiTutor(prompt: String, isArabic: Boolean = true): AiResult = withContext(Dispatchers.IO) {
-        // 1. Prioritize secure backend AI proxy to keep API keys strictly server-side
-        val service = apiService ?: com.rtiqa.core.network.RetrofitNetworkClient.activeApiService
-        if (service != null) {
-            try {
-                val response = service.generateAiGuidance(
-                    NetworkAiGenerateRequest(
-                        prompt = prompt,
-                        isArabic = isArabic
-                    )
-                )
-                if (response.isSuccessful && response.body()?.isServerProcessed == true && !response.body()?.text.isNullOrBlank()) {
-                    val serverAiResponse = response.body()!!
-                    return@withContext AiResult(
-                        text = serverAiResponse.text,
-                        isOfflineFallback = false
-                    )
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: java.io.IOException) {
-                // Network unavailable or offline - seamlessly proceed to local intelligent fallback
-            }
-        }
+interface TutorRepository {
+    fun current(owner: TutorOwner): Boolean
+    suspend fun availability(owner: TutorOwner): TutorIssue?
+    suspend fun answer(q: TutorQuery): TutorResult
+    suspend fun restore(owner: TutorOwner, lessonId: String?): List<TutorTurn>?
+    suspend fun save(owner: TutorOwner, lessonId: String?, turns: List<TutorTurn>?)
+}
 
-        // 2. Intelligent On-Device Offline AI Response Engine (Zero-connectivity guarantee)
-        return@withContext AiResult(
-            text = generateLocalEducationalResponse(prompt, isArabic),
-            isOfflineFallback = true
-        )
+/** Never dispatch a local question, restored transcript or guest message to a provider. */
+class AiRepository(private val app: AppDiContainer) : TutorRepository {
+    private val sessions get() = app.restSessionStore
+    private val encrypted get() = app.coreDiContainer.securityManager
+    private val key = RestSessionStoreImpl.TUTOR_HISTORY_KEY
+
+    override fun current(owner: TutorOwner): Boolean = synchronized(sessions) {
+        owner.session == sessions.getSessionId() && owner.org == sessions.getActiveOrganizationId() &&
+            (if (owner.signedIn) sessions.matchesOwner() && owner.user == encrypted.getEncryptedString("user_id")
+            else owner.session == null && owner.user == null)
     }
 
-    private fun generateLocalEducationalResponse(prompt: String, isArabic: Boolean): String {
-        val lowerPrompt = prompt.lowercase()
+    private fun tag(owner: TutorOwner) = TutorSession(checkNotNull(owner.session), owner.org)
 
-        if (isArabic) {
-            return when {
-                lowerPrompt.contains("حساب") || lowerPrompt.contains("رياضيات") || lowerPrompt.contains("math") -> {
-                    "### مهارات الحساب الذهني والرياضيات 🧮\n\n- **تجزئة الأرقام:** جزّئ العمليات المعقدة إلى أعداد عشرية (مضاعفات 10 و 100).\n- **قواعد الضرب السريع:** استخدم الحساب المضاعف لتبسيط ضرب الأعداد الكبيرة.\n- **التدريب اليومي:** ننصح بإكمال تحدي 'سرعة الرياضيات' اليومي لرفع معدل XP!"
-                }
-                lowerPrompt.contains("ذاكرة") || lowerPrompt.contains("تركيز") || lowerPrompt.contains("memory") -> {
-                    "### تقنيات تعزيز الذاكرة والتركيز 🧠\n\n- **قصر الذاكرة (Memory Palace):** اربط المفاهيم بأماكن مألوفة لتسهيل الاسترجاع الفوري.\n- **الاسترجاع النشط (Active Recall):** اختبر نفسك بعد 10 دقائق من قراءة أي درس تعليمي.\n- **لعبة مصفوفة الذاكرة:** تدرّب يومياً على حفظ الأنماط البصرية في قسم الألعاب الذهنية."
-                }
-                lowerPrompt.contains("ذكاء") || lowerPrompt.contains("تعلم") -> {
-                    "### أهلاً بك في منصة رتقاء! 🎓\n\nالذكاء الاصطناعي والتعلم العميق يعتمدان على ثلاث ركائز أساسية:\n1. **جودة البيانات:** الأساس المتين لبناء نماذج تعليمية دقيقة.\n2. **الشبكات العصبية:** لتمثيل العلاقات بين المفاهيم والمعارف.\n3. **التكرار التكيفي:** لتقليل الأخطاء وتحسين الفهم مع كل محاولة.\n\n`ملاحظة:` نظام رتقاء يعمل بكفاءة تامة حتى دون اتصال بالإنترنت!"
-                }
-                lowerPrompt.contains("كوتلن") || lowerPrompt.contains("أندرويد") -> {
-                    "### كوتلن و Jetpack Compose 🚀\n\nتعتبر كوتلن اللغة المعتمدة لتطوير تطبيقات الأجهزة الذكية الحديثة.\n\n```kotlin\n@Composable\nfun RtiqaSkillBadge(skillName: String, level: Int) {\n    Badge { Text(\"\$skillName: Lvl \$level\") }\n}\n```\nتتميز Compose بالتدفق أحادي الاتجاه للبيانات (UDF) وإعادة التشكيل الذكية."
-                }
-                else -> {
-                    "### الإرشاد التعليمي المباشر من رتقاء 💡\n\nسؤالك حول: \"$prompt\"\n\n- **المفهوم الرئيسي:** يتطلب هذا الموضوع استيعاب النماذج الأساسية والتطبيق العملي.\n- **الخطوة التالية:** نوصي بمراجعة درس 'أساسيات النظام' وتطبيق التقييم التفاعلي لجمع المزيد من نقاط XP و Rtiqa Coins!"
-                }
+    override suspend fun availability(owner: TutorOwner): TutorIssue? = withContext(Dispatchers.IO) {
+        if (!owner.signedIn || !current(owner) || sessions.getSessionToken() == null) return@withContext TutorIssue.SIGN_IN
+        try {
+            val response = withTimeoutOrNull(5500L) { app.apiService.tutorAvailability(tag(owner)) }
+                ?: return@withContext TutorIssue.OFFLINE
+            if (response.isSuccessful && response.body()?.available == true && current(owner)) null
+            else issue(response.code())
+        } catch (e: CancellationException) { throw e }
+          catch (_: java.io.IOException) { TutorIssue.OFFLINE }
+          catch (_: Exception) { TutorIssue.UNAVAILABLE }
+    }
+
+    override suspend fun answer(q: TutorQuery): TutorResult = withContext(Dispatchers.IO) {
+        check(current(q.owner))
+        fun local(reason: TutorIssue? = null): TutorResult {
+            if (q.jpeg != null) return TutorResult(null, issue = reason ?: TutorIssue.IMAGE)
+            return TutorResult(LocalTutor.reply(q.prompt, q.arabic, q.lesson, q.level, q.practice, q.number), issue = reason)
+        }
+        if (!q.share) return@withContext local()
+        if (!q.online) return@withContext local(TutorIssue.OFFLINE)
+        if (!q.owner.signedIn || sessions.getSessionToken() == null) return@withContext local(TutorIssue.SIGN_IN)
+        val body = NetworkAiGenerateRequest(
+            prompt = q.prompt, isArabic = q.arabic, level = q.level.name,
+            lessonId = q.lesson?.id, history = q.history.takeLast(3), imageJpeg = q.jpeg, shareWithTutor = true
+        )
+        try {
+            val response = withTimeoutOrNull(26_000L) {
+                app.apiService.generateAiGuidance(body, tag(q.owner))
+            } ?: return@withContext local(TutorIssue.OFFLINE)
+            check(current(q.owner))
+            val answer = response.body()
+            if (response.isSuccessful && answer != null && answer.isServerProcessed &&
+                answer.model.isNotBlank() && answer.text.isNotBlank() && answer.text.length <= 6500) {
+                TutorResult(StudyReply(answer.text.trim()), cloud = true)
+            } else {
+                val reason = issue(response.code())
+                // Do not reinterpret a content moderation refusal as a loss of connectivity.
+                if (reason == TutorIssue.BLOCKED || reason == TutorIssue.INVALID) TutorResult(null, issue = reason)
+                else local(reason)
             }
-        } else {
-            return when {
-                lowerPrompt.contains("math") || lowerPrompt.contains("calculate") -> {
-                    "### Mental Math & Numerical Agility 🧮\n\n- **Chunking:** Break large arithmetic calculations into components of 10 and 100.\n- **Anchor Numbers:** Round to nearest tens before adjusting remaining differences.\n- **Daily Practice:** Complete today's Math Speed Challenge to earn bonus XP!"
-                }
-                lowerPrompt.contains("memory") || lowerPrompt.contains("focus") -> {
-                    "### Memory Retention & Cognitive Focus 🧠\n\n- **Memory Palace:** Associate concepts with familiar spatial anchors.\n- **Active Recall:** Test yourself shortly after reading rather than passive rereading.\n- **Cognitive Matrix:** Practice visual pattern retention in the Brain Games Hub."
-                }
-                lowerPrompt.contains("quantum") || lowerPrompt.contains("physics") -> {
-                    "### Quantum Computing & Superposition ⚛️\n\nIn classical computing, bits exist strictly as `0` or `1`. Quantum computing uses **qubits**, which leverage **superposition** to exist in a linear combination of states simultaneously.\n\n- **Superposition:** `|Ψ⟩ = α|0⟩ + β|1⟩`\n- **Entanglement:** Strong correlation between qubits regardless of physical distance."
-                }
-                lowerPrompt.contains("kotlin") || lowerPrompt.contains("architecture") || lowerPrompt.contains("compose") -> {
-                    "### Clean Architecture & Coroutines in Kotlin 📱\n\nClean Architecture separates your codebase into decoupled layers:\n\n1. **Domain Layer:** Pure business models, use cases, and contracts.\n2. **Data Layer:** Room DAOs, Retrofit API services, offline sync managers.\n3. **UI Layer:** Jetpack Compose, ViewModels, and StateFlow."
-                }
-                else -> {
-                    "### Rtiqa AI Tutor Guidance 🌟\n\nRegarding your inquiry: \"$prompt\"\n\n- **Core Concept:** Breakdown complex subjects into bite-sized mental models.\n- **Actionable Step:** Use the Quiz and Games engines to test your retention and earn XP rewards.\n\n*Note: Rtiqa Smart Offline Engine is active, ensuring uninterrupted AI study assistance!*"
-                }
+        } catch (e: CancellationException) { throw e }
+          catch (_: java.io.IOException) { local(TutorIssue.OFFLINE) }
+          catch (_: Exception) { local(TutorIssue.UNAVAILABLE) }
+    }
+
+    private fun issue(status: Int) = when (status) {
+        401 -> TutorIssue.SIGN_IN
+        400, 413, 415 -> TutorIssue.INVALID
+        422 -> TutorIssue.BLOCKED
+        429 -> TutorIssue.LIMIT
+        else -> TutorIssue.UNAVAILABLE
+    }
+
+    // One explicitly saved, bounded transcript. Logout, session and tenant changes erase the slot.
+    override suspend fun restore(owner: TutorOwner, lessonId: String?) = withContext(Dispatchers.IO) {
+        synchronized(sessions) {
+            if (!owner.signedIn || !current(owner)) return@synchronized null
+            val saved = encrypted.getEncryptedString(key)?.let { JSONObject(it) } ?: return@synchronized null
+            if (saved.getString("uid") != owner.user || saved.getString("sid") != owner.session ||
+                saved.getString("org") != owner.org.orEmpty() || saved.getString("lesson") != lessonId.orEmpty()
+            ) return@synchronized null
+            val pairs = saved.getJSONArray("turns")
+            List(pairs.length().coerceAtMost(12)) { i ->
+                val pair = pairs.getJSONObject(i)
+                TutorTurn(pair.getString("question"), pair.getString("answer"), pair.getBoolean("cloud"))
             }
+        }
+    }
+
+    override suspend fun save(owner: TutorOwner, lessonId: String?, turns: List<TutorTurn>?) = withContext(Dispatchers.IO) {
+        synchronized(sessions) {
+            if (!owner.signedIn || !current(owner)) return@synchronized
+            val json = turns?.let {
+                val pairs = JSONArray()
+                it.filterNot { pair -> pair.image }.takeLast(12).forEach { pair ->
+                    pairs.put(JSONObject().put("question", pair.question).put("answer", pair.answer).put("cloud", pair.cloud))
+                }
+                JSONObject().put("uid", owner.user).put("sid", owner.session).put("org", owner.org.orEmpty())
+                    .put("lesson", lessonId.orEmpty()).put("turns", pairs).toString()
+            }
+            encrypted.replaceEncrypted(mapOf(key to json))
         }
     }
 }

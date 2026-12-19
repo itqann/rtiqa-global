@@ -50,6 +50,7 @@ class CoursesListViewModel(
 ) : BaseViewModel<CoursesListUiState, CoursesListUiAction, CoursesListUiEvent>(CoursesListUiState()) {
 
     private var searchJob: Job? = null
+    private var coursesJob: Job? = null
 
     init {
         loadCourses()
@@ -63,7 +64,8 @@ class CoursesListViewModel(
             searchQuery = currentState.searchQuery.ifBlank { null },
             filterCategory = currentState.selectedCategory
         )
-        getPagedCoursesUseCase(request)
+        coursesJob?.cancel()
+        coursesJob = getPagedCoursesUseCase(request)
             .onEach { paged ->
                 setState {
                     copy(
@@ -111,9 +113,17 @@ class CoursesListViewModel(
     private fun syncCourses() {
         viewModelScope.launch {
             setState { copy(isLoading = true) }
-            syncCoursesUseCase?.invoke()
-            setState { copy(isLoading = false) }
-            sendEvent(CoursesListUiEvent.ShowMessage("تمت مزامنة المقررات بنجاح"))
+            try {
+                val sync = syncCoursesUseCase
+                if (sync == null) {
+                    sendEvent(CoursesListUiEvent.ShowMessage("المزامنة غير متاحة"))
+                } else {
+                    sync.invoke()
+                    loadCourses()
+                }
+            } finally {
+                setState { copy(isLoading = false) }
+            }
         }
     }
 

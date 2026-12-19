@@ -78,6 +78,7 @@ fun CoursesListScreen(
             )
             IconButton(
                 onClick = { viewModel.onAction(CoursesListUiAction.SyncRequested) },
+                enabled = !uiState.isLoading,
                 modifier = Modifier.testTag("sync_courses_btn")
             ) {
                 Icon(
@@ -149,7 +150,7 @@ fun CoursesListScreen(
             uiState.courses.isEmpty() -> {
                 RdsEmptyState(
                     title = "لا توجد مقررات",
-                    description = "لم يتم العثور على مقررات تطابق بحثك"
+                    description = if (uiState.searchQuery.isNotBlank() || uiState.selectedCategory != null) "لم يتم العثور على مقررات تطابق البحث أو التصنيف" else "لا توجد مقررات متاحة حاليًا. يمكنك تحديث القائمة."
                 )
             }
             else -> {
@@ -251,7 +252,7 @@ fun CourseListItemCard(
                     color = MaterialTheme.colorScheme.primary
                 )
 
-                if (!course.isDownloaded) {
+                if (!course.isDownloaded && course.isOfflineDownloadable) {
                     IconButton(onClick = onDownloadRequest) {
                         Icon(
                             imageVector = RdsIcons.Download,

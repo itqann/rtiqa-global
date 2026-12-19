@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rtiqa.mobile.ui.games.garden.GardenEntry
 
 data class GameItem(
     val type: GameType,
@@ -76,6 +77,7 @@ data class GameItem(
 @Composable
 fun GamesHubScreen(
     viewModel: GamesViewModel,
+    onOpenGarden: () -> Unit,
     isArabic: Boolean,
     onBack: () -> Unit,
     onLaunchGame: (GameType, GameDifficulty, AgeGroup) -> Unit
@@ -89,6 +91,7 @@ fun GamesHubScreen(
         onSelectDifficulty = { viewModel.setDifficulty(it) },
         onClearLastSubmission = { viewModel.clearLastSubmissionResult() },
         onLaunchGame = onLaunchGame,
+        onOpenGarden = onOpenGarden,
         onSyncNow = { viewModel.syncNow() }
     )
 }
@@ -102,7 +105,8 @@ fun GamesHubContent(
     onSelectDifficulty: (GameDifficulty) -> Unit,
     onClearLastSubmission: () -> Unit,
     onLaunchGame: (GameType, GameDifficulty, AgeGroup) -> Unit,
-    onSyncNow: () -> Unit = {}
+    onSyncNow: () -> Unit = {},
+    onOpenGarden: () -> Unit = {}
 ) {
     var selectedGameType by remember { mutableStateOf<GameType?>(null) }
     var showDifficultyDialog by remember { mutableStateOf(false) }
@@ -267,6 +271,10 @@ fun GamesHubContent(
                     )
                 }
             }
+        }
+
+        item(key = "play_and_learn") {
+            GardenEntry(isArabic, onOpenGarden)
         }
 
         // Age Group Selector
@@ -655,7 +663,7 @@ fun GamesHubContent(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (isArabic) "أكمل أي لعبة أعلاه ليتم احتساب نتيجتك ونقاط XP وحفظها هنا." else "Complete any game above to calculate and save your score and XP here.",
+                            text = if (isArabic) "أكمل إحدى الألعاب الذهنية لتظهر نتيجتك ونقاطك هنا." else "Complete a brain game to see your score and XP here.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

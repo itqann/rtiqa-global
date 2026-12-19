@@ -269,8 +269,8 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (isArabic) "تمرن على سرعة الرياضيات، الذاكرة والمنطق واكسب نقاط XP إضافية!"
-                            else "Practice math speed, memory & logic to earn bonus XP!",
+                            text = if (isArabic) "اكتشف الحروف والعدّ والرسم، أو تحدَّ نفسك في الحساب والذاكرة!"
+                            else "Explore letters, counting and drawing, or try math and memory challenges!",
                             color = Color.White.copy(alpha = 0.8f),
                             fontSize = 12.sp
                         )

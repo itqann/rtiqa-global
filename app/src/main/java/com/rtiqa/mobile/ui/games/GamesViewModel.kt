@@ -4,11 +4,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
+import com.rtiqa.core.data.datastore.dataStore
 import com.rtiqa.core.data.di.AppDiContainer
 import com.rtiqa.core.domain.result.RtiqaResult
 import com.rtiqa.mobile.data.local.RtiqaDatabase
 import com.rtiqa.mobile.data.remote.NetworkMonitor
 import com.rtiqa.mobile.data.repository.UserRepository
+import com.rtiqa.mobile.ui.games.garden.GardenProgressStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,9 +83,10 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
         .map { it?.id?.takeIf(String::isNotBlank) }
         .distinctUntilChanged()
 
+    internal val gardenProgress = GardenProgressStore(application.dataStore, viewModelScope)
     val mathDraftStore = MathRoundDraftStore(database.mathRoundDraftDao())
     // Null means the initial session lookup has not completed, not an anonymous player.
-    val mathOwnerKey: StateFlow<String?> = activeOwnerFlow.map {
+    val gameOwnerKey: StateFlow<String?> = activeOwnerFlow.map {
         it ?: GUEST_OWNER_ID
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 

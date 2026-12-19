@@ -930,9 +930,29 @@ fun RtiqaApp(
                 )
             }
 
+            composable("play_and_learn") {
+                val currentOwner by gamesViewModel.gameOwnerKey.collectAsState()
+                val owner = currentOwner
+                if (owner == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        androidx.compose.material3.CircularProgressIndicator()
+                    }
+                } else {
+                    key(owner) {
+                        com.rtiqa.mobile.ui.games.garden.GardenScreen(
+                            owner = owner,
+                            store = gamesViewModel.gardenProgress,
+                            isArabic = isArabic,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                }
+            }
+
             composable("games_hub") {
                 com.rtiqa.mobile.ui.games.GamesHubScreen(
                     viewModel = gamesViewModel,
+                    onOpenGarden = { navController.navigate("play_and_learn") { launchSingleTop = true } },
                     isArabic = isArabic,
                     onBack = { navController.popBackStack() },
                     onLaunchGame = { gameType, difficulty, ageGroup ->
@@ -972,7 +992,7 @@ fun RtiqaApp(
 
                 when (gameType) {
                     com.rtiqa.mobile.ui.games.GameType.MATH_SPEED -> {
-                        val mathOwner by gamesViewModel.mathOwnerKey.collectAsState()
+                        val mathOwner by gamesViewModel.gameOwnerKey.collectAsState()
                         val owner = mathOwner
                         if (owner == null) {
                             androidx.compose.material3.CircularProgressIndicator()

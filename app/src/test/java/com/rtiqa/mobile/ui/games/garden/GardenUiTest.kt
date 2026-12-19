@@ -1,0 +1,96 @@
+package com.rtiqa.mobile.ui.games.garden
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.LayoutDirection
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h740dp")
+class GardenUiTest {
+    @get:Rule val compose = createComposeRule()
+    private fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    @Test
+    fun arabicAppCanLearnEnglishTraceAndResumeTheSolvedQuestion() {
+        val saved = mutableListOf<String>()
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MaterialTheme(colorScheme = darkColorScheme()) {
+                    GardenContent(GardenProgress(), true, { saved.add(it.lesson.symbol) }, {})
+                }
+            }
+        }
+        compose.onNodeWithText("حروفي الإنجليزية").assertExists()
+        tap("garden_ENGLISH")
+        compose.onNodeWithTag("garden_word").assertTextEquals("apple")
+        tap("garden_answer_0")
+        compose.onNodeWithTag("garden_answer_0").assertIsNotEnabled()
+        tap("garden_trace")
+        tap("garden_guide_1")
+        tap("garden_colour_2")
+        compose.onNodeWithTag("garden_canvas").performScrollTo().performTouchInput { click(center) }
+        compose.onNodeWithTag("garden_undo").assertIsEnabled()
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("garden_colour_2").assertIsSelected()
+        tap("garden_undo")
+        compose.onNodeWithTag("garden_clear").assertIsNotEnabled()
+        // The Done action is pinned above the scrollable drawing area.
+        compose.onNodeWithTag("garden_done").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("garden_answer_0").assertIsNotEnabled()
+        tap("garden_next")
+        compose.onNodeWithTag("garden_word").assertTextEquals("bear")
+        assertEquals(listOf("A"), saved)
+    }
+
+    @Test
+    fun fruitCanOnlyBePickedOnceAndZeroIsPlayableInBothDigitForms() {
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                GardenContent(GardenProgress(), false, {}, {})
+            }
+        }
+        tap("garden_NUMBERS")
+        tap("garden_fruit_0")
+        compose.onNodeWithTag("garden_fruit_0").assertIsNotEnabled()
+        compose.onNodeWithTag("garden_basket").assertTextContains("In your basket · 1")
+        tap("garden_digits")
+        compose.onNodeWithTag("garden_answer_1").assertTextContains("١")
+        tap("garden_picker")
+        tap("garden_tile_0")
+        compose.onNodeWithTag("garden_empty").assertExists()
+        compose.onNodeWithTag("garden_fruit_0").assertDoesNotExist()
+        tap("garden_answer_0")
+        compose.onNodeWithTag("garden_feedback").assertTextContains("zero", substring = true)
+    }
+
+    @Test
+    fun lastArabicLetterFinishesAShortRoundAndReturnsToDrawingStudio() {
+        compose.setContent { MaterialTheme { GardenContent(GardenProgress(), false, {}, {}) } }
+        tap("garden_ARABIC")
+        tap("garden_picker")
+        tap("garden_tile_27")
+        compose.onNodeWithTag("garden_word").assertTextEquals("يَد")
+        tap("garden_answer_27")
+        tap("garden_next")
+        compose.onNodeWithTag("garden_complete").assertExists()
+        tap("garden_menu")
+        tap("garden_studio")
+        tap("garden_guide_1")
+        compose.onNodeWithTag("garden_canvas").performScrollTo().performTouchInput { swipeLeft() }
+        tap("garden_clear")
+        compose.onNodeWithTag("garden_undo").assertIsNotEnabled()
+    }
+}

@@ -29,13 +29,14 @@ def probe(path, expected):
 
 def official_release():
     # The direct distribution workflow probes the service both before signing
-    # and immediately before publication. Both probes must require both games on V17.
+    # and immediately before publication. Both probes must require the complete V19 launch contract.
     return os.environ.get("GITHUB_WORKFLOW_REF") == (
         "itqann/rtiqa-global/.github/workflows/release.yml@refs/heads/main"
     )
 
 
-def check(expect_math=False, expect_v18=False):
+def check(expect_math=False, expect_v18=False, expect_v19=False):
+    expect_v19 = expect_v19 or official_release()
     if probe("/live", 200).strip() != b"OK":
         raise SystemExit("STOP unexpected liveness response")
     health = json.loads(probe("/health", 200))
@@ -47,7 +48,21 @@ def check(expect_math=False, expect_v18=False):
     if status.get("environment") != "production":
         raise SystemExit("STOP unexpected runtime environment")
     probe("/api/v1/courses", 401)
-    if expect_v18:
+    if expect_v19:
+        if (status.get("schema_version") != "19" or
+                status.get("game_sync") != "MATH_SPEED,MEMORY_MATRIX" or
+                status.get("global_curriculum") != "ENABLED" or
+                status.get("logic_cup") != "ENABLED"):
+            raise SystemExit("STOP V19 first-release server contract is not active")
+        probe("/api/v1/games/records", 401)
+        probe("/api/v1/courses/curricula", 401)
+        cup = json.loads(probe("/api/v1/logic-cup", 200))
+        if (not isinstance(cup, dict) or cup.get("status") not in
+                {"UNAVAILABLE", "UPCOMING", "ACTIVE", "FINISHING", "COMPLETED"} or
+                "questions" in cup):
+            raise SystemExit("STOP unexpected anonymous Logic Cup response")
+        print("V19 games, curriculum, Logic Cup and anonymous boundaries verified", flush=True)
+    elif expect_v18:
         if (status.get("schema_version") != "18" or
                 status.get("game_sync") != "MATH_SPEED,MEMORY_MATRIX" or
                 status.get("global_curriculum") != "ENABLED"):
@@ -70,5 +85,7 @@ if __name__ == "__main__":
                         help="Verify the combined V17 math and memory contract before rollout")
     parser.add_argument("--expect-v18", action="store_true",
                         help="Verify the V18 global curriculum and combined games contract after approved rollout")
+    parser.add_argument("--expect-v19", action="store_true",
+                        help="Verify the complete first-release contract on V19")
     args = parser.parse_args()
-    check(args.expect_math or official_release(), expect_v18=args.expect_v18)
+    check(args.expect_math, expect_v18=args.expect_v18, expect_v19=args.expect_v19)

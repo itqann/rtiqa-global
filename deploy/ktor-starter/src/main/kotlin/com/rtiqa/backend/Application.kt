@@ -96,7 +96,9 @@ fun Application.module() {
                 "auth_provider" to authProvider,
                 "db_provider" to dbProvider,
                 "schema_version" to ReleaseSchema.migrations.size.toString(),
-                "game_sync" to ReleaseSchema.supportedGames.joinToString(",").ifEmpty { "DISABLED" }
+                "game_sync" to ReleaseSchema.supportedGames.joinToString(",").ifEmpty { "DISABLED" },
+                "global_curriculum" to if (ReleaseSchema.globalCurriculum) "ENABLED" else "DISABLED",
+                "logic_cup" to if (ReleaseSchema.logicCup) "ENABLED" else "DISABLED"
             ))
         }
         

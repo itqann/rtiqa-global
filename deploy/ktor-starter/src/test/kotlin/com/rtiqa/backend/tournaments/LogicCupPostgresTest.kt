@@ -36,6 +36,24 @@ class LogicCupPostgresTest {
             try {
                 applyReleaseSchema(connection)
                 seedProfiles(connection)
+                connection.createStatement().use { statement ->
+                    statement.executeQuery("""
+                        SELECT count(*) FROM tournament_questions
+                        WHERE tournament_id = (SELECT id FROM tournaments WHERE slug = 'logic-cup')
+                    """).use { rows ->
+                        assertTrue(rows.next())
+                        assertEquals(0, rows.getInt(1))
+                    }
+                }
+                connection.sql("""
+                    INSERT INTO tournament_questions (
+                        tournament_id, question_index, prompt_ar, prompt_en, options_ar, options_en, correct_option_index, points
+                    )
+                    SELECT t.id, n, 'اختبار ' || n, 'Fixture ' || n,
+                        '["اختبار أ","اختبار ب","اختبار ج","اختبار د"]',
+                        '["fixture A","fixture B","fixture C","fixture D"]', 2, 10
+                    FROM tournaments t CROSS JOIN generate_series(1, 10) n WHERE t.slug = 'logic-cup'
+                """)
                 val question = connection.createStatement().use {
                     it.executeQuery("SELECT id FROM tournament_questions WHERE question_index = 1").use { rows ->
                         assertTrue(rows.next())

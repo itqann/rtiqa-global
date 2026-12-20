@@ -10,8 +10,10 @@ import com.rtiqa.core.ai.StudyReply
 import com.rtiqa.core.data.di.AppDiContainer
 import com.rtiqa.core.network.api.NetworkAiGenerateRequest
 import com.rtiqa.core.network.api.NetworkAiGenerateResponse
+import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.core.network.api.TutorSession
 import com.rtiqa.core.network.session.RestSessionStoreImpl
+import com.rtiqa.core.security.SecurityManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,10 +48,18 @@ interface TutorRepository {
 }
 
 /** Never dispatch a local question, restored transcript or guest message to a provider. */
-class AiRepository(private val app: AppDiContainer) : TutorRepository {
-    override val model: TutorModel by lazy { PhoneTutorModel(app.context) }
-    private val sessions get() = app.restSessionStore
-    private val encrypted get() = app.coreDiContainer.securityManager
+class AiRepository internal constructor(
+    private val sessions: RestSessionStoreImpl,
+    private val encrypted: SecurityManager,
+    private val api: () -> RtiqaApiService,
+    modelFactory: () -> TutorModel? = { null }
+) : TutorRepository {
+    constructor(app: AppDiContainer) : this(
+        app.restSessionStore, app.coreDiContainer.securityManager, { app.apiService },
+        { PhoneTutorModel(app.context) }
+    )
+
+    override val model: TutorModel? by lazy(modelFactory)
     private val key = RestSessionStoreImpl.TUTOR_HISTORY_KEY
 
     override fun current(owner: TutorOwner): Boolean = synchronized(sessions) {
@@ -71,7 +81,7 @@ class AiRepository(private val app: AppDiContainer) : TutorRepository {
                 val expectedModel: String
                 if (lessonId == null) {
                     // A fixed anonymous request returns every level in both languages.
-                    val packet = app.apiService.dailyTutor()
+                    val packet = api().dailyTutor()
                     if (!packet.isSuccessful) return@withTimeoutOrNull failed(issue(packet.code()))
                     val locale = if (request.arabic) "ar" else "en"
                     answer = packet.body()?.get("${locale}_${request.level.name}")
@@ -80,7 +90,7 @@ class AiRepository(private val app: AppDiContainer) : TutorRepository {
                     if (!owner.signedIn || owner.org == null || sessions.getSessionToken() == null) {
                         return@withTimeoutOrNull failed(TutorIssue.SIGN_IN)
                     }
-                    val checkAccess = app.apiService.tutorAvailability(tag(owner))
+                    val checkAccess = api().tutorAvailability(tag(owner))
                     if (!checkAccess.isSuccessful) return@withTimeoutOrNull failed(issue(checkAccess.code()))
                     val access = checkAccess.body()
                     // An older server backed by a general provider cannot authorize this request.
@@ -91,7 +101,7 @@ class AiRepository(private val app: AppDiContainer) : TutorRepository {
                         prompt = "LESSON_REVIEW_V1", isArabic = request.arabic, level = request.level.name,
                         lessonId = lessonId, shareWithTutor = true
                     )
-                    val response = app.apiService.generateAiGuidance(query, tag(owner))
+                    val response = api().generateAiGuidance(query, tag(owner))
                     if (!response.isSuccessful) return@withTimeoutOrNull failed(issue(response.code()))
                     answer = response.body()
                     expectedModel = "rtiqa-lesson-v1"

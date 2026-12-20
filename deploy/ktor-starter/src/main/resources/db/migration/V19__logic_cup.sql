@@ -9,45 +9,27 @@ INSERT INTO tournaments (
     'GLOBAL', 'SCIENCE_LOGIC', 'ALL', 'DRAFT', 15, 10, 0, 0, NULL, true
 );
 
-INSERT INTO tournament_questions (
-    tournament_id, question_index, prompt_ar, prompt_en, options_ar, options_en,
-    correct_option_index, points
-)
-SELECT '74ca370d-1683-4097-adac-d779593940c1', q.*
-FROM (VALUES
-    (1, 'ما العدد التالي؟ ٣، ٦، ١٢، ٢٤', 'What comes next? 3, 6, 12, 24',
-        '["٢٧","٣٦","٤٨","٥٤"]', '["27","36","48","54"]', 2, 10),
-    (2, 'كل المربعات مستطيلات. الشكل أ مربع. ما الذي نعرفه يقينًا؟',
-        'All squares are rectangles. Shape A is a square. What must be true?',
-        '["الشكل أ دائرة","الشكل أ مستطيل","كل المستطيلات مربعات","الشكل أ بلا أضلاع"]',
-        '["A is a circle","A is a rectangle","All rectangles are squares","A has no sides"]', 1, 10),
-    (3, 'ليلى قبل سامر في الطابور، وسامر قبل نور. من في الوسط بين الثلاثة؟',
-        'Layla is ahead of Sam in line, and Sam is ahead of Noor. Who is in the middle of the three?',
-        '["ليلى","نور","لا يمكن تحديده","سامر"]', '["Layla","Noor","It cannot be determined","Sam"]', 3, 10),
-    (4, 'في كيس ٣ كرات حمراء وكرتان زرقاوان. ما أقل عدد تسحبه دون نظر لتضمن كرتين من اللون نفسه؟',
-        'A bag has 3 red balls and 2 blue balls. What is the fewest you must draw blindly to guarantee two of the same color?',
-        '["٣","٢","٤","٥"]', '["3","2","4","5"]', 0, 10),
-    (5, 'تتكرر الأشكال بهذا الترتيب: دائرة، مثلث، مربع. ما الشكل الثامن؟',
-        'The shapes repeat in this order: circle, triangle, square. What is the eighth shape?',
-        '["دائرة","مربع","مثلث","مستطيل"]', '["Circle","Square","Triangle","Rectangle"]', 2, 10),
-    (6, 'إذا كان المصباح يعمل فإن الغرفة مضاءة. الغرفة غير مضاءة. ما الاستنتاج الذي يلزم؟',
-        'If the lamp is working, the room is lit. The room is unlit. What must follow?',
-        '["المصباح يعمل","المصباح لا يعمل","الغرفة مضاءة","لا يمكن استنتاج شيء عن المصباح"]',
-        '["The lamp is working","The lamp is not working","The room is lit","Nothing follows about the lamp"]', 1, 10),
-    (7, 'عدد أكبر من ٢٠ وأصغر من ٣٠، زوجي ويقبل القسمة على ٣. ما هو؟',
-        'A number is greater than 20 and less than 30, even, and divisible by 3. What is it?',
-        '["٢١","٢٢","٢٧","٢٤"]', '["21","22","27","24"]', 3, 10),
-    (8, 'في شبكة مربعات، تنتقل خطوة واحدة يمينًا أو خطوة واحدة إلى أعلى في كل حركة. كم مسارًا مختلفًا يتكون من خطوتين يمينًا وخطوة إلى أعلى؟',
-        'On a square grid, each move is one step right or one step up. How many different paths use two right steps and one up step?',
-        '["٣","٢","٤","٦"]', '["3","2","4","6"]', 0, 10),
-    (9, 'تحتوي ثلاثة صناديق على تفاح فقط، أو برتقال فقط، أو النوعين. كل الملصقات خاطئة. من أي صندوق تسحب ثمرة واحدة لتعرف محتويات الصناديق الثلاثة؟',
-        'Three boxes contain apples only, oranges only, or both. Every label is wrong. Which box should you draw one fruit from to identify all three contents?',
-        '["المكتوب عليه تفاح","المكتوب عليه برتقال","المكتوب عليه النوعان","لا يمكن بثمرة واحدة"]',
-        '["Labeled apples","Labeled oranges","Labeled both","One fruit is insufficient"]', 2, 10),
-    (10, 'إذا بدأ النمط بـ ٢ وكانت كل زيادة أكبر من سابقتها بواحد، فأكمل: ٢، ٤، ٧، ١١، ؟',
-        'Starting at 2, each increase is one greater than the last. Complete the pattern: 2, 4, 7, 11, ?',
-        '["١٤","١٦","١٥","١٧"]', '["14","16","15","17"]', 1, 10)
-) AS q(question_index,prompt_ar,prompt_en,options_ar,options_en,correct_option_index,points);
+-- The owner imports a private bank using ops/load-logic-cup.sql.
+CREATE FUNCTION require_logic_cup_bank() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, mobile, pg_temp AS $$
+BEGIN
+    IF NOT (
+        SELECT count(*) = NEW.total_questions
+            AND count(*) FILTER (WHERE question_index BETWEEN 1 AND NEW.total_questions) = NEW.total_questions
+        FROM mobile.tournament_questions WHERE tournament_id = NEW.id
+    ) THEN
+        RAISE EXCEPTION 'A complete private Logic Cup question bank is required before publication'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION require_logic_cup_bank() FROM PUBLIC;
+
+CREATE TRIGGER require_logic_cup_bank_on_publication
+BEFORE UPDATE OF status ON tournaments
+FOR EACH ROW
+WHEN (OLD.slug = 'logic-cup' AND OLD.status = 'DRAFT' AND NEW.status <> 'DRAFT')
+EXECUTE FUNCTION require_logic_cup_bank();
 
 ALTER TABLE tournaments ADD COLUMN results_finalized_at timestamptz;
 ALTER TABLE tournament_participants ADD COLUMN attempt_deadline timestamptz;

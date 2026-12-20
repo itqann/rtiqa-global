@@ -44,4 +44,48 @@ pg createdb -U rtiqa_test recovery
 pg pg_dump -U rtiqa_test -Fc -d foundation | pg pg_restore -U rtiqa_test -d recovery --single-transaction --exit-on-error
 python3 migrate.py | sql recovery
 echo 'Verified initial migration, replay, isolation, history protection and restore.'
+if [[ "$release" == 19 && "$container" == native ]]; then
+    # Exercise the actual operator loader on the disposable restored copy with synthetic labels.
+    bank="$work/test-bank.csv"
+    cup_query() { pg psql -XqAt -U rtiqa_test -d recovery -c "$1"; }
+    load_bank() { pg psql -Xq -U rtiqa_test -d recovery -f load-logic-cup.sql; }
+    count_query="SELECT count(*) FROM mobile.tournament_questions WHERE correct_option_index=2"
+    (
+        printf '%s\n' 'question_index,prompt_ar,prompt_en,options_ar,options_en,correct_option_index'
+        for index in {1..10}; do
+            printf '%s,اختبار %s,Fixture %s,"%s","%s",2\n' "$index" "$index" "$index" \
+                '[""أ"",""ب"",""ج"",""د""]' '[""A"",""B"",""C"",""D""]'
+        done
+    ) >"$bank"
+    if echo "UPDATE mobile.tournaments SET status='UPCOMING' WHERE slug='logic-cup'" | sql recovery 2>"$errors"; then
+        echo 'Publication accepted without a question bank' >&2
+        exit 1
+    fi
+    grep -Fq 'A complete private Logic Cup question bank is required' "$errors"
+    if pg psql -Xq -U rtiqa_test -d recovery -c 'SET ROLE rtiqa_runtime' \
+        -f load-logic-cup.sql <"$bank" 2>"$errors"; then
+        echo 'Runtime role imported a private bank' >&2
+        exit 1
+    fi
+    load_bank <"$bank"
+    [[ $(cup_query "$count_query") == 10 ]]
+    if head -n 10 "$bank" | load_bank 2>"$errors"; then
+        echo 'Incomplete import accepted' >&2
+        exit 1
+    fi
+    grep -Fq 'Invalid Logic Cup bank' "$errors"
+    if sed '$s/,2$/,9/' "$bank" | load_bank 2>"$errors"; then
+        echo 'Invalid answer index accepted' >&2
+        exit 1
+    fi
+    [[ $(cup_query "$count_query") == 10 ]]
+    [[ $(cup_query "SET ROLE rtiqa_runtime; SELECT mobile.logic_cup_state()->>'status'") == UNAVAILABLE ]]
+    echo "UPDATE mobile.tournaments SET status='UPCOMING' WHERE slug='logic-cup'" | sql recovery
+    if load_bank <"$bank" 2>"$errors"; then
+        echo 'Import overwrote a published bank' >&2
+        exit 1
+    fi
+    grep -Fq 'Only the unpublished Logic Cup can be loaded' "$errors"
+    echo 'Private bank import, rollback and draft publication guard verified.'
+fi
 bash drill.sh "$container"

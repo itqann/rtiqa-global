@@ -49,13 +49,16 @@ class TutorRoutesTest {
         }
     }
 
-    private fun Application.moduleForTest(school: Boolean = false) {
+    private fun Application.moduleForTest(
+        school: Boolean = false, enabled: Boolean = true, withSession: Boolean = true
+    ) {
         install(ContentNegotiation) { json() }
         install(Authentication) {
             provider("auth-jwt") {
                 authenticate { ctx ->
-                    val grant = JWT.create().withSubject(user.toString()).withClaim("session_id", session.toString())
-                        .sign(Algorithm.HMAC256(UUID.randomUUID().toString()))
+                    val claims = JWT.create().withSubject(user.toString())
+                    if (withSession) claims.withClaim("session_id", session.toString())
+                    val grant = claims.sign(Algorithm.HMAC256(UUID.randomUUID().toString()))
                     ctx.principal(JWTPrincipal(JWT.decode(grant)))
                 }
             }
@@ -67,7 +70,8 @@ class TutorRoutesTest {
             seen = vertexPayload(q, lesson).toString()
             AiGenerateResponse("Half is 1/2", "gemini-test", true)
         }
-        routing { userSyncRoutes(tutor = TutorService(if (school) SchoolTutor else fake, access)) }
+        val service = if (enabled) TutorService(if (school) SchoolTutor else fake, access) else null
+        routing { userSyncRoutes(tutor = service) }
     }
 
     private suspend fun ApplicationTestBuilder.ask(body: String = input, org: String = tenant.toString()) =
@@ -111,6 +115,7 @@ class TutorRoutesTest {
         assertEquals(0, reservations)
         val result = ask(payload)
         assertEquals(200, result.status.value)
+        assertEquals("no-store", result.headers[HttpHeaders.CacheControl])
         val exercise = Json.decodeFromString<AiGenerateResponse>(result.bodyAsText())
         assertEquals("rtiqa-lesson-v1", exercise.model)
         assertEquals("half", exercise.expected)
@@ -145,6 +150,22 @@ class TutorRoutesTest {
         assertEquals(0, reservations)
     }
 
+    @Test fun disabledTutorNeverReservesOrCallsProvider() = testApplication {
+        application { moduleForTest(enabled = false) }
+        val denied = ask()
+        assertEquals(HttpStatusCode.Forbidden, denied.status)
+        assertEquals("no-store", denied.headers[HttpHeaders.CacheControl])
+        assertEquals(0, reservations + calls)
+    }
+
+    @Test fun sessionClaimIsRequiredForRealTutorRoutes() = testApplication {
+        application { moduleForTest(withSession = false) }
+        assertEquals(HttpStatusCode.Unauthorized, ask().status)
+        val availability = client.get("/api/v1/ai/availability") { header("X-Tenant-Id", tenant.toString()) }
+        assertEquals(HttpStatusCode.Unauthorized, availability.status)
+        assertEquals(0, reservations + calls)
+    }
+
     @Test fun invalidPrivateAndOversizedInputsNeverReachProvider() = testApplication {
         application { moduleForTest() }
         assertEquals(403, ask("""{"prompt":"Hi"}""").status.value)
@@ -162,7 +183,9 @@ class TutorRoutesTest {
     @Test fun noRetryOrLeakOnQuotaProviderErrorsAndMidFlightRevocation() = testApplication {
         application { moduleForTest() }
         budget = false
-        assertEquals(429, ask().status.value)
+        val capped = ask()
+        assertEquals(429, capped.status.value)
+        assertEquals("no-store", capped.headers[HttpHeaders.CacheControl])
         assertEquals(0, calls)
         budget = true
         fail = true

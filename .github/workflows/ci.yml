@@ -17,11 +17,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up JDK 17 (Temurin)
+      # Robolectric SDK 36 requires Java 21. Keep backend and release JVM targets unchanged.
+      - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
           cache: 'gradle'
 
       - name: Validate Gradle Wrapper & Environment

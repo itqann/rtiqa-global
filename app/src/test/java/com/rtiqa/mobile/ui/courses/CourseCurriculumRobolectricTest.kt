@@ -2,6 +2,7 @@ package com.rtiqa.mobile.ui.courses
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,18 +17,37 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.rtiqa.core.network.api.NetworkAiGenerateRequest
+import com.rtiqa.core.network.api.NetworkAiGenerateResponse
+import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.mobile.data.local.RtiqaDatabase
 import com.rtiqa.mobile.data.local.entity.CourseEntity
 import com.rtiqa.mobile.data.local.entity.LessonEntity
+import com.rtiqa.core.ai.StudyLevel
+import com.rtiqa.core.ai.StudyLesson
+import com.rtiqa.core.network.api.TutorAvailability
+import com.rtiqa.core.network.api.TutorSession
+import com.rtiqa.mobile.data.repository.ExerciseRequest
+import com.rtiqa.mobile.data.repository.TutorIssue
+import com.rtiqa.mobile.data.repository.TutorOwner
+import com.rtiqa.mobile.data.repository.fetchTutorExercise
+import com.rtiqa.mobile.ui.tutor.TutorFlowTest
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onNodeWithText
 import com.rtiqa.mobile.data.repository.CourseRepository
 import com.rtiqa.mobile.domain.model.Course
 import com.rtiqa.mobile.domain.model.CourseCategory
 import com.rtiqa.mobile.domain.model.Lesson
+import com.rtiqa.mobile.ui.screens.AiTutorScreen
 import com.rtiqa.mobile.ui.screens.CourseDetailScreen
 import com.rtiqa.mobile.ui.screens.CoursesScreen
 import com.rtiqa.mobile.ui.screens.LessonPlayerScreen
+import com.rtiqa.mobile.ui.viewmodel.AiTutorViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,9 +59,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import retrofit2.Response
+import java.io.IOException
+import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w412dp-h915dp")
+@Config(sdk = [36], qualifiers = "w412dp-h915dp")
 class CourseCurriculumRobolectricTest {
 
     @get:Rule
@@ -67,6 +90,34 @@ class CourseCurriculumRobolectricTest {
     fun tearDown() {
         db.close()
     }
+
+    private fun fakeApiService(
+        availability: TutorAvailability = TutorAvailability(available = true, schoolReview = true),
+        handler: (NetworkAiGenerateRequest, TutorSession) -> Response<NetworkAiGenerateResponse>
+    ): RtiqaApiService = Proxy.newProxyInstance(
+        RtiqaApiService::class.java.classLoader,
+        arrayOf(RtiqaApiService::class.java)
+    ) { _, method, args ->
+        when (method.name) {
+            "tutorAvailability" -> Response.success(availability)
+            "generateAiGuidance" -> {
+                val arguments = checkNotNull(args)
+                try {
+                    handler(arguments[0] as NetworkAiGenerateRequest, arguments[1] as TutorSession)
+                } catch (failure: IOException) {
+                    // Retrofit suspend calls deliver network failures to the continuation.
+                    // Throwing a checked IOException directly from a Java Proxy instead
+                    // wraps it in UndeclaredThrowableException and misclassifies the failure.
+                    @Suppress("UNCHECKED_CAST")
+                    val continuation = arguments.last() as
+                        kotlin.coroutines.Continuation<Response<NetworkAiGenerateResponse>>
+                    continuation.resumeWith(Result.failure(failure))
+                    kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+                }
+            }
+            else -> throw UnsupportedOperationException("Unexpected API call: ${method.name}")
+        }
+    } as RtiqaApiService
 
     private fun sampleCourse(
         id: String = "c1",
@@ -337,5 +388,104 @@ class CourseCurriculumRobolectricTest {
         composeRule.onNodeWithTag("start_lesson_quiz_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(quizStarted)
+    }
+
+    @Test
+    fun `ai repository maps proxy errors and sends only explicitly approved lesson review`() = runBlocking {
+        val owner = TutorOwner("learner", "session", "school")
+        val request = ExerciseRequest(owner, false, StudyLevel.PRIMARY, "lesson-1")
+        var captured: NetworkAiGenerateRequest? = null
+        val liveApi = fakeApiService { body, session ->
+            captured = body
+            assertEquals("session", session.id)
+            Response.success(NetworkAiGenerateResponse(
+                text = "Which word is missing?", model = "rtiqa-lesson-v1",
+                isServerProcessed = true, expected = "fraction", hint = "Part of a whole"
+            ))
+        }
+        suspend fun exercise(api: RtiqaApiService) =
+            fetchTutorExercise(request, { api }, { true }, { true })
+        val result = exercise(liveApi)
+        assertTrue("Approved school exercise should be available; issue=${result.issue}", result.cloud)
+        assertNotNull(result.reply)
+        assertEquals("fraction", result.reply!!.practice!!.expected)
+        val sent = checkNotNull(captured)
+        assertEquals("LESSON_REVIEW_V1", sent.prompt)
+        assertEquals("PRIMARY", sent.level)
+        assertEquals("lesson-1", sent.lessonId)
+        assertTrue(sent.shareWithTutor)
+        assertTrue(sent.history.isEmpty())
+        assertEquals(null, sent.imageJpeg)
+        assertFalse(sent.isArabic)
+
+        val jsonType = "application/json".toMediaType()
+        for ((status, reason) in listOf(
+            403 to TutorIssue.UNAVAILABLE, 401 to TutorIssue.SIGN_IN,
+            429 to TutorIssue.LIMIT, 422 to TutorIssue.BLOCKED,
+            400 to TutorIssue.INVALID, 503 to TutorIssue.UNAVAILABLE
+        )) {
+            val denied = exercise(fakeApiService { _, _ ->
+                Response.error(status, "{}".toResponseBody(jsonType))
+            })
+            assertEquals("HTTP $status must map to the correct tutor issue", reason, denied.issue)
+            assertFalse(denied.cloud)
+            assertEquals(null, denied.reply)
+        }
+        val offline = exercise(fakeApiService { _, _ -> throw IOException("No network") })
+        assertEquals("A suspend transport IOException must be classified as offline",
+            TutorIssue.OFFLINE, offline.issue)
+        assertFalse(offline.cloud)
+        assertEquals(null, offline.reply)
+        val olderServer = exercise(fakeApiService(TutorAvailability(true, false)) { _, _ ->
+            throw AssertionError("Unapproved provider must not receive a lesson")
+        })
+        assertEquals(TutorIssue.UNAVAILABLE, olderServer.issue)
+        val unverified = exercise(fakeApiService { _, _ ->
+            Response.success(NetworkAiGenerateResponse("Unverified", "gemini-test", true))
+        })
+        assertEquals(TutorIssue.UNAVAILABLE, unverified.issue)
+        val signedOut = fetchTutorExercise(request.copy(owner = TutorOwner(null, null, null)),
+            { throw AssertionError("No call allowed without school session") }, { true }, { false })
+        assertEquals(TutorIssue.SIGN_IN, signedOut.issue)
+    }
+
+    @Test
+    fun `ai tutor screen keeps free text on device and renders school quota warning`() {
+        val gateway = TutorFlowTest.Gateway()
+        val vm = AiTutorViewModel(Dispatchers.Main.immediate)
+        val owner = TutorOwner("learner", "session", "school")
+        composeRule.runOnUiThread {
+            vm.bind(gateway, owner)
+            vm.selectLesson(StudyLesson("lesson-1", "Fractions", "A fraction is part of a whole."))
+        }
+        composeRule.setContent {
+            MaterialTheme { AiTutorScreen(vm.state.collectAsState().value, vm, false, true) }
+        }
+        composeRule.runOnIdle { gateway.failure = TutorIssue.LIMIT }
+        composeRule.onNodeWithTag("tutor_server").performScrollTo().performClick()
+        composeRule.runOnIdle { assertTrue(gateway.requests.isEmpty()) }
+        composeRule.onNodeWithText("Get exercise").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.state.value.issue == TutorIssue.LIMIT
+        }
+        composeRule.onNodeWithTag("ai_error_message").assertIsDisplayed()
+            .assertTextContains("You reached your usage limit", substring = true)
+        composeRule.runOnIdle {
+            assertEquals(ExerciseRequest(owner, false, StudyLevel.STANDARD, "lesson-1"), gateway.requests.single())
+            assertTrue(vm.state.value.turns.isEmpty())
+        }
+        composeRule.onNodeWithTag("ai_send_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("ai_chat_input").performTextInput("Explain fractions")
+        composeRule.onNodeWithTag("ai_send_button").assertIsEnabled().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.state.value.turns.isNotEmpty()
+        }
+        composeRule.runOnIdle {
+            assertEquals("Explain fractions", vm.state.value.turns.single().question)
+            assertFalse(vm.state.value.turns.single().cloud)
+            assertEquals(1, gateway.requests.size)
+        }
     }
 }

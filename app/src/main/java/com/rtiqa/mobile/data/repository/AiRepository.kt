@@ -68,65 +68,9 @@ class AiRepository internal constructor(
             else owner.session == null && owner.user == null)
     }
 
-    private fun tag(owner: TutorOwner) = TutorSession(checkNotNull(owner.session), owner.org)
-
-    override suspend fun exercise(request: ExerciseRequest): TutorResult = withContext(Dispatchers.IO) {
-        val owner = request.owner
-        check(current(owner))
-        fun failed(reason: TutorIssue) = TutorResult(null, issue = reason)
-        try {
-            withTimeoutOrNull(8500L) {
-                val lessonId = request.lessonId
-                val answer: NetworkAiGenerateResponse?
-                val expectedModel: String
-                if (lessonId == null) {
-                    // A fixed anonymous request returns every level in both languages.
-                    val packet = api().dailyTutor()
-                    if (!packet.isSuccessful) return@withTimeoutOrNull failed(issue(packet.code()))
-                    val locale = if (request.arabic) "ar" else "en"
-                    answer = packet.body()?.get("${locale}_${request.level.name}")
-                    expectedModel = "rtiqa-daily-v1"
-                } else {
-                    if (!owner.signedIn || owner.org == null || sessions.getSessionToken() == null) {
-                        return@withTimeoutOrNull failed(TutorIssue.SIGN_IN)
-                    }
-                    val checkAccess = api().tutorAvailability(tag(owner))
-                    if (!checkAccess.isSuccessful) return@withTimeoutOrNull failed(issue(checkAccess.code()))
-                    val access = checkAccess.body()
-                    // An older server backed by a general provider cannot authorize this request.
-                    if (access?.available != true || !access.schoolReview || !current(owner)) {
-                        return@withTimeoutOrNull failed(TutorIssue.UNAVAILABLE)
-                    }
-                    val query = NetworkAiGenerateRequest(
-                        prompt = "LESSON_REVIEW_V1", isArabic = request.arabic, level = request.level.name,
-                        lessonId = lessonId, shareWithTutor = true
-                    )
-                    val response = api().generateAiGuidance(query, tag(owner))
-                    if (!response.isSuccessful) return@withTimeoutOrNull failed(issue(response.code()))
-                    answer = response.body()
-                    expectedModel = "rtiqa-lesson-v1"
-                }
-                check(current(owner))
-                val expected = answer?.expected
-                val hint = answer?.hint
-                if (answer == null || !answer.isServerProcessed || answer.model != expectedModel ||
-                    answer.text.isBlank() || answer.text.length > 1000 || expected.isNullOrBlank() ||
-                    expected.length > 32 || expected.any { it.isWhitespace() } || hint.isNullOrBlank() || hint.length > 350
-                ) return@withTimeoutOrNull failed(TutorIssue.UNAVAILABLE)
-                TutorResult(StudyReply(answer.text, Practice(expected, hint)), cloud = true)
-            } ?: failed(TutorIssue.OFFLINE)
-        } catch (e: CancellationException) { throw e }
-          catch (_: java.io.IOException) { failed(TutorIssue.OFFLINE) }
-          catch (_: Exception) { failed(TutorIssue.UNAVAILABLE) }
-    }
-
-    private fun issue(status: Int) = when (status) {
-        401 -> TutorIssue.SIGN_IN
-        400, 413, 415 -> TutorIssue.INVALID
-        422 -> TutorIssue.BLOCKED
-        429 -> TutorIssue.LIMIT
-        else -> TutorIssue.UNAVAILABLE
-    }
+    override suspend fun exercise(request: ExerciseRequest): TutorResult = fetchTutorExercise(
+        request, api, { current(request.owner) }, { sessions.getSessionToken() != null }
+    )
 
     // Save only counters. A guest has a shared device slot, separate from the encrypted session slot.
     override fun progress(owner: TutorOwner, ar: Boolean, path: StudyPath, write: StudyProgress?): StudyProgress =
@@ -172,4 +116,68 @@ class AiRepository internal constructor(
             encrypted.replaceEncrypted(mapOf(key to json))
         }
     }
+}
+
+/** Shared production transport boundary; tests exercise the same request and response validation. */
+internal suspend fun fetchTutorExercise(
+    request: ExerciseRequest,
+    api: () -> RtiqaApiService,
+    current: () -> Boolean,
+    hasSessionToken: () -> Boolean
+): TutorResult = withContext(Dispatchers.IO) {
+    val owner = request.owner
+    check(current())
+    fun failed(reason: TutorIssue) = TutorResult(null, issue = reason)
+    try {
+        withTimeoutOrNull(8500L) {
+            val lessonId = request.lessonId
+            val answer: NetworkAiGenerateResponse?
+            val expectedModel: String
+            if (lessonId == null) {
+                // A fixed anonymous request returns every level in both languages.
+                val packet = api().dailyTutor()
+                if (!packet.isSuccessful) return@withTimeoutOrNull failed(issue(packet.code()))
+                val locale = if (request.arabic) "ar" else "en"
+                answer = packet.body()?.get("${locale}_${request.level.name}")
+                expectedModel = "rtiqa-daily-v1"
+            } else {
+                if (!owner.signedIn || owner.org == null || !hasSessionToken()) {
+                    return@withTimeoutOrNull failed(TutorIssue.SIGN_IN)
+                }
+                val checkAccess = api().tutorAvailability(TutorSession(checkNotNull(owner.session), owner.org))
+                if (!checkAccess.isSuccessful) return@withTimeoutOrNull failed(issue(checkAccess.code()))
+                val access = checkAccess.body()
+                // An older server backed by a general provider cannot authorize this request.
+                if (access?.available != true || !access.schoolReview || !current()) {
+                    return@withTimeoutOrNull failed(TutorIssue.UNAVAILABLE)
+                }
+                val query = NetworkAiGenerateRequest(
+                    prompt = "LESSON_REVIEW_V1", isArabic = request.arabic, level = request.level.name,
+                    lessonId = lessonId, shareWithTutor = true
+                )
+                val response = api().generateAiGuidance(query, TutorSession(checkNotNull(owner.session), owner.org))
+                if (!response.isSuccessful) return@withTimeoutOrNull failed(issue(response.code()))
+                answer = response.body()
+                expectedModel = "rtiqa-lesson-v1"
+            }
+            check(current())
+            val expected = answer?.expected
+            val hint = answer?.hint
+            if (answer == null || !answer.isServerProcessed || answer.model != expectedModel ||
+                answer.text.isBlank() || answer.text.length > 1000 || expected.isNullOrBlank() ||
+                expected.length > 32 || expected.any { it.isWhitespace() } || hint.isNullOrBlank() || hint.length > 350
+            ) return@withTimeoutOrNull failed(TutorIssue.UNAVAILABLE)
+            TutorResult(StudyReply(answer.text, Practice(expected, hint)), cloud = true)
+        } ?: failed(TutorIssue.OFFLINE)
+    } catch (e: CancellationException) { throw e }
+      catch (_: java.io.IOException) { failed(TutorIssue.OFFLINE) }
+      catch (_: Exception) { failed(TutorIssue.UNAVAILABLE) }
+}
+
+private fun issue(status: Int) = when (status) {
+    401 -> TutorIssue.SIGN_IN
+    400, 413, 415 -> TutorIssue.INVALID
+    422 -> TutorIssue.BLOCKED
+    429 -> TutorIssue.LIMIT
+    else -> TutorIssue.UNAVAILABLE
 }

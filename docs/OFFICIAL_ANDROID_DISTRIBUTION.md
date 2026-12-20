@@ -3,7 +3,7 @@
 The only public product in this release channel is the verified production APK.
 Existing rtiqa.com, platform.rtiqa.com, Vercel projects, database, Cloud Run origin,
 and other games are unchanged. Never upload repository archives, JARs, AABs,
-signing files or staging/debug APKs. Do not use public GitHub releases as a CDN.
+signing files or staging/debug APKs to the public distribution bucket. Do not use public GitHub releases as a CDN.
 
 ## One-time owner provisioning (not performed by this change)
 
@@ -58,11 +58,15 @@ signing files or staging/debug APKs. Do not use public GitHub releases as a CDN.
   Record the owner's approval of the exact SHA and version before dispatch.
 - Only the owner-approved release operator enables the environment and manually
   dispatches RTIQA Official Android Release from main, entering stable version
-  name, strictly increasing versionCode, and PUBLISH. Use the protected
+  name, strictly increasing versionCode, and PREPARE for private package delivery
+  or PUBLISH for public APK distribution. Use the protected
   environment approval for each release. A public repository, stale commit,
   missing checks, disabled release or missing signing credentials must fail.
 - Build and reuse existing APK/AAB certificate and alignment checks; verify the
-  manifest and embedded production origin. Only the APK is uploaded to R2.
+  manifest and embedded production origin. Verified APK and AAB are retained
+  for seven days as a private GitHub Actions artifact for the owner. PREPARE
+  never writes to R2 or publishes to Google Play. Only PUBLISH uploads the APK
+  to R2. Keep the AAB private and use the approved Play upload signing identity.
 - The script uses S3 conditional writes. It never overwrites an immutable
   releases/<versionCode>/rtiqa-global.apk object with different bytes. The
   permanent rtiqa-global.apk object updates atomically only after verifying

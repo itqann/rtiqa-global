@@ -23,8 +23,18 @@ import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.mobile.data.local.RtiqaDatabase
 import com.rtiqa.mobile.data.local.entity.CourseEntity
 import com.rtiqa.mobile.data.local.entity.LessonEntity
-import com.rtiqa.mobile.data.repository.AiFallbackReason
-import com.rtiqa.mobile.data.repository.AiRepository
+import com.rtiqa.core.ai.StudyLevel
+import com.rtiqa.core.ai.StudyLesson
+import com.rtiqa.core.network.api.TutorAvailability
+import com.rtiqa.core.network.api.TutorSession
+import com.rtiqa.mobile.data.repository.ExerciseRequest
+import com.rtiqa.mobile.data.repository.TutorIssue
+import com.rtiqa.mobile.data.repository.TutorOwner
+import com.rtiqa.mobile.data.repository.fetchTutorExercise
+import com.rtiqa.mobile.ui.tutor.TutorFlowTest
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onNodeWithText
 import com.rtiqa.mobile.data.repository.CourseRepository
 import com.rtiqa.mobile.domain.model.Course
 import com.rtiqa.mobile.domain.model.CourseCategory
@@ -34,7 +44,6 @@ import com.rtiqa.mobile.ui.screens.CourseDetailScreen
 import com.rtiqa.mobile.ui.screens.CoursesScreen
 import com.rtiqa.mobile.ui.screens.LessonPlayerScreen
 import com.rtiqa.mobile.ui.viewmodel.AiTutorViewModel
-import com.rtiqa.mobile.ui.viewmodel.ChatMessage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -83,27 +92,32 @@ class CourseCurriculumRobolectricTest {
     }
 
     private fun fakeApiService(
-        handler: (NetworkAiGenerateRequest) -> Response<NetworkAiGenerateResponse>
-    ): RtiqaApiService {
-        return Proxy.newProxyInstance(
-            RtiqaApiService::class.java.classLoader,
-            arrayOf(RtiqaApiService::class.java)
-        ) { _, method, args ->
-            if (method.name == "generateAiGuidance") {
-                val request = args!![0] as NetworkAiGenerateRequest
-                @Suppress("UNCHECKED_CAST")
-                val continuation = args[1] as kotlin.coroutines.Continuation<Response<NetworkAiGenerateResponse>>
+        availability: TutorAvailability = TutorAvailability(available = true, schoolReview = true),
+        handler: (NetworkAiGenerateRequest, TutorSession) -> Response<NetworkAiGenerateResponse>
+    ): RtiqaApiService = Proxy.newProxyInstance(
+        RtiqaApiService::class.java.classLoader,
+        arrayOf(RtiqaApiService::class.java)
+    ) { _, method, args ->
+        when (method.name) {
+            "tutorAvailability" -> Response.success(availability)
+            "generateAiGuidance" -> {
+                val arguments = checkNotNull(args)
                 try {
-                    continuation.resumeWith(Result.success(handler(request)))
-                } catch (e: Throwable) {
-                    continuation.resumeWith(Result.failure(e))
+                    handler(arguments[0] as NetworkAiGenerateRequest, arguments[1] as TutorSession)
+                } catch (failure: IOException) {
+                    // Retrofit suspend calls deliver network failures to the continuation.
+                    // Throwing a checked IOException directly from a Java Proxy instead
+                    // wraps it in UndeclaredThrowableException and misclassifies the failure.
+                    @Suppress("UNCHECKED_CAST")
+                    val continuation = arguments.last() as
+                        kotlin.coroutines.Continuation<Response<NetworkAiGenerateResponse>>
+                    continuation.resumeWith(Result.failure(failure))
+                    kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
                 }
-                kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
-            } else {
-                throw UnsupportedOperationException("Unexpected API call: ${method.name}")
             }
-        } as RtiqaApiService
-    }
+            else -> throw UnsupportedOperationException("Unexpected API call: ${method.name}")
+        }
+    } as RtiqaApiService
 
     private fun sampleCourse(
         id: String = "c1",
@@ -377,105 +391,101 @@ class CourseCurriculumRobolectricTest {
     }
 
     @Test
-    fun `ai repository maps all proxy status codes honestly and forwards ageGroup`() = runBlocking {
-        var capturedRequest: NetworkAiGenerateRequest? = null
-        val liveRepo = AiRepository(
-            fakeApiService { req ->
-                capturedRequest = req
-                Response.success(NetworkAiGenerateResponse(text = "Verified answer.", model = "gemini-test", isServerProcessed = true))
-            }
-        )
-        val liveRes = liveRepo.askAiTutor("What is 2+2?", isArabic = false, context = "Math 1", ageGroup = "KIDS")
-        assertFalse(liveRes.isOfflineFallback)
-        assertEquals(AiFallbackReason.NONE, liveRes.fallbackReason)
-        assertEquals("gemini-test", liveRes.model)
-        assertEquals("KIDS", capturedRequest?.ageGroup)
-        assertEquals("Math 1", capturedRequest?.context)
+    fun `ai repository maps proxy errors and sends only explicitly approved lesson review`() = runBlocking {
+        val owner = TutorOwner("learner", "session", "school")
+        val request = ExerciseRequest(owner, false, StudyLevel.PRIMARY, "lesson-1")
+        var captured: NetworkAiGenerateRequest? = null
+        val liveApi = fakeApiService { body, session ->
+            captured = body
+            assertEquals("session", session.id)
+            Response.success(NetworkAiGenerateResponse(
+                text = "Which word is missing?", model = "rtiqa-lesson-v1",
+                isServerProcessed = true, expected = "fraction", hint = "Part of a whole"
+            ))
+        }
+        suspend fun exercise(api: RtiqaApiService) =
+            fetchTutorExercise(request, { api }, { true }, { true })
+        val result = exercise(liveApi)
+        assertTrue("Approved school exercise should be available; issue=${result.issue}", result.cloud)
+        assertNotNull(result.reply)
+        assertEquals("fraction", result.reply!!.practice!!.expected)
+        val sent = checkNotNull(captured)
+        assertEquals("LESSON_REVIEW_V1", sent.prompt)
+        assertEquals("PRIMARY", sent.level)
+        assertEquals("lesson-1", sent.lessonId)
+        assertTrue(sent.shareWithTutor)
+        assertTrue(sent.history.isEmpty())
+        assertEquals(null, sent.imageJpeg)
+        assertFalse(sent.isArabic)
 
         val jsonType = "application/json".toMediaType()
-        val disabledRes = AiRepository(
-            fakeApiService { Response.error(403, """{"error":"AI_TUTOR_DISABLED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertTrue(disabledRes.isOfflineFallback)
-        assertEquals(AiFallbackReason.SERVER_DISABLED, disabledRes.fallbackReason)
-
-        val safeguardingRes = AiRepository(
-            fakeApiService { Response.error(403, """{"error":"AI_SAFEGUARDING_REQUIRED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.SAFEGUARDING_REQUIRED, safeguardingRes.fallbackReason)
-
-        val orgQuotaRes = AiRepository(
-            fakeApiService { Response.error(429, """{"error":"AI_ORG_QUOTA_EXCEEDED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.ORG_QUOTA_EXCEEDED, orgQuotaRes.fallbackReason)
-
-        val userRateRes = AiRepository(
-            fakeApiService { Response.error(429, """{"error":"AI_RATE_LIMITED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.RATE_LIMITED, userRateRes.fallbackReason)
-
-        val safetyRes = AiRepository(
-            fakeApiService { Response.error(422, """{"error":"AI_SAFETY_BLOCKED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.SAFETY_BLOCKED, safetyRes.fallbackReason)
-
-        val offlineRes = AiRepository(
-            fakeApiService { throw IOException("No network") }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.OFFLINE, offlineRes.fallbackReason)
+        for ((status, reason) in listOf(
+            403 to TutorIssue.UNAVAILABLE, 401 to TutorIssue.SIGN_IN,
+            429 to TutorIssue.LIMIT, 422 to TutorIssue.BLOCKED,
+            400 to TutorIssue.INVALID, 503 to TutorIssue.UNAVAILABLE
+        )) {
+            val denied = exercise(fakeApiService { _, _ ->
+                Response.error(status, "{}".toResponseBody(jsonType))
+            })
+            assertEquals("HTTP $status must map to the correct tutor issue", reason, denied.issue)
+            assertFalse(denied.cloud)
+            assertEquals(null, denied.reply)
+        }
+        val offline = exercise(fakeApiService { _, _ -> throw IOException("No network") })
+        assertEquals("A suspend transport IOException must be classified as offline",
+            TutorIssue.OFFLINE, offline.issue)
+        assertFalse(offline.cloud)
+        assertEquals(null, offline.reply)
+        val olderServer = exercise(fakeApiService(TutorAvailability(true, false)) { _, _ ->
+            throw AssertionError("Unapproved provider must not receive a lesson")
+        })
+        assertEquals(TutorIssue.UNAVAILABLE, olderServer.issue)
+        val unverified = exercise(fakeApiService { _, _ ->
+            Response.success(NetworkAiGenerateResponse("Unverified", "gemini-test", true))
+        })
+        assertEquals(TutorIssue.UNAVAILABLE, unverified.issue)
+        val signedOut = fetchTutorExercise(request.copy(owner = TutorOwner(null, null, null)),
+            { throw AssertionError("No call allowed without school session") }, { true }, { false })
+        assertEquals(TutorIssue.SIGN_IN, signedOut.issue)
     }
 
     @Test
-    fun `ai tutor screen renders honest org quota warning and sends prompts`() {
-        var sentPrompt = ""
-        val vm = AiTutorViewModel(
-            aiRepository = AiRepository(
-                fakeApiService {
-                    Response.error(
-                        429,
-                        """{"error":"AI_ORG_QUOTA_EXCEEDED"}""".toResponseBody("application/json".toMediaType())
-                    )
-                }
-            )
-        )
-        vm.resetConversation(arabic = false)
-
-        composeRule.setContent {
-            MaterialTheme {
-                val messages by vm.messages.collectAsState()
-                val input by vm.inputText.collectAsState()
-                val isLoading by vm.isLoading.collectAsState()
-                val error by vm.errorMessage.collectAsState()
-                AiTutorScreen(
-                    messages = messages,
-                    inputText = input,
-                    isLoading = isLoading,
-                    errorMessage = error,
-                    onDismissError = { vm.dismissError() },
-                    onInputTextChange = { vm.updateInputText(it) },
-                    onSendMessage = {
-                        sentPrompt = it
-                        vm.sendMessage(it, isArabic = false)
-                    },
-                    isArabic = false
-                )
-            }
+    fun `ai tutor screen keeps free text on device and renders school quota warning`() {
+        val gateway = TutorFlowTest.Gateway()
+        val vm = AiTutorViewModel(Dispatchers.Main.immediate)
+        val owner = TutorOwner("learner", "session", "school")
+        composeRule.runOnUiThread {
+            vm.bind(gateway, owner)
+            vm.selectLesson(StudyLesson("lesson-1", "Fractions", "A fraction is part of a whole."))
         }
-
-        composeRule.waitForIdle()
+        composeRule.setContent {
+            MaterialTheme { AiTutorScreen(vm.state.collectAsState().value, vm, false, true) }
+        }
+        composeRule.runOnIdle { gateway.failure = TutorIssue.LIMIT }
+        composeRule.onNodeWithTag("tutor_server").performScrollTo().performClick()
+        composeRule.runOnIdle { assertTrue(gateway.requests.isEmpty()) }
+        composeRule.onNodeWithText("Get exercise").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.state.value.issue == TutorIssue.LIMIT
+        }
+        composeRule.onNodeWithTag("ai_error_message").assertIsDisplayed()
+            .assertTextContains("You reached your usage limit", substring = true)
+        composeRule.runOnIdle {
+            assertEquals(ExerciseRequest(owner, false, StudyLevel.STANDARD, "lesson-1"), gateway.requests.single())
+            assertTrue(vm.state.value.turns.isEmpty())
+        }
         composeRule.onNodeWithTag("ai_send_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("ai_chat_input").performTextInput("Explain fractions")
         composeRule.onNodeWithTag("ai_send_button").assertIsEnabled().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
-            vm.messages.value.size >= 3
+            vm.state.value.turns.isNotEmpty()
         }
-        composeRule.waitForIdle()
-
-        assertEquals("Explain fractions", sentPrompt)
-        assertNotNull(vm.errorMessage.value)
-        assertTrue(vm.errorMessage.value!!.contains("institution's daily AI Tutor quota"))
-        composeRule.onNodeWithTag("ai_error_message").assertIsDisplayed()
-        assertTrue(vm.messages.value.any { it.sender == ChatMessage.Sender.AI && it.text.contains("Offline Study Guide") })
+        composeRule.runOnIdle {
+            assertEquals("Explain fractions", vm.state.value.turns.single().question)
+            assertFalse(vm.state.value.turns.single().cloud)
+            assertEquals(1, gateway.requests.size)
+        }
     }
 }

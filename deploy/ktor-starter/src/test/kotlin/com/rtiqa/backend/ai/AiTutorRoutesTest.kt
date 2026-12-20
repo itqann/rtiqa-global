@@ -1,6 +1,5 @@
 package com.rtiqa.backend.ai
 
-import com.rtiqa.backend.sync.userSyncRoutes
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -9,9 +8,16 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.UserIdPrincipal
+import io.ktor.server.auth.authenticate
+import io.ktor.server.auth.principal
+import io.ktor.server.request.header
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.post
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
@@ -38,7 +44,39 @@ class AiTutorRoutesTest {
                     authenticate { ctx -> ctx.principal(UserIdPrincipal(subject)) }
                 }
             }
-            routing { userSyncRoutes(aiTutorService = service) }
+            // Legacy service contract fixture only. The production userSyncRoutes now
+            // mounts SchoolTutor; its authentication, consent and route contract are
+            // independently exercised by backend.tutor.TutorRoutesTest.
+            // Never mount this general-generation endpoint in Application.module.
+            routing {
+                authenticate("auth-jwt") {
+                    post("/__test/legacy-ai/generate") {
+                        val user = call.principal<UserIdPrincipal>()!!.name
+                        val request = call.receive<AiGenerateRequest>()
+                        val result = service.generate(user, request, call.request.header("X-Organization-Id"))
+                        call.response.headers.append("Cache-Control", "no-store")
+                        val quota = when (result) {
+                            is AiTutorOutcome.Success -> result.rateLimit
+                            is AiTutorOutcome.RateLimited -> result.rateLimit
+                            else -> null
+                        }
+                        quota?.let {
+                            call.response.headers.append("X-RateLimit-Remaining-User-Daily", it.remainingUserDaily.toString())
+                            call.response.headers.append("X-RateLimit-Reset-Utc", it.resetEpochSeconds.toString())
+                        }
+                        when (result) {
+                            is AiTutorOutcome.Success -> call.respond(HttpStatusCode.OK, result.response)
+                            is AiTutorOutcome.Disabled -> call.respond(HttpStatusCode.Forbidden, result.error)
+                            is AiTutorOutcome.AccessDenied -> call.respond(HttpStatusCode.Forbidden, result.error)
+                            is AiTutorOutcome.AccessUnavailable -> call.respond(HttpStatusCode.ServiceUnavailable, result.error)
+                            is AiTutorOutcome.InvalidRequest -> call.respond(HttpStatusCode.BadRequest, result.error)
+                            is AiTutorOutcome.RateLimited -> call.respond(HttpStatusCode.TooManyRequests, result.error)
+                            is AiTutorOutcome.SafetyBlocked -> call.respond(HttpStatusCode.UnprocessableEntity, result.error)
+                            is AiTutorOutcome.UpstreamError -> call.respond(HttpStatusCode.fromValue(result.statusCode), result.error)
+                        }
+                    }
+                }
+            }
         }
         block()
     }
@@ -54,7 +92,7 @@ class AiTutorRoutesTest {
             }
         )
         testApp(service) {
-            val response = client.post("/api/v1/ai/generate") {
+            val response = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"Explain fractions","isArabic":false}""")
             }
@@ -82,7 +120,7 @@ class AiTutorRoutesTest {
             }
         )
         testApp(deniedService) {
-            val res = client.post("/api/v1/ai/generate") {
+            val res = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 header("X-Organization-Id", "10000000-0000-4000-8000-000000000001")
                 setBody("""{"prompt":"Explain fractions","isArabic":false}""")
@@ -98,7 +136,7 @@ class AiTutorRoutesTest {
             upstreamCaller = { _, _, _, model, _ -> AiUpstreamResult.Success("ok", model) }
         )
         testApp(unavailableService) {
-            val res = client.post("/api/v1/ai/generate") {
+            val res = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"Explain fractions","isArabic":false}""")
             }
@@ -121,7 +159,7 @@ class AiTutorRoutesTest {
             }
         )
         testApp(service) {
-            val response = client.post("/api/v1/ai/generate") {
+            val response = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"Explain fractions","isArabic":false,"context":"Lesson 1"}""")
             }
@@ -142,14 +180,14 @@ class AiTutorRoutesTest {
             upstreamCaller = { _, _, _, _, _ -> AiUpstreamResult.Success("ok", "gemini-test-model") }
         )
         testApp(service) {
-            val blank = client.post("/api/v1/ai/generate") {
+            val blank = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"   ","isArabic":true}""")
             }
             assertEquals(HttpStatusCode.BadRequest, blank.status)
 
             val longPrompt = "a".repeat(AiTutorConfig.MAX_PROMPT_LENGTH + 1)
-            val oversized = client.post("/api/v1/ai/generate") {
+            val oversized = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"$longPrompt","isArabic":true}""")
             }
@@ -173,20 +211,20 @@ class AiTutorRoutesTest {
             upstreamCaller = { _, _, _, model, _ -> AiUpstreamResult.Success("ok", model) }
         )
         testApp(service) {
-            assertEquals(HttpStatusCode.OK, client.post("/api/v1/ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q1"}""") }.status)
-            assertEquals(HttpStatusCode.OK, client.post("/api/v1/ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q2"}""") }.status)
-            val burst = client.post("/api/v1/ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q3"}""") }
+            assertEquals(HttpStatusCode.OK, client.post("/__test/legacy-ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q1"}""") }.status)
+            assertEquals(HttpStatusCode.OK, client.post("/__test/legacy-ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q2"}""") }.status)
+            val burst = client.post("/__test/legacy-ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q3"}""") }
             assertEquals(HttpStatusCode.TooManyRequests, burst.status)
             assertTrue(burst.bodyAsText().contains("AI_RATE_LIMITED"))
 
             now = Instant.parse("2026-12-19T12:02:00Z")
-            assertEquals(HttpStatusCode.OK, client.post("/api/v1/ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q4"}""") }.status)
-            val daily = client.post("/api/v1/ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q5"}""") }
+            assertEquals(HttpStatusCode.OK, client.post("/__test/legacy-ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q4"}""") }.status)
+            val daily = client.post("/__test/legacy-ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q5"}""") }
             assertEquals(HttpStatusCode.TooManyRequests, daily.status)
             assertTrue(daily.bodyAsText().contains("AI_QUOTA_EXCEEDED"))
 
             now = Instant.parse("2026-12-20T00:05:00Z")
-            assertEquals(HttpStatusCode.OK, client.post("/api/v1/ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q6"}""") }.status)
+            assertEquals(HttpStatusCode.OK, client.post("/__test/legacy-ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"q6"}""") }.status)
         }
 
         // Global daily budget cap stops a second user once the shared daily ceiling is hit.
@@ -204,10 +242,10 @@ class AiTutorRoutesTest {
             upstreamCaller = { _, _, _, model, _ -> AiUpstreamResult.Success("ok", model) }
         )
         testApp(globalCapService, subject = "00000000-0000-4000-8000-000000000001") {
-            assertEquals(HttpStatusCode.OK, client.post("/api/v1/ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"first"}""") }.status)
+            assertEquals(HttpStatusCode.OK, client.post("/__test/legacy-ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"first"}""") }.status)
         }
         testApp(globalCapService, subject = "00000000-0000-4000-8000-000000000002") {
-            val capped = client.post("/api/v1/ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"second"}""") }
+            val capped = client.post("/__test/legacy-ai/generate") { contentType(ContentType.Application.Json); setBody("""{"prompt":"second"}""") }
             assertEquals(HttpStatusCode.TooManyRequests, capped.status)
             assertTrue(capped.bodyAsText().contains("AI_GLOBAL_BUDGET_REACHED"))
         }
@@ -220,7 +258,7 @@ class AiTutorRoutesTest {
             upstreamCaller = { _, _, _, _, _ -> AiUpstreamResult.SafetyBlocked }
         )
         testApp(safetyService) {
-            val res = client.post("/api/v1/ai/generate") {
+            val res = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"blocked"}""")
             }
@@ -233,7 +271,7 @@ class AiTutorRoutesTest {
             upstreamCaller = { _, _, _, _, _ -> AiUpstreamResult.Failure }
         )
         testApp(failingService) {
-            val res = client.post("/api/v1/ai/generate") {
+            val res = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"hello"}""")
             }
@@ -246,7 +284,7 @@ class AiTutorRoutesTest {
             upstreamCaller = { _, _, _, _, _ -> AiUpstreamResult.Timeout }
         )
         testApp(timeoutService) {
-            val res = client.post("/api/v1/ai/generate") {
+            val res = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"hello"}""")
             }
@@ -291,7 +329,7 @@ class AiTutorRoutesTest {
             }
         )
         testApp(minorService) {
-            val res = client.post("/api/v1/ai/generate") {
+            val res = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"Explain gravity","isArabic":false,"ageGroup":"ADULTS"}""")
             }
@@ -346,7 +384,7 @@ class AiTutorRoutesTest {
             upstreamCaller = { _, _, _, model, _ -> AiUpstreamResult.Success("ok", model) }
         )
         testApp(service, subject = "00000000-0000-4000-8000-000000000001") {
-            val first = client.post("/api/v1/ai/generate") {
+            val first = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 header("X-Organization-Id", orgA)
                 setBody("""{"prompt":"q1","isArabic":false}""")
@@ -355,7 +393,7 @@ class AiTutorRoutesTest {
             assertEquals("9", first.headers["X-RateLimit-Remaining-User-Daily"])
             assertTrue(!first.headers["X-RateLimit-Reset-Utc"].isNullOrBlank())
 
-            val orgCapped = client.post("/api/v1/ai/generate") {
+            val orgCapped = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 header("X-Organization-Id", orgA)
                 setBody("""{"prompt":"q2","isArabic":false}""")
@@ -365,7 +403,7 @@ class AiTutorRoutesTest {
             assertEquals("9", orgCapped.headers["X-RateLimit-Remaining-User-Daily"])
             assertTrue(!orgCapped.headers["X-RateLimit-Reset-Utc"].isNullOrBlank())
 
-            val otherOrg = client.post("/api/v1/ai/generate") {
+            val otherOrg = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 header("X-Organization-Id", orgB)
                 setBody("""{"prompt":"q3","isArabic":false}""")
@@ -393,14 +431,14 @@ class AiTutorRoutesTest {
         testApp(service, subject = "00000000-0000-4000-8000-000000000001") {
             assertEquals(
                 HttpStatusCode.OK,
-                client.post("/api/v1/ai/generate") {
+                client.post("/__test/legacy-ai/generate") {
                     contentType(ContentType.Application.Json)
                     setBody("""{"prompt":"first"}""")
                 }.status
             )
         }
         testApp(service, subject = "00000000-0000-4000-8000-000000000002") {
-            val capped = client.post("/api/v1/ai/generate") {
+            val capped = client.post("/__test/legacy-ai/generate") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"prompt":"second"}""")
             }

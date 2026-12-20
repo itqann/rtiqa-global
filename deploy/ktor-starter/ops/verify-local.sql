@@ -138,6 +138,106 @@ BEGIN
  ) THEN RAISE EXCEPTION 'Duplicate game session credited twice'; END IF;
  END IF;
 END $$;
+DO $$
+BEGIN
+ IF current_setting('app.release')::int >= 18 THEN
+  IF to_regclass('mobile.curriculum_frameworks') IS NULL OR to_regclass('mobile.course_units') IS NULL THEN
+   RAISE EXCEPTION 'V18 curriculum tables missing';
+  END IF;
+  IF EXISTS (
+   SELECT FROM pg_class c
+   WHERE c.relnamespace='mobile'::regnamespace AND c.relname IN ('curriculum_frameworks','course_units') AND NOT c.relrowsecurity
+  ) THEN RAISE EXCEPTION 'V18 tables missing RLS'; END IF;
+  IF (SELECT count(*) FROM curriculum_frameworks) < 1 THEN
+   RAISE EXCEPTION 'V18 curriculum frameworks not visible to tenant member';
+  END IF;
+  BEGIN
+   INSERT INTO curriculum_frameworks(code,education_system,stage,title_ar,title_en)
+    VALUES('SPOOF-FW','TEST','ALL','تجربة','Test');
+   RAISE EXCEPTION 'Student inserted curriculum framework';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  DECLARE
+   v_updated integer;
+  BEGIN
+   UPDATE courses SET title='spoof' WHERE id=tenant();
+   GET DIAGNOSTICS v_updated = ROW_COUNT;
+   IF v_updated <> 0 THEN RAISE EXCEPTION 'Student updated course'; END IF;
+  END;
+  BEGIN
+   INSERT INTO course_units(course_id,title_ar,unit_order) VALUES(tenant(),'وحدة',1);
+   RAISE EXCEPTION 'Student inserted course unit';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ END IF;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+ IF current_setting('app.release')::int >= 18 THEN
+  INSERT INTO courses(id,organization_id,title,content_status,program_type,child_reviewed_at) VALUES
+   ('20000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','Published V18','PUBLISHED','SELF_PACED',now()),
+   ('20000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','Draft V18','DRAFT','SCHOOL',now());
+ END IF;
+END $$;
+SET LOCAL ROLE rtiqa_runtime;
+DO $$
+BEGIN
+ IF current_setting('app.release')::int >= 18 THEN
+  INSERT INTO enrollments(organization_id,user_id,course_id,status)
+   VALUES(tenant(),actor(),'20000000-0000-4000-8000-000000000001','enrolled');
+  RESET ROLE;
+  UPDATE enrollments SET status='suspended' WHERE user_id=actor() AND course_id='20000000-0000-4000-8000-000000000001';
+  SET LOCAL ROLE rtiqa_runtime;
+  DECLARE
+   v_unsuspend integer;
+  BEGIN
+   UPDATE enrollments SET status='enrolled' WHERE user_id=actor() AND course_id='20000000-0000-4000-8000-000000000001';
+   GET DIAGNOSTICS v_unsuspend = ROW_COUNT;
+   IF v_unsuspend <> 0 THEN RAISE EXCEPTION 'Suspended student self-reinstated'; END IF;
+  END;
+  RESET ROLE;
+  UPDATE enrollments SET status='dropped' WHERE user_id=actor() AND course_id='20000000-0000-4000-8000-000000000001';
+  SET LOCAL ROLE rtiqa_runtime;
+  UPDATE enrollments SET status='enrolled' WHERE user_id=actor() AND course_id='20000000-0000-4000-8000-000000000001';
+  IF NOT EXISTS (SELECT FROM enrollments WHERE user_id=actor() AND course_id='20000000-0000-4000-8000-000000000001' AND status='enrolled')
+  THEN RAISE EXCEPTION 'Dropped student could not rejoin published course'; END IF;
+  BEGIN
+   INSERT INTO enrollments(organization_id,user_id,course_id,status)
+    VALUES(tenant(),actor(),'20000000-0000-4000-8000-000000000002','enrolled');
+   RAISE EXCEPTION 'Student enrolled in DRAFT course';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+   INSERT INTO enrollments(organization_id,user_id,course_id,status)
+    VALUES('10000000-0000-4000-8000-000000000002',actor(),'10000000-0000-4000-8000-000000000002','enrolled');
+   RAISE EXCEPTION 'Student enrolled in foreign-tenant course';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  IF NOT EXISTS (SELECT FROM localized_courses WHERE id='20000000-0000-4000-8000-000000000001' AND program_type='SELF_PACED')
+  THEN RAISE EXCEPTION 'localized_courses missing V18 program_type'; END IF;
+  SET LOCAL app.current_user_id='00000000-0000-4000-8000-000000000003';
+  INSERT INTO course_units(id,course_id,title_ar,unit_order)
+   VALUES('30000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002','الوحدة الأولى',1);
+  INSERT INTO lessons(id,course_id,unit_id,title,content,module_order,estimated_minutes)
+   VALUES('40000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000001','درس مطابق','محتوى',1,10);
+  BEGIN
+   INSERT INTO lessons(id,course_id,unit_id,title,content,module_order,estimated_minutes)
+    VALUES('40000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','درس غير مطابق','محتوى',1,10);
+   RAISE EXCEPTION 'Lesson linked to unit of a different course';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  UPDATE courses SET content_status='IN_REVIEW', updated_at=now() WHERE id='20000000-0000-4000-8000-000000000002';
+  IF NOT EXISTS (SELECT FROM courses WHERE id='20000000-0000-4000-8000-000000000002' AND content_status='IN_REVIEW')
+  THEN RAISE EXCEPTION 'Teacher failed to read/update non-published course'; END IF;
+  BEGIN
+   INSERT INTO curriculum_frameworks(code,education_system,stage,title_ar,title_en)
+    VALUES('TEACHER-FW','TEST','ALL','تجربة','Test');
+   RAISE EXCEPTION 'Teacher mutated curriculum framework';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  RESET ROLE;
+  DELETE FROM course_units WHERE id='30000000-0000-4000-8000-000000000001';
+  IF NOT EXISTS (SELECT FROM lessons WHERE id='40000000-0000-4000-8000-000000000001' AND course_id='20000000-0000-4000-8000-000000000002' AND unit_id IS NULL)
+  THEN RAISE EXCEPTION 'Deleting course unit did not preserve lesson with null unit_id'; END IF;
+  SET LOCAL ROLE rtiqa_runtime;
+  SET LOCAL app.current_user_id='00000000-0000-4000-8000-000000000001';
+ END IF;
+END $$;
 DO $$ BEGIN
  IF NOT allow_learning() OR NOT allow_learning() THEN RAISE EXCEPTION 'Valid usage denied'; END IF;
  INSERT INTO privacy_requests(subject_id,action) VALUES(actor(),'EXPORT');

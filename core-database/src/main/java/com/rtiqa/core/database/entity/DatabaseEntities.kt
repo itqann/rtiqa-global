@@ -16,7 +16,26 @@ data class CourseEntity(
     val progressPercent: Float,
     val isEnrolled: Boolean = false,
     val isBookmarked: Boolean = false,
-    val schoolId: String? = null
+    val schoolId: String? = null,
+    val level: String = "مبتدئ",
+    val titleEn: String? = null,
+    val descriptionEn: String? = null,
+    val targetAgeGroup: String = "ALL",
+    val discipline: String = "MATH",
+    val isOfflineDownloadable: Boolean = true,
+    val contentStatus: String = "PUBLISHED",
+    val programType: String = "SELF_PACED",
+    val countryCode: String? = null,
+    val educationSystem: String? = null,
+    val stage: String? = null,
+    val gradeLevel: String? = null,
+    val semester: String? = null,
+    val languageCode: String = "ar",
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null,
+    val verificationStatus: String = "UNVERIFIED",
+    val curriculumFrameworkId: String? = null
 )
 
 @Entity(tableName = "lessons")
@@ -28,7 +47,19 @@ data class LessonEntity(
     val order: Int,
     val isCompleted: Boolean,
     val audioUrl: String?,
-    val schoolId: String? = null
+    val schoolId: String? = null,
+    val titleEn: String? = null,
+    val contentEn: String? = null,
+    val lessonType: String = "INTERACTIVE",
+    val videoUrl: String? = null,
+    val interactivePayloadJson: String? = null,
+    val skillsGained: String? = null,
+    val estimatedMinutes: Int = 15,
+    val unitId: String? = null,
+    val topicTag: String? = null,
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null
 )
 
 @Entity(tableName = "user_profiles")

@@ -102,16 +102,68 @@ class AuthRepositoryImplTest {
             return Response.success(NetworkUserDto("u1", "alex@rtiqa.com", "Alex", 5, 200))
         }
 
-        override suspend fun getCourses(category: String?): Response<List<NetworkCourseDto>> {
+        override suspend fun getCourses(
+            category: String?,
+            programType: String?,
+            countryCode: String?,
+            educationSystem: String?,
+            stage: String?,
+            gradeLevel: String?,
+            semester: String?,
+            ageGroup: String?,
+            discipline: String?,
+            language: String?,
+            bookmarkedOnly: Boolean?,
+            search: String?
+        ): Response<List<NetworkCourseDto>> {
             return Response.success(emptyList())
+        }
+
+        override suspend fun getCurriculumFrameworks(
+            programType: String?,
+            countryCode: String?
+        ): Response<List<com.rtiqa.core.network.api.NetworkCurriculumFrameworkDto>> {
+            return Response.success(emptyList())
+        }
+
+        override suspend fun createCourse(
+            request: com.rtiqa.core.network.api.NetworkCreateCourseRequestDto
+        ): Response<NetworkCourseDto> {
+            throw NotImplementedError()
         }
 
         override suspend fun getCourse(courseId: String): Response<NetworkCourseDto> {
             throw NotImplementedError()
         }
 
+        override suspend fun enrollInCourse(
+            courseId: String
+        ): Response<com.rtiqa.core.network.api.NetworkEnrollResponseDto> {
+            throw NotImplementedError()
+        }
+
+        override suspend fun getCourseUnits(
+            courseId: String
+        ): Response<List<com.rtiqa.core.network.api.NetworkCourseUnitDto>> {
+            return Response.success(emptyList())
+        }
+
+        override suspend fun createCourseUnit(
+            courseId: String,
+            request: com.rtiqa.core.network.api.NetworkCreateUnitRequestDto
+        ): Response<com.rtiqa.core.network.api.NetworkCourseUnitDto> {
+            throw NotImplementedError()
+        }
+
         override suspend fun getCourseLessons(courseId: String): Response<List<NetworkLessonDto>> {
             return Response.success(emptyList())
+        }
+
+        override suspend fun createLesson(
+            courseId: String,
+            request: com.rtiqa.core.network.api.NetworkCreateLessonRequestDto
+        ): Response<NetworkLessonDto> {
+            throw NotImplementedError()
         }
 
         override suspend fun getLesson(courseId: String, lessonId: String): Response<NetworkLessonDto> {

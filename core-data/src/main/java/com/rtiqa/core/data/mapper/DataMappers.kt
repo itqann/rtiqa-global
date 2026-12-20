@@ -9,6 +9,41 @@ import com.rtiqa.core.domain.model.UserProfile
 import com.rtiqa.core.network.model.CourseDto
 import com.rtiqa.core.network.model.LessonDto
 
+fun com.rtiqa.core.network.api.NetworkCourseUnitDto.toDomain(): com.rtiqa.core.domain.model.CourseUnit =
+    com.rtiqa.core.domain.model.CourseUnit(
+        id = id,
+        courseId = courseId,
+        titleAr = titleAr,
+        titleEn = titleEn,
+        descriptionAr = descriptionAr,
+        descriptionEn = descriptionEn,
+        unitOrder = unitOrder,
+        lessonCount = lessonCount
+    )
+
+fun com.rtiqa.core.network.api.NetworkCurriculumFrameworkDto.toDomain(): com.rtiqa.core.domain.model.CurriculumFramework =
+    com.rtiqa.core.domain.model.CurriculumFramework(
+        id = id,
+        code = code,
+        countryCode = countryCode,
+        educationSystem = educationSystem,
+        programType = programType,
+        stage = stage,
+        gradeLevel = gradeLevel,
+        semester = semester,
+        languageCode = languageCode,
+        titleAr = titleAr,
+        titleEn = titleEn,
+        descriptionAr = descriptionAr,
+        descriptionEn = descriptionEn,
+        availabilityStatus = availabilityStatus,
+        licenseType = licenseType,
+        sourceAttribution = sourceAttribution,
+        sourceUrl = sourceUrl,
+        verificationStatus = verificationStatus,
+        publishedCoursesCount = publishedCoursesCount
+    )
+
 fun CourseEntity.toDomain(): Course = Course(
     id = id,
     title = title,
@@ -21,7 +56,26 @@ fun CourseEntity.toDomain(): Course = Course(
     progressPercent = progressPercent,
     isEnrolled = isEnrolled,
     isBookmarked = isBookmarked,
-    schoolId = schoolId
+    level = level,
+    schoolId = schoolId,
+    titleEn = titleEn,
+    descriptionEn = descriptionEn,
+    targetAgeGroup = targetAgeGroup,
+    discipline = discipline,
+    isOfflineDownloadable = isOfflineDownloadable,
+    contentStatus = contentStatus,
+    programType = programType,
+    countryCode = countryCode,
+    educationSystem = educationSystem,
+    stage = stage,
+    gradeLevel = gradeLevel,
+    semester = semester,
+    languageCode = languageCode,
+    licenseType = licenseType,
+    sourceAttribution = sourceAttribution,
+    sourceUrl = sourceUrl,
+    verificationStatus = verificationStatus,
+    curriculumFrameworkId = curriculumFrameworkId
 )
 
 fun Course.toEntity(): CourseEntity = CourseEntity(
@@ -36,7 +90,26 @@ fun Course.toEntity(): CourseEntity = CourseEntity(
     progressPercent = progressPercent,
     isEnrolled = isEnrolled,
     isBookmarked = isBookmarked,
-    schoolId = schoolId
+    schoolId = schoolId,
+    level = level,
+    titleEn = titleEn,
+    descriptionEn = descriptionEn,
+    targetAgeGroup = targetAgeGroup,
+    discipline = discipline,
+    isOfflineDownloadable = isOfflineDownloadable,
+    contentStatus = contentStatus,
+    programType = programType,
+    countryCode = countryCode,
+    educationSystem = educationSystem,
+    stage = stage,
+    gradeLevel = gradeLevel,
+    semester = semester,
+    languageCode = languageCode,
+    licenseType = licenseType,
+    sourceAttribution = sourceAttribution,
+    sourceUrl = sourceUrl,
+    verificationStatus = verificationStatus,
+    curriculumFrameworkId = curriculumFrameworkId
 )
 
 fun CourseDto.toEntity(existingSchoolId: String? = null): CourseEntity = CourseEntity(
@@ -54,30 +127,70 @@ fun CourseDto.toEntity(existingSchoolId: String? = null): CourseEntity = CourseE
     schoolId = existingSchoolId
 )
 
-fun com.rtiqa.core.network.api.NetworkCourseDto.toEntity(existingSchoolId: String? = null): CourseEntity = CourseEntity(
+fun com.rtiqa.core.network.api.NetworkCourseDto.toEntity(
+    existingSchoolId: String? = null,
+    existingDownloaded: Boolean = false,
+    existingEnrolled: Boolean = false,
+    existingDurationMinutes: Int = 0
+): CourseEntity = CourseEntity(
     id = id,
     title = title,
     description = description,
     category = category,
     totalLessons = totalModules,
-    durationMinutes = 30,
-    iconUrl = null,
-    isDownloaded = false,
+    durationMinutes = if (durationMinutes > 0) durationMinutes else existingDurationMinutes,
+    iconUrl = iconUrl,
+    isDownloaded = existingDownloaded,
     progressPercent = progressPercent,
-    isEnrolled = false,
-    isBookmarked = false,
-    schoolId = existingSchoolId
+    isEnrolled = isEnrolled || existingEnrolled,
+    isBookmarked = isBookmarked,
+    schoolId = existingSchoolId,
+    level = difficulty.ifBlank { "مبتدئ" },
+    titleEn = titleEn,
+    descriptionEn = descriptionEn,
+    targetAgeGroup = targetAgeGroup,
+    discipline = discipline,
+    isOfflineDownloadable = isOfflineDownloadable,
+    contentStatus = contentStatus,
+    programType = programType,
+    countryCode = countryCode,
+    educationSystem = educationSystem,
+    stage = stage,
+    gradeLevel = gradeLevel,
+    semester = semester,
+    languageCode = languageCode,
+    licenseType = licenseType,
+    sourceAttribution = sourceAttribution,
+    sourceUrl = sourceUrl,
+    verificationStatus = verificationStatus,
+    curriculumFrameworkId = curriculumFrameworkId
 )
 
-fun com.rtiqa.core.network.api.NetworkLessonDto.toEntity(existingSchoolId: String? = null): LessonEntity = LessonEntity(
+fun com.rtiqa.core.network.api.NetworkLessonDto.toEntity(
+    existingSchoolId: String? = null,
+    existingCompleted: Boolean = false,
+    existingAudioUrl: String? = null
+): LessonEntity = LessonEntity(
     id = id,
     courseId = courseId,
     title = title,
     content = content,
     order = moduleOrder,
-    isCompleted = isCompleted,
-    audioUrl = audioUrl,
-    schoolId = existingSchoolId
+    isCompleted = isCompleted || existingCompleted,
+    audioUrl = audioUrl?.takeIf { it.isNotBlank() } ?: existingAudioUrl,
+    schoolId = existingSchoolId,
+    titleEn = titleEn,
+    contentEn = contentEn,
+    lessonType = lessonType,
+    videoUrl = videoUrl,
+    interactivePayloadJson = interactivePayloadJson,
+    skillsGained = skillsGained,
+    estimatedMinutes = if (estimatedMinutes > 0) estimatedMinutes else 15,
+    unitId = unitId,
+    topicTag = topicTag,
+    licenseType = licenseType,
+    sourceAttribution = sourceAttribution,
+    sourceUrl = sourceUrl
 )
 
 fun com.rtiqa.core.network.api.NetworkLessonDto.toDomain(schoolId: String? = null): Lesson = Lesson(
@@ -88,7 +201,19 @@ fun com.rtiqa.core.network.api.NetworkLessonDto.toDomain(schoolId: String? = nul
     order = moduleOrder,
     isCompleted = isCompleted,
     audioUrl = audioUrl,
-    schoolId = schoolId
+    schoolId = schoolId,
+    titleEn = titleEn,
+    contentEn = contentEn,
+    lessonType = lessonType,
+    videoUrl = videoUrl,
+    interactivePayloadJson = interactivePayloadJson,
+    skillsGained = skillsGained,
+    estimatedMinutes = if (estimatedMinutes > 0) estimatedMinutes else 15,
+    unitId = unitId,
+    topicTag = topicTag,
+    licenseType = licenseType,
+    sourceAttribution = sourceAttribution,
+    sourceUrl = sourceUrl
 )
 
 fun LessonEntity.toDomain(): Lesson = Lesson(
@@ -99,7 +224,19 @@ fun LessonEntity.toDomain(): Lesson = Lesson(
     order = order,
     isCompleted = isCompleted,
     audioUrl = audioUrl,
-    schoolId = schoolId
+    schoolId = schoolId,
+    titleEn = titleEn,
+    contentEn = contentEn,
+    lessonType = lessonType,
+    videoUrl = videoUrl,
+    interactivePayloadJson = interactivePayloadJson,
+    skillsGained = skillsGained,
+    estimatedMinutes = estimatedMinutes,
+    unitId = unitId,
+    topicTag = topicTag,
+    licenseType = licenseType,
+    sourceAttribution = sourceAttribution,
+    sourceUrl = sourceUrl
 )
 
 fun Lesson.toEntity(): LessonEntity = LessonEntity(
@@ -110,7 +247,19 @@ fun Lesson.toEntity(): LessonEntity = LessonEntity(
     order = order,
     isCompleted = isCompleted,
     audioUrl = audioUrl,
-    schoolId = schoolId
+    schoolId = schoolId,
+    titleEn = titleEn,
+    contentEn = contentEn,
+    lessonType = lessonType,
+    videoUrl = videoUrl,
+    interactivePayloadJson = interactivePayloadJson,
+    skillsGained = skillsGained,
+    estimatedMinutes = estimatedMinutes,
+    unitId = unitId,
+    topicTag = topicTag,
+    licenseType = licenseType,
+    sourceAttribution = sourceAttribution,
+    sourceUrl = sourceUrl
 )
 
 fun UserProfileEntity.toDomain(): UserProfile = UserProfile(

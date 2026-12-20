@@ -27,7 +27,13 @@ import com.rtiqa.core.network.api.NetworkAiGenerateResponse
 import com.rtiqa.core.network.api.NetworkBookmarkActionResponseDto
 import com.rtiqa.core.network.api.NetworkChildSafetyDto
 import com.rtiqa.core.network.api.NetworkCourseDto
+import com.rtiqa.core.network.api.NetworkCourseUnitDto
+import com.rtiqa.core.network.api.NetworkCreateCourseRequestDto
+import com.rtiqa.core.network.api.NetworkCreateLessonRequestDto
+import com.rtiqa.core.network.api.NetworkCreateUnitRequestDto
+import com.rtiqa.core.network.api.NetworkCurriculumFrameworkDto
 import com.rtiqa.core.network.api.NetworkDeleteAccountResponseDto
+import com.rtiqa.core.network.api.NetworkEnrollResponseDto
 import com.rtiqa.core.network.api.NetworkGameBestScoreSummaryDto
 import com.rtiqa.core.network.api.NetworkGameHistoryRecordDto
 import com.rtiqa.core.network.api.NetworkGameHistoryResponseDto
@@ -947,7 +953,27 @@ class GamesCloudSyncIntegrationTest {
         override suspend fun login(request: LoginRequestDto): Response<AuthResponseDto> = error("unused")
         override suspend fun register(request: RegisterRequestDto): Response<AuthResponseDto> = error("unused")
         override suspend fun getUserProfile(): Response<NetworkUserDto> = error("unused")
-        override suspend fun getCourses(category: String?): Response<List<NetworkCourseDto>> = Response.success(emptyList())
+        override suspend fun getCourses(
+            category: String?,
+            programType: String?,
+            countryCode: String?,
+            educationSystem: String?,
+            stage: String?,
+            gradeLevel: String?,
+            semester: String?,
+            ageGroup: String?,
+            discipline: String?,
+            language: String?,
+            bookmarkedOnly: Boolean?,
+            search: String?
+        ): Response<List<NetworkCourseDto>> = Response.success(emptyList())
+        override suspend fun getCurriculumFrameworks(programType: String?, countryCode: String?) =
+            Response.success(emptyList<NetworkCurriculumFrameworkDto>())
+        override suspend fun enrollInCourse(courseId: String): Response<NetworkEnrollResponseDto> = error("unused")
+        override suspend fun getCourseUnits(courseId: String) = Response.success(emptyList<NetworkCourseUnitDto>())
+        override suspend fun createCourse(request: NetworkCreateCourseRequestDto): Response<NetworkCourseDto> = error("unused")
+        override suspend fun createCourseUnit(courseId: String, request: NetworkCreateUnitRequestDto): Response<NetworkCourseUnitDto> = error("unused")
+        override suspend fun createLesson(courseId: String, request: NetworkCreateLessonRequestDto): Response<NetworkLessonDto> = error("unused")
         override suspend fun getCourse(courseId: String): Response<NetworkCourseDto> = error("unused")
         override suspend fun getCourseLessons(courseId: String): Response<List<NetworkLessonDto>> = Response.success(emptyList())
         override suspend fun getLesson(courseId: String, lessonId: String): Response<NetworkLessonDto> = error("unused")

@@ -16,7 +16,8 @@ class CoursesListViewModelFactory(
                 searchCoursesUseCase = useCases.searchCoursesUseCase,
                 downloadCourseUseCase = useCases.downloadCourseUseCase,
                 toggleBookmarkUseCase = useCases.toggleBookmarkUseCase,
-                syncCoursesUseCase = useCases.syncCoursesUseCase
+                syncCoursesUseCase = useCases.syncCoursesUseCase,
+                courseRepository = appDiContainer.courseRepository
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class ${modelClass.name}")
@@ -36,7 +37,9 @@ class CourseDetailViewModelFactory(
                 downloadCourseUseCase = useCases.downloadCourseUseCase,
                 enrollCourseUseCase = useCases.enrollCourseUseCase,
                 toggleBookmarkUseCase = useCases.toggleBookmarkUseCase,
-                completeLessonUseCase = useCases.completeLessonUseCase
+                completeLessonUseCase = useCases.completeLessonUseCase,
+                courseRepository = appDiContainer.courseRepository,
+                downloadManager = appDiContainer.downloadManager
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class ${modelClass.name}")

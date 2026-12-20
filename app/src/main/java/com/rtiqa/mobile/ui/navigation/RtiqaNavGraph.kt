@@ -361,11 +361,14 @@ fun RtiqaApp(
                 val coursesListViewModel: CoursesListViewModel = viewModel(
                     factory = CoursesListViewModelFactory(appDiContainer)
                 )
+                val canAuthor = userProfile.isAdmin || activeSession?.isAdmin == true
                 CoursesListScreen(
                     viewModel = coursesListViewModel,
                     onNavigateToDetail = { courseId ->
                         navController.navigate("course_detail/$courseId")
-                    }
+                    },
+                    isArabic = isArabic,
+                    canAuthorCourses = canAuthor
                 )
             }
 
@@ -378,6 +381,7 @@ fun RtiqaApp(
                     key = "course_detail_$courseId",
                     factory = CourseDetailViewModelFactory(appDiContainer)
                 )
+                val canAuthor = userProfile.isAdmin || activeSession?.isAdmin == true
                 FeatureCourseDetailScreen(
                     courseId = courseId,
                     viewModel = courseDetailViewModel,
@@ -392,7 +396,9 @@ fun RtiqaApp(
                         } else {
                             navController.navigate("quiz")
                         }
-                    }
+                    },
+                    isArabic = isArabic,
+                    canAuthorCourses = canAuthor
                 )
             }
 
@@ -431,6 +437,9 @@ fun RtiqaApp(
                 var lookupTimedOut by androidx.compose.runtime.remember(lessonId) {
                     androidx.compose.runtime.mutableStateOf(false)
                 }
+                var savedResumeSeconds by androidx.compose.runtime.remember(lessonId, courseId) {
+                    androidx.compose.runtime.mutableStateOf(0)
+                }
 
                 androidx.compose.runtime.LaunchedEffect(lessonId, courseId) {
                     if (lessonId.isNotBlank() && !courseId.isNullOrBlank()) {
@@ -440,6 +449,12 @@ fun RtiqaApp(
                                 courseId = courseId
                             )
                         )
+                        val resume = runCatching {
+                            appDiContainer.courseRepository.getLearningResume(courseId)
+                        }.getOrNull()
+                        if (resume != null && resume.lastLessonId == lessonId) {
+                            savedResumeSeconds = resume.lastPositionSeconds.coerceAtLeast(0)
+                        }
                     } else if (lessonId.isNotBlank()) {
                         val fetchJob = launch {
                             appDiContainer.courseRepository.getLessonById(lessonId).collect { }
@@ -480,7 +495,27 @@ fun RtiqaApp(
                         navController.navigate("lesson_player/$targetLessonId$courseQuery")
                     },
                     isQuizPassed = isQuizPassed,
-                    durationMinutes = matchingLesson?.durationMinutes
+                    durationMinutes = matchingLesson?.durationMinutes,
+                    isArabic = isArabic,
+                    initialPositionSeconds = savedResumeSeconds,
+                    onSaveResume = { seconds ->
+                        val targetCourseId = courseId ?: return@LessonDetailsScreen
+                        if (lessonId.isNotBlank()) {
+                            scope.launch {
+                                runCatching {
+                                    appDiContainer.courseRepository.saveLearningResume(
+                                        courseId = targetCourseId,
+                                        lessonId = lessonId,
+                                        positionSeconds = seconds.coerceAtLeast(0)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onAskAiAboutLesson = { prompt ->
+                        aiTutorViewModel.updateInputText(prompt)
+                        navController.navigate("ai_tutor")
+                    }
                 )
             }
 

@@ -54,6 +54,36 @@ interface CourseRepositoryContract {
     suspend fun getUserSkillsMastery(): List<SkillMastery> = emptyList()
     suspend fun saveLearningResume(courseId: String, lessonId: String, positionSeconds: Int): RtiqaResult<Unit> = RtiqaResult.Success(Unit)
     suspend fun getLearningResume(courseId: String): LearningResume? = null
+    suspend fun getCurriculumFrameworks(
+        programType: String? = null,
+        countryCode: String? = null
+    ): List<com.rtiqa.core.domain.model.CurriculumFramework> = emptyList()
+    suspend fun getCourseUnits(courseId: String): List<com.rtiqa.core.domain.model.CourseUnit> = emptyList()
+    suspend fun fetchFilteredCourses(
+        filters: com.rtiqa.core.domain.model.CourseFilters
+    ): RtiqaResult<List<Course>> = RtiqaResult.Success(emptyList())
+    suspend fun createCourseAuthoring(course: Course): RtiqaResult<Course> = saveCourse(course).let {
+        when (it) {
+            is RtiqaResult.Success -> RtiqaResult.Success(course)
+            is RtiqaResult.Error -> it
+            is RtiqaResult.Loading -> RtiqaResult.Loading
+        }
+    }
+    suspend fun createCourseUnit(
+        courseId: String,
+        titleAr: String,
+        titleEn: String? = null,
+        descriptionAr: String = ""
+    ): RtiqaResult<com.rtiqa.core.domain.model.CourseUnit> = RtiqaResult.Error(
+        com.rtiqa.core.domain.error.RtiqaError.NetworkError("Course unit creation unavailable")
+    )
+    suspend fun createLessonAuthoring(lesson: Lesson): RtiqaResult<Lesson> = saveLesson(lesson).let {
+        when (it) {
+            is RtiqaResult.Success -> RtiqaResult.Success(lesson)
+            is RtiqaResult.Error -> it
+            is RtiqaResult.Loading -> RtiqaResult.Loading
+        }
+    }
 }
 
 /**

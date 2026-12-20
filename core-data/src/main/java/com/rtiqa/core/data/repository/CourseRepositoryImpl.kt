@@ -33,23 +33,17 @@ class CourseRepositoryImpl(
     private val offlineSyncManager: com.rtiqa.core.domain.repository.OfflineSyncContract? = null
 ) : CourseRepositoryContract {
 
+    private val resumeCache = java.util.concurrent.ConcurrentHashMap<String, com.rtiqa.core.domain.model.LearningResume>()
+
     private suspend fun saveNetworkCoursesToDatabase(dtos: List<NetworkCourseDto>) {
         val existingCourses = courseDao.getAllCoursesList().associateBy { it.id }
         val entities = dtos.map { dto ->
             val existing = existingCourses[dto.id]
-            CourseEntity(
-                id = dto.id,
-                title = dto.title,
-                description = dto.description,
-                category = dto.category,
-                totalLessons = dto.totalModules,
-                durationMinutes = existing?.durationMinutes ?: 30,
-                iconUrl = existing?.iconUrl,
-                isDownloaded = existing?.isDownloaded ?: false,
-                progressPercent = dto.progressPercent,
-                isEnrolled = existing?.isEnrolled ?: false,
-                isBookmarked = dto.isBookmarked,
-                schoolId = existing?.schoolId
+            dto.toEntity(
+                existingSchoolId = existing?.schoolId,
+                existingDownloaded = existing?.isDownloaded ?: false,
+                existingEnrolled = existing?.isEnrolled ?: false,
+                existingDurationMinutes = existing?.durationMinutes ?: 0
             )
         }
         courseDao.insertCourses(entities)
@@ -104,15 +98,10 @@ class CourseRepositoryImpl(
                     val existingLessons = lessonDao.getLessonsForCourseList(courseId).associateBy { it.id }
                     val entities = dtos.map { dto ->
                         val existing = existingLessons[dto.id]
-                        LessonEntity(
-                            id = dto.id,
-                            courseId = dto.courseId,
-                            title = dto.title,
-                            content = dto.content,
-                            order = dto.moduleOrder,
-                            isCompleted = dto.isCompleted || (existing?.isCompleted ?: false),
-                            audioUrl = dto.audioUrl?.takeIf { it.isNotBlank() } ?: existing?.audioUrl,
-                            schoolId = existing?.schoolId
+                        dto.toEntity(
+                            existingSchoolId = existing?.schoolId,
+                            existingCompleted = existing?.isCompleted ?: false,
+                            existingAudioUrl = existing?.audioUrl
                         )
                     }
                     lessonDao.insertLessons(entities)
@@ -137,17 +126,13 @@ class CourseRepositoryImpl(
                 if (response.isSuccessful) {
                     val dto = response.body() ?: return@launch
                     val existing = lessonDao.getLessonById(lessonId)
-                    val entity = LessonEntity(
-                        id = dto.id,
-                        courseId = dto.courseId,
-                        title = dto.title,
-                        content = dto.content,
-                        order = dto.moduleOrder,
-                        isCompleted = dto.isCompleted || (existing?.isCompleted ?: false),
-                        audioUrl = dto.audioUrl?.takeIf { it.isNotBlank() } ?: existing?.audioUrl,
-                        schoolId = existing?.schoolId
+                    lessonDao.insertLesson(
+                        dto.toEntity(
+                            existingSchoolId = existing?.schoolId,
+                            existingCompleted = existing?.isCompleted ?: false,
+                            existingAudioUrl = existing?.audioUrl
+                        )
                     )
-                    lessonDao.insertLesson(entity)
                 }
             } catch (e: Exception) {
                 // Ignore network error to keep local offline cache
@@ -164,17 +149,13 @@ class CourseRepositoryImpl(
                     val dto = resp.body()
                     if (dto != null) {
                         val existing = lessonDao.getLessonById(lessonId)
-                        val entity = LessonEntity(
-                            id = dto.id,
-                            courseId = dto.courseId,
-                            title = dto.title,
-                            content = dto.content,
-                            order = dto.moduleOrder,
-                            isCompleted = dto.isCompleted || (existing?.isCompleted ?: false),
-                            audioUrl = dto.audioUrl?.takeIf { it.isNotBlank() } ?: existing?.audioUrl,
-                            schoolId = existing?.schoolId
+                        lessonDao.insertLesson(
+                            dto.toEntity(
+                                existingSchoolId = existing?.schoolId,
+                                existingCompleted = existing?.isCompleted ?: false,
+                                existingAudioUrl = existing?.audioUrl
+                            )
                         )
-                        lessonDao.insertLesson(entity)
                         return course.id
                     }
                 }
@@ -272,35 +253,56 @@ class CourseRepositoryImpl(
     override suspend fun markLessonCompleted(lessonId: String, courseId: String): RtiqaResult<Unit> {
         return try {
             if (apiService != null) {
-                val response = apiService.completeLesson(courseId = courseId, lessonId = lessonId)
-                if (!response.isSuccessful) {
-                    val code = response.code()
-                    val errorMsg = response.errorBody()?.string() ?: response.message()
-                    return when (code) {
-                        401 -> RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.AuthError("Unauthorized: $errorMsg", errorCode = "401"))
-                        403 -> RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.AuthError("Forbidden: $errorMsg", errorCode = "403"))
-                        404 -> RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Lesson or course not found: $errorMsg", statusCode = 404))
-                        else -> RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("HTTP $code: $errorMsg", statusCode = code))
+                try {
+                    val response = apiService.completeLesson(courseId = courseId, lessonId = lessonId)
+                    if (!response.isSuccessful) {
+                        val code = response.code()
+                        val errorMsg = response.errorBody()?.string() ?: response.message()
+                        return when (code) {
+                            401 -> RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.AuthError("Unauthorized: $errorMsg", errorCode = "401"))
+                            403 -> RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.AuthError("Forbidden: $errorMsg", errorCode = "403"))
+                            404 -> RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Lesson or course not found: $errorMsg", statusCode = 404))
+                            else -> RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("HTTP $code: $errorMsg", statusCode = code))
+                        }
                     }
-                }
 
-                val completion = response.body()
-                if (completion != null) {
-                    markLessonCompletedLocally(lessonId)
-                    val normalizedProgress = if (completion.courseProgressPercent > 1f) {
-                        completion.courseProgressPercent / 100f
-                    } else {
-                        completion.courseProgressPercent
+                    val completion = response.body()
+                    if (completion != null) {
+                        markLessonCompletedLocally(lessonId)
+                        val normalizedProgress = if (completion.courseProgressPercent > 1f) {
+                            completion.courseProgressPercent / 100f
+                        } else {
+                            completion.courseProgressPercent
+                        }
+                        val existingCourse = courseDao.getAllCoursesList().find { it.id == courseId }
+                        val finalProgress = maxOf(existingCourse?.progressPercent ?: 0f, normalizedProgress)
+                        courseDao.updateCourseProgress(courseId, finalProgress)
+
+                        // Trigger background refresh to sync PostgreSQL state across caches
+                        refreshRemoteCourses()
+                        refreshRemoteLessons(courseId)
                     }
+                    return RtiqaResult.Success(Unit)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    // Offline fallback: save completion locally and enqueue for server sync
+                    markLessonCompletedLocally(lessonId)
+                    val lessons = lessonDao.getLessonsForCourseList(courseId)
+                    val completedCount = lessons.count { it.isCompleted }
+                    val totalCount = lessons.size.coerceAtLeast(1)
+                    val progressPercent = completedCount.toFloat() / totalCount.toFloat()
                     val existingCourse = courseDao.getAllCoursesList().find { it.id == courseId }
-                    val finalProgress = maxOf(existingCourse?.progressPercent ?: 0f, normalizedProgress)
+                    val finalProgress = maxOf(existingCourse?.progressPercent ?: 0f, progressPercent)
                     courseDao.updateCourseProgress(courseId, finalProgress)
 
-                    // Trigger background refresh to sync PostgreSQL state across caches
-                    refreshRemoteCourses()
-                    refreshRemoteLessons(courseId)
+                    val queued = offlineSyncManager?.enqueueOfflineAction(
+                        actionType = "LESSON_PROGRESS_UPDATE",
+                        payloadJson = QueuedLesson.adapter.toJson(QueuedLesson(lessonId, courseId, 1.0))
+                    )
+                    if (queued is RtiqaResult.Error) return queued
+                    return RtiqaResult.Success(Unit)
                 }
-                RtiqaResult.Success(Unit)
             } else {
                 markLessonCompletedLocally(lessonId)
 
@@ -325,6 +327,8 @@ class CourseRepositoryImpl(
 
                 RtiqaResult.Success(Unit)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Failed to mark lesson complete: ${e.message}", cause = e))
         }
@@ -481,6 +485,28 @@ class CourseRepositoryImpl(
 
     override suspend fun enrollInCourse(courseId: String): RtiqaResult<Unit> {
         return try {
+            val service = apiService
+            if (service != null) {
+                try {
+                    val response = service.enrollInCourse(courseId)
+                    if (response.isSuccessful) {
+                        courseDao.updateEnrollmentStatus(courseId, true)
+                        refreshRemoteCourse(courseId)
+                        return RtiqaResult.Success(Unit)
+                    } else if (response.code() in 400..499 && response.code() !in listOf(408, 429)) {
+                        return RtiqaResult.Error(
+                            com.rtiqa.core.domain.error.RtiqaError.NetworkError(
+                                "Enrollment rejected (HTTP ${response.code()})",
+                                statusCode = response.code()
+                            )
+                        )
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    // Offline fallback updates local Room state
+                }
+            }
             courseDao.updateEnrollmentStatus(courseId, true)
             val userId = currentUserIdProvider?.invoke()
             if (userId != null) {
@@ -492,6 +518,8 @@ class CourseRepositoryImpl(
                 )
             }
             RtiqaResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.DatabaseError("Failed to enroll in course", e))
         }
@@ -499,6 +527,7 @@ class CourseRepositoryImpl(
 
     override suspend fun toggleBookmark(courseId: String, isBookmarked: Boolean): RtiqaResult<Unit> {
         return try {
+            val previousBookmarked = courseDao.getAllCoursesList().find { it.id == courseId }?.isBookmarked ?: !isBookmarked
             courseDao.updateBookmarkStatus(courseId, isBookmarked)
             val service = apiService
             if (service != null) {
@@ -507,6 +536,14 @@ class CourseRepositoryImpl(
                     if (response.isSuccessful) {
                         val serverBookmarked = response.body()?.isBookmarked ?: isBookmarked
                         courseDao.updateBookmarkStatus(courseId, serverBookmarked)
+                    } else if (response.code() in 400..499 && response.code() !in listOf(408, 429)) {
+                        courseDao.updateBookmarkStatus(courseId, previousBookmarked)
+                        return RtiqaResult.Error(
+                            com.rtiqa.core.domain.error.RtiqaError.NetworkError(
+                                "Bookmark rejected (HTTP ${response.code()})",
+                                statusCode = response.code()
+                            )
+                        )
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -641,20 +678,46 @@ class CourseRepositoryImpl(
     }
 
     override suspend fun saveLearningResume(courseId: String, lessonId: String, positionSeconds: Int): RtiqaResult<Unit> {
-        val service = apiService
-        if (service != null) {
-            try {
-                val response = service.saveLearningResume(courseId, com.rtiqa.core.network.api.NetworkSaveResumeRequestDto(lessonId, positionSeconds))
-                if (response.isSuccessful && response.body()?.get("success") == true) {
-                    return RtiqaResult.Success(Unit)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Resume not saved", e))
+        val safePosition = positionSeconds.coerceAtLeast(0)
+        val localCourse = courseDao.getAllCoursesList().find { it.id == courseId }
+        val localLesson = lessonDao.getLessonById(lessonId)
+        val localResume = com.rtiqa.core.domain.model.LearningResume(
+            courseId = courseId,
+            courseTitle = localCourse?.title ?: "",
+            lastLessonId = lessonId,
+            lastLessonTitle = localLesson?.title ?: "",
+            lastPositionSeconds = safePosition,
+            progressPercent = localCourse?.progressPercent ?: 0f,
+            updatedAt = System.currentTimeMillis()
+        )
+        resumeCache[courseId] = localResume
+
+        val service = apiService ?: return RtiqaResult.Success(Unit)
+        return try {
+            val response = service.saveLearningResume(
+                courseId,
+                com.rtiqa.core.network.api.NetworkSaveResumeRequestDto(lessonId, safePosition)
+            )
+            if (response.isSuccessful && response.body()?.get("success") == true) {
+                RtiqaResult.Success(Unit)
+            } else if (response.code() in 400..499 && response.code() !in listOf(408, 429)) {
+                RtiqaResult.Error(
+                    com.rtiqa.core.domain.error.RtiqaError.NetworkError(
+                        "Resume rejected (HTTP ${response.code()})",
+                        statusCode = response.code()
+                    )
+                )
+            } else {
+                RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Resume not saved"))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: java.io.IOException) {
+            // Keep cached locally so learner can resume even while offline
+            RtiqaResult.Success(Unit)
+        } catch (e: Exception) {
+            RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Resume not saved", e))
         }
-        return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.SyncError("Resume not saved"))
     }
 
     override suspend fun getLearningResume(courseId: String): com.rtiqa.core.domain.model.LearningResume? {
@@ -665,7 +728,7 @@ class CourseRepositoryImpl(
                 if (res.isSuccessful) {
                     val dto = res.body()
                     if (dto != null) {
-                        return com.rtiqa.core.domain.model.LearningResume(
+                        val resume = com.rtiqa.core.domain.model.LearningResume(
                             courseId = dto.courseId,
                             courseTitle = dto.courseTitle,
                             lastLessonId = dto.lastLessonId,
@@ -674,12 +737,209 @@ class CourseRepositoryImpl(
                             progressPercent = dto.progressPercent,
                             updatedAt = dto.updatedAt
                         )
+                        resumeCache[courseId] = resume
+                        return resume
                     }
                 }
-            } catch (e: Exception) {
-                // Fallback
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Offline fallback returns locally cached resume position
             }
         }
-        return null
+        return resumeCache[courseId]
+    }
+
+    override suspend fun getCurriculumFrameworks(
+        programType: String?,
+        countryCode: String?
+    ): List<com.rtiqa.core.domain.model.CurriculumFramework> {
+        val service = apiService ?: return emptyList()
+        return try {
+            val res = service.getCurriculumFrameworks(programType, countryCode)
+            if (res.isSuccessful) res.body().orEmpty().map { it.toDomain() } else emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override suspend fun getCourseUnits(courseId: String): List<com.rtiqa.core.domain.model.CourseUnit> {
+        val service = apiService ?: return emptyList()
+        return try {
+            val res = service.getCourseUnits(courseId)
+            if (res.isSuccessful) res.body().orEmpty().map { it.toDomain() } else emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override suspend fun fetchFilteredCourses(
+        filters: com.rtiqa.core.domain.model.CourseFilters
+    ): RtiqaResult<List<Course>> {
+        val service = apiService
+        if (service != null) {
+            try {
+                val res = service.getCourses(
+                    category = filters.category?.takeIf { it.isNotBlank() && it != "الكل" && !it.equals("ALL", true) },
+                    programType = filters.programType?.takeIf { it.isNotBlank() && !it.equals("ALL", true) },
+                    countryCode = filters.countryCode?.takeIf { it.isNotBlank() },
+                    educationSystem = filters.educationSystem?.takeIf { it.isNotBlank() },
+                    stage = filters.stage?.takeIf { it.isNotBlank() },
+                    gradeLevel = filters.gradeLevel?.takeIf { it.isNotBlank() },
+                    semester = filters.semester?.takeIf { it.isNotBlank() },
+                    ageGroup = filters.ageGroup?.takeIf { it.isNotBlank() && !it.equals("ALL", true) },
+                    discipline = filters.discipline?.takeIf { it.isNotBlank() && !it.equals("ALL", true) },
+                    language = filters.language?.takeIf { it.isNotBlank() },
+                    bookmarkedOnly = if (filters.bookmarkedOnly) true else null,
+                    search = filters.search?.takeIf { it.isNotBlank() }
+                )
+                if (res.isSuccessful) {
+                    val dtos = res.body().orEmpty()
+                    saveNetworkCoursesToDatabase(dtos)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Offline fallback reads local Room cache
+            }
+        }
+        val filtered = courseDao.getAllCoursesList().map { it.toDomain() }.filter { course ->
+            (filters.category.isNullOrBlank() || filters.category == "الكل" || filters.category.equals("ALL", true) || course.category.equals(filters.category, true)) &&
+                (filters.programType.isNullOrBlank() || filters.programType.equals("ALL", true) || course.programType.equals(filters.programType, true)) &&
+                (filters.countryCode.isNullOrBlank() || course.countryCode.equals(filters.countryCode, true)) &&
+                (filters.educationSystem.isNullOrBlank() || course.educationSystem.equals(filters.educationSystem, true)) &&
+                (filters.stage.isNullOrBlank() || course.stage.equals(filters.stage, true)) &&
+                (filters.gradeLevel.isNullOrBlank() || course.gradeLevel.equals(filters.gradeLevel, true)) &&
+                (filters.semester.isNullOrBlank() || course.semester.equals(filters.semester, true)) &&
+                (filters.language.isNullOrBlank() || course.languageCode.equals(filters.language, true)) &&
+                (filters.discipline.isNullOrBlank() || filters.discipline.equals("ALL", true) || course.discipline.equals(filters.discipline, true)) &&
+                (filters.ageGroup.isNullOrBlank() || filters.ageGroup.equals("ALL", true) || course.targetAgeGroup.equals("ALL", true) || course.targetAgeGroup.equals(filters.ageGroup, true)) &&
+                (!filters.bookmarkedOnly || course.isBookmarked) &&
+                (!filters.downloadedOnly || course.isDownloaded) &&
+                (filters.search.isNullOrBlank() ||
+                    course.title.contains(filters.search!!, true) ||
+                    (course.titleEn?.contains(filters.search!!, true) == true) ||
+                    course.description.contains(filters.search!!, true))
+        }
+        return RtiqaResult.Success(filtered)
+    }
+
+    override suspend fun createCourseAuthoring(course: Course): RtiqaResult<Course> {
+        val service = apiService ?: return RtiqaResult.Error(
+            com.rtiqa.core.domain.error.RtiqaError.NetworkError("Server connection required to publish courses")
+        )
+        return try {
+            val res = service.createCourse(
+                com.rtiqa.core.network.api.NetworkCreateCourseRequestDto(
+                    title = course.title,
+                    description = course.description,
+                    category = course.category,
+                    difficulty = course.level,
+                    durationMinutes = course.durationMinutes,
+                    titleEn = course.titleEn,
+                    descriptionEn = course.descriptionEn,
+                    targetAgeGroup = course.targetAgeGroup,
+                    discipline = course.discipline,
+                    contentStatus = course.contentStatus,
+                    isOfflineDownloadable = course.isOfflineDownloadable,
+                    programType = course.programType,
+                    countryCode = course.countryCode,
+                    educationSystem = course.educationSystem,
+                    stage = course.stage,
+                    gradeLevel = course.gradeLevel,
+                    semester = course.semester,
+                    languageCode = course.languageCode,
+                    licenseType = course.licenseType,
+                    sourceAttribution = course.sourceAttribution,
+                    sourceUrl = course.sourceUrl,
+                    verificationStatus = course.verificationStatus,
+                    curriculumFrameworkId = course.curriculumFrameworkId
+                )
+            )
+            if (res.isSuccessful) {
+                val created = res.body() ?: return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Empty create course response"))
+                val entity = created.toEntity(existingSchoolId = course.schoolId)
+                courseDao.insertCourse(entity)
+                RtiqaResult.Success(entity.toDomain())
+            } else {
+                RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("HTTP ${res.code()}: ${res.message()}", statusCode = res.code()))
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Failed to create course: ${e.message}", cause = e))
+        }
+    }
+
+    override suspend fun createCourseUnit(
+        courseId: String,
+        titleAr: String,
+        titleEn: String?,
+        descriptionAr: String
+    ): RtiqaResult<com.rtiqa.core.domain.model.CourseUnit> {
+        val service = apiService ?: return RtiqaResult.Error(
+            com.rtiqa.core.domain.error.RtiqaError.NetworkError("Server connection required to create units")
+        )
+        return try {
+            val res = service.createCourseUnit(
+                courseId,
+                com.rtiqa.core.network.api.NetworkCreateUnitRequestDto(
+                    titleAr = titleAr,
+                    titleEn = titleEn,
+                    descriptionAr = descriptionAr
+                )
+            )
+            if (res.isSuccessful) {
+                val dto = res.body() ?: return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Empty unit response"))
+                RtiqaResult.Success(dto.toDomain())
+            } else {
+                RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("HTTP ${res.code()}: ${res.message()}", statusCode = res.code()))
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Failed to create unit: ${e.message}", cause = e))
+        }
+    }
+
+    override suspend fun createLessonAuthoring(lesson: Lesson): RtiqaResult<Lesson> {
+        val service = apiService ?: return RtiqaResult.Error(
+            com.rtiqa.core.domain.error.RtiqaError.NetworkError("Server connection required to publish lessons")
+        )
+        return try {
+            val res = service.createLesson(
+                lesson.courseId,
+                com.rtiqa.core.network.api.NetworkCreateLessonRequestDto(
+                    title = lesson.title,
+                    content = lesson.content,
+                    moduleOrder = lesson.order.takeIf { it > 0 },
+                    estimatedMinutes = lesson.estimatedMinutes.takeIf { it > 0 },
+                    audioUrl = lesson.audioUrl,
+                    titleEn = lesson.titleEn,
+                    contentEn = lesson.contentEn,
+                    lessonType = lesson.lessonType,
+                    videoUrl = lesson.videoUrl,
+                    interactivePayloadJson = lesson.interactivePayloadJson,
+                    skillsGained = lesson.skillsGained,
+                    unitId = lesson.unitId,
+                    topicTag = lesson.topicTag,
+                    licenseType = lesson.licenseType,
+                    sourceAttribution = lesson.sourceAttribution,
+                    sourceUrl = lesson.sourceUrl
+                )
+            )
+            if (res.isSuccessful) {
+                val dto = res.body() ?: return RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Empty lesson response"))
+                val entity = dto.toEntity(existingSchoolId = lesson.schoolId)
+                lessonDao.insertLesson(entity)
+                RtiqaResult.Success(entity.toDomain())
+            } else {
+                RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("HTTP ${res.code()}: ${res.message()}", statusCode = res.code()))
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RtiqaResult.Error(com.rtiqa.core.domain.error.RtiqaError.NetworkError("Failed to create lesson: ${e.message}", cause = e))
+        }
     }
 }

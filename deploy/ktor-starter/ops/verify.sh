@@ -9,10 +9,10 @@ sql() { pg psql -Xq -v ON_ERROR_STOP=1 -U rtiqa_test -d "$1"; }
 pg createdb -U rtiqa_test foundation
 echo 'CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,email_confirmed_at timestamptz DEFAULT now(),banned_until timestamptz); CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid,not_after timestamptz);' | sql foundation
 release=$(awk 'END {print NR}' ../src/main/resources/db/release.txt)
-[[ "$release" == 14 || "$release" == 15 || "$release" == 16 || "$release" == 17 ]]
+[[ "$release" == 14 || "$release" == 15 || "$release" == 16 || "$release" == 17 || "$release" == 18 ]]
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-if [[ "$release" == 16 || "$release" == 17 ]]; then
+if [[ "$release" == 16 || "$release" == 17 || "$release" == 18 ]]; then
     # Exercise the operator's exact psql plan from the deployed baseline. The
     # synthetic V14 manifest exists only in this disposable, isolated fixture.
     mkdir -p "$work/ops" "$work/src/main/resources/db"

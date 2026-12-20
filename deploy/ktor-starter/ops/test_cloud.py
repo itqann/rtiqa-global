@@ -539,6 +539,24 @@ class UnifiedGameReleaseProbeTests(unittest.TestCase):
             check_api.check(expect_math=True)
             probe.assert_any_call("/api/v1/games/records",401)
 
+    def test_v18_contract_requires_global_curriculum_and_games_and_auth(self):
+        health = json.dumps({"status":"UP","service":"RTIQA Microservice Gateway Engine","database":"UP"}).encode()
+        for bad_status in (
+                {"environment":"production","schema_version":"17","game_sync":"MATH_SPEED,MEMORY_MATRIX","global_curriculum":"DISABLED"},
+                {"environment":"production","schema_version":"18","game_sync":"MATH_SPEED,MEMORY_MATRIX","global_curriculum":"DISABLED"},
+                {"environment":"production","schema_version":"18","game_sync":"MATH_SPEED","global_curriculum":"ENABLED"}):
+            with self.subTest(status=bad_status), patch.object(check_api, "probe",
+                    side_effect=[b"OK",health,json.dumps(bad_status).encode(),b""]) as probe:
+                with self.assertRaises(SystemExit):
+                    check_api.check(expect_v18=True)
+                self.assertEqual(probe.call_count, 4)
+        ok_status = {"environment":"production","schema_version":"18","game_sync":"MATH_SPEED,MEMORY_MATRIX","global_curriculum":"ENABLED"}
+        with patch.object(check_api, "probe",
+                side_effect=[b"OK",health,json.dumps(ok_status).encode(),b"",b"",b""]) as probe:
+            check_api.check(expect_v18=True)
+            probe.assert_any_call("/api/v1/games/records", 401)
+            probe.assert_any_call("/api/v1/courses/curricula", 401)
+
 
 class ImageTests(unittest.TestCase):
     def setUp(self):

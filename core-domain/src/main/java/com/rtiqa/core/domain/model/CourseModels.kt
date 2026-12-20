@@ -1,6 +1,83 @@
 package com.rtiqa.core.domain.model
 
 /**
+ * Global program types aligned with the curriculum registry.
+ */
+enum class ProgramType(val code: String, val labelAr: String, val labelEn: String) {
+    ALL("ALL", "الكل", "All"),
+    SCHOOL("SCHOOL", "مدرسي", "School"),
+    UNIVERSITY("UNIVERSITY", "جامعي", "University"),
+    VOCATIONAL("VOCATIONAL", "مهني", "Vocational"),
+    SELF_PACED("SELF_PACED", "تعلم ذاتي", "Self-Paced")
+}
+
+/**
+ * Structured unit/module grouping lessons inside a course.
+ */
+data class CourseUnit(
+    val id: String,
+    val courseId: String,
+    val titleAr: String,
+    val titleEn: String? = null,
+    val descriptionAr: String = "",
+    val descriptionEn: String? = null,
+    val unitOrder: Int = 1,
+    val lessonCount: Int = 0
+) {
+    fun localizedTitle(isArabic: Boolean): String =
+        if (isArabic) titleAr.ifBlank { titleEn.orEmpty() }
+        else titleEn?.takeIf { it.isNotBlank() } ?: titleAr
+}
+
+/**
+ * Global curriculum framework metadata with honest availability tracking.
+ */
+data class CurriculumFramework(
+    val id: String,
+    val code: String,
+    val countryCode: String? = null,
+    val educationSystem: String,
+    val programType: String = "SELF_PACED",
+    val stage: String = "ALL",
+    val gradeLevel: String? = null,
+    val semester: String? = null,
+    val languageCode: String = "ar",
+    val titleAr: String,
+    val titleEn: String,
+    val descriptionAr: String = "",
+    val descriptionEn: String = "",
+    val availabilityStatus: String = "COMING_SOON",
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null,
+    val verificationStatus: String = "UNVERIFIED",
+    val publishedCoursesCount: Int = 0
+) {
+    val isAvailable: Boolean get() = availabilityStatus == "AVAILABLE" && publishedCoursesCount > 0
+    fun localizedTitle(isArabic: Boolean): String = if (isArabic) titleAr else titleEn
+    fun localizedDescription(isArabic: Boolean): String = if (isArabic) descriptionAr else descriptionEn
+}
+
+/**
+ * Multi-dimensional filter criteria for browsing courses & curricula.
+ */
+data class CourseFilters(
+    val category: String? = null,
+    val programType: String? = null,
+    val countryCode: String? = null,
+    val educationSystem: String? = null,
+    val stage: String? = null,
+    val gradeLevel: String? = null,
+    val semester: String? = null,
+    val ageGroup: String? = null,
+    val discipline: String? = null,
+    val language: String? = null,
+    val bookmarkedOnly: Boolean = false,
+    val downloadedOnly: Boolean = false,
+    val search: String? = null
+)
+
+/**
  * Domain entity representing an educational course.
  */
 data class Course(
@@ -24,8 +101,30 @@ data class Course(
     val descriptionEn: String? = null,
     val targetAgeGroup: String = "ALL",
     val discipline: String = "MATH",
-    val isOfflineDownloadable: Boolean = true
+    val isOfflineDownloadable: Boolean = true,
+    val contentStatus: String = "PUBLISHED",
+    val programType: String = "SELF_PACED",
+    val countryCode: String? = null,
+    val educationSystem: String? = null,
+    val stage: String? = null,
+    val gradeLevel: String? = null,
+    val semester: String? = null,
+    val languageCode: String = "ar",
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null,
+    val verificationStatus: String = "UNVERIFIED",
+    val curriculumFrameworkId: String? = null,
+    val units: List<CourseUnit> = emptyList()
 ) {
+    fun localizedTitle(isArabic: Boolean): String =
+        if (isArabic) titleAr?.takeIf { it.isNotBlank() } ?: title
+        else titleEn?.takeIf { it.isNotBlank() } ?: title
+
+    fun localizedDescription(isArabic: Boolean): String =
+        if (isArabic) descriptionAr?.takeIf { it.isNotBlank() } ?: description
+        else descriptionEn?.takeIf { it.isNotBlank() } ?: description
+
     /**
      * Normalizes progressPercent across both 0..1 (local) and 0..100 (backend API) scales into 0f..1f.
      */
@@ -66,8 +165,19 @@ data class Lesson(
     val videoUrl: String? = null,
     val interactivePayloadJson: String? = null,
     val skillsGained: String? = null,
-    val estimatedMinutes: Int = 15
-)
+    val estimatedMinutes: Int = 15,
+    val unitId: String? = null,
+    val topicTag: String? = null,
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null
+) {
+    fun localizedTitle(isArabic: Boolean): String =
+        if (isArabic) title else titleEn?.takeIf { it.isNotBlank() } ?: title
+
+    fun localizedContent(isArabic: Boolean): String =
+        if (isArabic) content else contentEn?.takeIf { it.isNotBlank() } ?: content
+}
 
 /**
  * Domain entity representing the user's resumed learning location.
@@ -107,9 +217,6 @@ data class Quiz(
     val titleAr: String? = null,
     val schoolId: String = "school_001"
 ) {
-    /**
-     * Calculates the score percentage for a list of submitted user answer indices.
-     */
     fun calculateScorePercent(userAnswers: Map<String, Int>): Int {
         if (questions.isEmpty()) return 0
         var correctCount = 0
@@ -122,9 +229,6 @@ data class Quiz(
         return ((correctCount.toFloat() / questions.size) * 100).toInt()
     }
 
-    /**
-     * Evaluates if score percent meets or exceeds passing score threshold.
-     */
     fun isPassed(scorePercent: Int): Boolean = scorePercent >= passingScorePercent
 }
 

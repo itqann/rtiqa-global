@@ -87,7 +87,7 @@ import com.rtiqa.core.database.entity.UserProfileEntity
         TeacherAssignmentEntity::class,
         StudentEnrollmentEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class RtiqaDatabase : RoomDatabase() {
@@ -107,6 +107,45 @@ abstract class RtiqaDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: RtiqaDatabase? = null
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Extend courses table non-destructively
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `level` TEXT NOT NULL DEFAULT 'مبتدئ'")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `titleEn` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `descriptionEn` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `targetAgeGroup` TEXT NOT NULL DEFAULT 'ALL'")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `discipline` TEXT NOT NULL DEFAULT 'MATH'")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `isOfflineDownloadable` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `contentStatus` TEXT NOT NULL DEFAULT 'PUBLISHED'")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `programType` TEXT NOT NULL DEFAULT 'SELF_PACED'")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `countryCode` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `educationSystem` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `stage` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `gradeLevel` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `semester` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `languageCode` TEXT NOT NULL DEFAULT 'ar'")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `licenseType` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `sourceAttribution` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `sourceUrl` TEXT")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `verificationStatus` TEXT NOT NULL DEFAULT 'UNVERIFIED'")
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `curriculumFrameworkId` TEXT")
+
+                // Extend lessons table non-destructively
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `titleEn` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `contentEn` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `lessonType` TEXT NOT NULL DEFAULT 'INTERACTIVE'")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `videoUrl` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `interactivePayloadJson` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `skillsGained` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `estimatedMinutes` INTEGER NOT NULL DEFAULT 15")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `unitId` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `topicTag` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `licenseType` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `sourceAttribution` TEXT")
+                db.execSQL("ALTER TABLE `lessons` ADD COLUMN `sourceUrl` TEXT")
+            }
+        }
 
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -144,7 +183,7 @@ abstract class RtiqaDatabase : RoomDatabase() {
                     RtiqaDatabase::class.java,
                     "rtiqa_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance

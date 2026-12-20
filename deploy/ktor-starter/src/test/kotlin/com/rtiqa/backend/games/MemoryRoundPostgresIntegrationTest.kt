@@ -16,7 +16,8 @@ class MemoryRoundPostgresIntegrationTest {
     @Test fun actualReleaseStoresValidatedMemoryMetricsAndNeverRewardsTamperedReplay() {
         // Do not silently succeed via the V14 feature-disabled path.
         assertTrue(ReleaseSchema.gameSync)
-        assertEquals("V17__unified_game_scoring.sql", ReleaseSchema.migrations.last())
+        assertTrue("V17__unified_game_scoring.sql" in ReleaseSchema.migrations)
+        assertTrue("MEMORY_MATRIX" in ReleaseSchema.supportedGames)
         openReleaseFixture().use { conn ->
             conn.autoCommit = false
             try {

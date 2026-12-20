@@ -94,6 +94,35 @@ object DatabaseFactory {
         }
     }
 
+    suspend fun checkAiEligibility(user: UUID, org: UUID? = null): String =
+        checkAiEligibilityWithClearance(user, org).first
+
+    /**
+     * Checks active session, adult/guardian safeguarding clearance, optional tenant membership,
+     * and daily learning usage quota inside a single repeatable-read snapshot.
+     * Returns Pair(status, clearanceKind) where clearanceKind is "ADULT", "GUARDIAN", or null.
+     */
+    suspend fun checkAiEligibilityWithClearance(user: UUID, org: UUID? = null): Pair<String, String?> = scoped(user, org) { conn ->
+        val (eligible, clearance) = conn.createStatement().use { stmt ->
+            val roleCheck = if (org != null) "AND mobile.member_role() IS NOT NULL" else ""
+            stmt.executeQuery(
+                """SELECT mobile.live_session(mobile.actor())
+                   AND mobile.clearance() IS NOT NULL
+                   $roleCheck,
+                   mobile.clearance()"""
+            ).use { rows ->
+                if (rows.next()) rows.getBoolean(1) to rows.getString(2) else false to null
+            }
+        }
+        if (!eligible) return@scoped "NO_ACCESS" to null
+        val withinUsage = conn.createStatement().use { stmt ->
+            stmt.executeQuery("SELECT mobile.allow_learning()").use { rows ->
+                rows.next() && rows.getBoolean(1)
+            }
+        }
+        if (withinUsage) "ALLOWED" to clearance else "QUOTA_REACHED" to clearance
+    }
+
     suspend fun <T> scoped(
         user: UUID?, org: UUID? = null, locale: String = "", block: suspend (Connection) -> T
     ): T = withContext(Dispatchers.IO) {

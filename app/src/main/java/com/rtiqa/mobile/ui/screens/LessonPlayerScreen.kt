@@ -236,6 +236,7 @@ fun LessonPlayerScreen(
                         onSaveProgress?.invoke(1.0f)
                     }
                 },
+                enabled = !isQuizLocked || lesson.isCompleted,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.testTag("complete_lesson_button")
             ) {

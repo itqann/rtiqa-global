@@ -85,7 +85,16 @@ class OfflineSyncManager(
             val response = apiService.getCourses()
             if (response.isSuccessful) {
                 val dtos = response.body().orEmpty()
-                val entities = dtos.map { it.toEntity() }
+                val existingCourses = courseDao.getAllCoursesList().associateBy { it.id }
+                val entities = dtos.map { dto ->
+                    val existing = existingCourses[dto.id]
+                    dto.toEntity(
+                        existingSchoolId = existing?.schoolId,
+                        existingDownloaded = existing?.isDownloaded ?: false,
+                        existingEnrolled = existing?.isEnrolled ?: false,
+                        existingDurationMinutes = existing?.durationMinutes ?: 0
+                    )
+                }
                 courseDao.insertCourses(entities)
                 RtiqaLog.i(tag, "Successfully synced ${entities.size} remote courses into database.")
                 RtiqaResult.Success(Unit)

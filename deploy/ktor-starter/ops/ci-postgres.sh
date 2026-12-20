@@ -29,3 +29,6 @@ createdb "$PGDATABASE"
 [[ $(psql -XAtw -c 'SHOW data_directory') == "$work/data" ]]
 "$@"
 bash "$ops/verify.sh" native
+if [[ $(awk 'END {print NR}' "$ops/../src/main/resources/db/release.txt") -lt 18 && -f "$ops/verify-v18-candidate.sh" && -f "$ops/../src/main/resources/db/migration/V18__global_curriculum_hierarchy_and_authoring.sql" ]]; then
+    bash "$ops/verify-v18-candidate.sh" native
+fi

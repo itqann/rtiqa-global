@@ -35,7 +35,7 @@ def official_release():
     )
 
 
-def check(expect_math=False):
+def check(expect_math=False, expect_v18=False):
     if probe("/live", 200).strip() != b"OK":
         raise SystemExit("STOP unexpected liveness response")
     health = json.loads(probe("/health", 200))
@@ -47,7 +47,15 @@ def check(expect_math=False):
     if status.get("environment") != "production":
         raise SystemExit("STOP unexpected runtime environment")
     probe("/api/v1/courses", 401)
-    if expect_math:
+    if expect_v18:
+        if (status.get("schema_version") != "18" or
+                status.get("game_sync") != "MATH_SPEED,MEMORY_MATRIX" or
+                status.get("global_curriculum") != "ENABLED"):
+            raise SystemExit("STOP V18 global curriculum and games contract is not active")
+        probe("/api/v1/games/records", 401)
+        probe("/api/v1/courses/curricula", 401)
+        print("V18 global curriculum, games contract, and anonymous denial verified", flush=True)
+    elif expect_math:
         if status.get("schema_version") != "17" or status.get("game_sync") != "MATH_SPEED,MEMORY_MATRIX":
             raise SystemExit("STOP combined games server contract is not active")
         probe("/api/v1/games/records", 401)
@@ -60,4 +68,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--expect-games", "--expect-math", dest="expect_math", action="store_true",
                         help="Verify the combined V17 math and memory contract before rollout")
-    check(parser.parse_args().expect_math or official_release())
+    parser.add_argument("--expect-v18", action="store_true",
+                        help="Verify the V18 global curriculum and combined games contract after approved rollout")
+    args = parser.parse_args()
+    check(args.expect_math or official_release(), expect_v18=args.expect_v18)

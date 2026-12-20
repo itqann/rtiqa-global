@@ -437,10 +437,6 @@ fun RtiqaApp(
                 var lookupTimedOut by androidx.compose.runtime.remember(lessonId) {
                     androidx.compose.runtime.mutableStateOf(false)
                 }
-                var savedResumeSeconds by androidx.compose.runtime.remember(lessonId, courseId) {
-                    androidx.compose.runtime.mutableStateOf(0)
-                }
-
                 androidx.compose.runtime.LaunchedEffect(lessonId, courseId) {
                     if (lessonId.isNotBlank() && !courseId.isNullOrBlank()) {
                         viewerViewModel.onAction(
@@ -449,12 +445,6 @@ fun RtiqaApp(
                                 courseId = courseId
                             )
                         )
-                        val resume = runCatching {
-                            appDiContainer.courseRepository.getLearningResume(courseId)
-                        }.getOrNull()
-                        if (resume != null && resume.lastLessonId == lessonId) {
-                            savedResumeSeconds = resume.lastPositionSeconds.coerceAtLeast(0)
-                        }
                     } else if (lessonId.isNotBlank()) {
                         val fetchJob = launch {
                             appDiContainer.courseRepository.getLessonById(lessonId).collect { }
@@ -495,27 +485,7 @@ fun RtiqaApp(
                         navController.navigate("lesson_player/$targetLessonId$courseQuery")
                     },
                     isQuizPassed = isQuizPassed,
-                    durationMinutes = matchingLesson?.durationMinutes,
-                    isArabic = isArabic,
-                    initialPositionSeconds = savedResumeSeconds,
-                    onSaveResume = { seconds ->
-                        val targetCourseId = courseId ?: return@LessonDetailsScreen
-                        if (lessonId.isNotBlank()) {
-                            scope.launch {
-                                runCatching {
-                                    appDiContainer.courseRepository.saveLearningResume(
-                                        courseId = targetCourseId,
-                                        lessonId = lessonId,
-                                        positionSeconds = seconds.coerceAtLeast(0)
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    onAskAiAboutLesson = { prompt ->
-                        aiTutorViewModel.updateInputText(prompt)
-                        navController.navigate("ai_tutor")
-                    }
+                    durationMinutes = matchingLesson?.durationMinutes
                 )
             }
 

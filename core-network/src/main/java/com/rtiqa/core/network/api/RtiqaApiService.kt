@@ -45,6 +45,100 @@ data class AuthResponseDto(
     val confirmationRequired: Boolean = false
 ) { override fun toString() = "AuthResponseDto(redacted)" }
 
+data class NetworkCourseUnitDto(
+    val id: String,
+    val courseId: String,
+    val titleAr: String,
+    val titleEn: String? = null,
+    val descriptionAr: String = "",
+    val descriptionEn: String? = null,
+    val unitOrder: Int = 1,
+    val lessonCount: Int = 0
+)
+
+data class NetworkCurriculumFrameworkDto(
+    val id: String,
+    val code: String,
+    val countryCode: String? = null,
+    val educationSystem: String,
+    val programType: String = "SCHOOL",
+    val stage: String = "ALL",
+    val gradeLevel: String? = null,
+    val semester: String? = null,
+    val languageCode: String = "ar",
+    val titleAr: String,
+    val titleEn: String,
+    val descriptionAr: String = "",
+    val descriptionEn: String = "",
+    val availabilityStatus: String = "COMING_SOON",
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null,
+    val verificationStatus: String = "UNVERIFIED",
+    val publishedCoursesCount: Int = 0
+)
+
+data class NetworkEnrollResponseDto(
+    val success: Boolean,
+    val courseId: String,
+    val status: String,
+    val alreadyEnrolled: Boolean = false
+)
+
+data class NetworkCreateCourseRequestDto(
+    val title: String,
+    val description: String? = null,
+    val category: String? = null,
+    val difficulty: String? = null,
+    val durationMinutes: Int? = null,
+    val iconUrl: String? = null,
+    val titleEn: String? = null,
+    val descriptionEn: String? = null,
+    val targetAgeGroup: String? = "ALL",
+    val discipline: String? = "MATH",
+    val contentStatus: String? = "PUBLISHED",
+    val isOfflineDownloadable: Boolean = true,
+    val programType: String? = "SELF_PACED",
+    val countryCode: String? = null,
+    val educationSystem: String? = null,
+    val stage: String? = null,
+    val gradeLevel: String? = null,
+    val semester: String? = null,
+    val languageCode: String? = "ar",
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null,
+    val verificationStatus: String? = "UNVERIFIED",
+    val curriculumFrameworkId: String? = null
+)
+
+data class NetworkCreateUnitRequestDto(
+    val titleAr: String,
+    val titleEn: String? = null,
+    val descriptionAr: String? = null,
+    val descriptionEn: String? = null,
+    val unitOrder: Int? = null
+)
+
+data class NetworkCreateLessonRequestDto(
+    val title: String,
+    val content: String? = null,
+    val moduleOrder: Int? = null,
+    val estimatedMinutes: Int? = null,
+    val audioUrl: String? = null,
+    val titleEn: String? = null,
+    val contentEn: String? = null,
+    val lessonType: String? = "INTERACTIVE",
+    val videoUrl: String? = null,
+    val interactivePayloadJson: String? = null,
+    val skillsGained: String? = null,
+    val unitId: String? = null,
+    val topicTag: String? = null,
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null
+)
+
 data class NetworkCourseDto(
     val id: String,
     val title: String,
@@ -56,10 +150,27 @@ data class NetworkCourseDto(
     val progressPercent: Float,
     val titleEn: String? = null,
     val descriptionEn: String? = null,
+    val durationMinutes: Int = 0,
+    val iconUrl: String? = null,
     val targetAgeGroup: String = "ALL",
     val discipline: String = "MATH",
+    val contentStatus: String = "PUBLISHED",
     val isBookmarked: Boolean = false,
-    val isOfflineDownloadable: Boolean = true
+    val isEnrolled: Boolean = false,
+    val isOfflineDownloadable: Boolean = true,
+    val programType: String = "SELF_PACED",
+    val countryCode: String? = null,
+    val educationSystem: String? = null,
+    val stage: String? = null,
+    val gradeLevel: String? = null,
+    val semester: String? = null,
+    val languageCode: String = "ar",
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null,
+    val verificationStatus: String = "UNVERIFIED",
+    val curriculumFrameworkId: String? = null,
+    val units: List<NetworkCourseUnitDto> = emptyList()
 )
 
 data class NetworkLessonDto(
@@ -76,7 +187,12 @@ data class NetworkLessonDto(
     val lessonType: String = "INTERACTIVE",
     val videoUrl: String? = null,
     val interactivePayloadJson: String? = null,
-    val skillsGained: String? = null
+    val skillsGained: String? = null,
+    val unitId: String? = null,
+    val topicTag: String? = null,
+    val licenseType: String? = null,
+    val sourceAttribution: String? = null,
+    val sourceUrl: String? = null
 )
 
 data class NetworkLearningPathDto(
@@ -220,18 +336,62 @@ interface RtiqaApiService {
 
     @GET("api/v1/courses")
     suspend fun getCourses(
-        @Query("category") category: String? = null
+        @Query("category") category: String? = null,
+        @Query("programType") programType: String? = null,
+        @Query("countryCode") countryCode: String? = null,
+        @Query("educationSystem") educationSystem: String? = null,
+        @Query("stage") stage: String? = null,
+        @Query("gradeLevel") gradeLevel: String? = null,
+        @Query("semester") semester: String? = null,
+        @Query("ageGroup") ageGroup: String? = null,
+        @Query("discipline") discipline: String? = null,
+        @Query("language") language: String? = null,
+        @Query("bookmarkedOnly") bookmarkedOnly: Boolean? = null,
+        @Query("search") search: String? = null
     ): Response<List<NetworkCourseDto>>
+
+    @GET("api/v1/courses/curricula")
+    suspend fun getCurriculumFrameworks(
+        @Query("programType") programType: String? = null,
+        @Query("countryCode") countryCode: String? = null
+    ): Response<List<NetworkCurriculumFrameworkDto>>
+
+    @POST("api/v1/courses")
+    suspend fun createCourse(
+        @Body request: NetworkCreateCourseRequestDto
+    ): Response<NetworkCourseDto>
 
     @GET("api/v1/courses/{courseId}")
     suspend fun getCourse(
         @Path("courseId") courseId: String
     ): Response<NetworkCourseDto>
 
+    @POST("api/v1/courses/{courseId}/enroll")
+    suspend fun enrollInCourse(
+        @Path("courseId") courseId: String
+    ): Response<NetworkEnrollResponseDto>
+
+    @GET("api/v1/courses/{courseId}/units")
+    suspend fun getCourseUnits(
+        @Path("courseId") courseId: String
+    ): Response<List<NetworkCourseUnitDto>>
+
+    @POST("api/v1/courses/{courseId}/units")
+    suspend fun createCourseUnit(
+        @Path("courseId") courseId: String,
+        @Body request: NetworkCreateUnitRequestDto
+    ): Response<NetworkCourseUnitDto>
+
     @GET("api/v1/courses/{courseId}/lessons")
     suspend fun getCourseLessons(
         @Path("courseId") courseId: String
     ): Response<List<NetworkLessonDto>>
+
+    @POST("api/v1/courses/{courseId}/lessons")
+    suspend fun createLesson(
+        @Path("courseId") courseId: String,
+        @Body request: NetworkCreateLessonRequestDto
+    ): Response<NetworkLessonDto>
 
     @GET("api/v1/courses/{courseId}/lessons/{lessonId}")
     suspend fun getLesson(

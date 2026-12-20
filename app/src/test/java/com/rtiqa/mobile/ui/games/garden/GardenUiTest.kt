@@ -167,4 +167,55 @@ class GardenUiTest {
         tap("journey_next")
         compose.onNodeWithTag("journey_river").assertDoesNotExist()
     }
+    @Test fun cityResumeUsesIndependentProgressAndShowsNewDistricts() {
+        val saved = mutableListOf<String>()
+        val chapters = journey(false)
+        val firstDone = chapters.first().missions.map { it.id }.toSet()
+        compose.setContent {
+            MaterialTheme { GardenContent(GardenProgress(firstDone), false, {}, {}, { saved.add(it.id) }) }
+        }
+        tap("journey_start")
+        compose.onNodeWithTag("journey_world").assertExists()
+        compose.onNodeWithTag("journey_resume").assertTextContains("Continue learning: Word keys")
+        tap("journey_city")
+        compose.onNodeWithText("You want to borrow a book. Choose the sign.").assertExists()
+        tap("choice_Library")
+        compose.runOnIdle { assertEquals(listOf("journey.2.en.city.0"), saved) }
+    }
+
+    @Test fun mosaicProgressSurvivesRestorationAndCreditsOnlyTheFullPattern() {
+        val saved = mutableListOf<String>()
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            MaterialTheme { GardenContent(GardenProgress(), false, {}, {}, { saved.add(it.id) }) }
+        }
+        tap("journey_start")
+        tap("journey_workshop")
+        compose.onNodeWithTag("journey_pattern").assertExists()
+        tap("choice_🔵")
+        compose.runOnIdle { assertEquals(emptyList<String>(), saved) }
+        restore.emulateSavedInstanceStateRestore()
+        tap("choice_🔺")
+        compose.runOnIdle { assertEquals(listOf("journey.2.en.workshop.0"), saved) }
+    }
+
+    @Test fun visualAlternativeToSoundDoesNotGrantListeningMastery() {
+        val saved = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme { GardenContent(GardenProgress(), false, {}, {}, { saved.add(it.id) }) }
+        }
+        tap("journey_start")
+        tap("journey_slow_voice")
+        compose.onNodeWithTag("journey_slow_voice").assertIsSelected()
+        tap("journey_sounds")
+        compose.onNodeWithTag("journey_example").assertExists()
+        compose.onNodeWithTag("journey_example_slow").assertExists()
+        compose.onNodeWithTag("choice_🐱").assertIsNotEnabled()
+        tap("journey_visual_practice")
+        compose.onNodeWithText("Try: 🐱 — Cat").assertExists()
+        tap("choice_🐱")
+        compose.runOnIdle { assertEquals(emptyList<String>(), saved) }
+        tap("journey_retry")
+        compose.onNodeWithTag("journey_visual_practice").assertExists()
+    }
 }

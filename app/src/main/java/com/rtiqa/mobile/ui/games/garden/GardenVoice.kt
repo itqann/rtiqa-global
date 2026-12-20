@@ -1,6 +1,7 @@
 package com.rtiqa.mobile.ui.games.garden
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -21,37 +22,37 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rtiqa.mobile.R
+import java.util.Locale
 
-/** One engine for the screen, including when instruction and exercise languages differ. */
+internal data class SpeechPart(val phrase: String, val arabic: Boolean, val slow: Boolean = false)
+
+/** One offline engine. Sequential utterances allow a pause and a language change between models. */
 internal class GardenVoice(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private var engine: TextToSpeech? = null
     private var ready = false
     private var generation = 0
     private var utterance = 0L
-    private var pending: (() -> Unit)? = null
+    private var pending = emptyList<SpeechPart>()
+    private var finished: (() -> Unit)? = null
     var unavailable by mutableStateOf(false)
         private set
+    var speaking by mutableStateOf(false)
+        private set
+    var slowSpeech = false
 
-    fun read(phrase: String, arabic: Boolean, slow: Boolean = false) {
-        val language = if (arabic) "ar" else "en"
+    fun read(phrase: String, arabic: Boolean, slow: Boolean = false, onFinished: (() -> Unit)? = null) =
+        readSeries(listOf(SpeechPart(phrase, arabic, slow)), onFinished)
+
+    fun readSeries(parts: List<SpeechPart>, onFinished: (() -> Unit)? = null) {
+        stop()
+        pending = parts.filter { it.phrase.isNotBlank() }
+        if (pending.isEmpty()) return
+        finished = onFinished
         unavailable = false
-        val id = (++utterance).toString()
-        pending = {
-            val tts = engine
-            try {
-                val voice = tts?.voices.orEmpty().filter {
-                    it.locale.language == language && !it.isNetworkConnectionRequired &&
-                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-                }.maxByOrNull { it.quality }
-                if (tts == null || voice == null || tts.setVoice(voice) != TextToSpeech.SUCCESS ||
-                    tts.setSpeechRate(if (slow) .68f else .9f) != TextToSpeech.SUCCESS ||
-                    tts.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS
-                ) fail()
-            } catch (_: RuntimeException) { fail() }
-        }
+        speaking = true
         if (ready) {
-            flush()
+            playNext()
             return
         }
         if (engine != null) return
@@ -65,32 +66,78 @@ internal class GardenVoice(private val context: Context) {
                         return@post
                     }
                     ready = true
-                    engine?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) = Unit
-                        override fun onDone(utteranceId: String?) = Unit
-                        @Deprecated("Legacy TTS callback")
-                        override fun onError(utteranceId: String?) {
-                            handler.post {
-                                if (request == generation && utteranceId == utterance.toString()) fail()
+                    try {
+                        engine?.setAudioAttributes(AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build())
+                        val listenerStatus = engine?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) = Unit
+                            override fun onDone(utteranceId: String?) {
+                                handler.post {
+                                    if (request != generation || utteranceId != utterance.toString()) return@post
+                                    // A short audible boundary prevents two language models running together.
+                                    handler.postDelayed({
+                                        if (request == generation && utteranceId == utterance.toString()) playNext()
+                                    }, 220L)
+                                }
                             }
-                        }
-                    })
-                    flush()
+                            @Deprecated("Legacy TTS callback")
+                            override fun onError(utteranceId: String?) {
+                                handler.post {
+                                    if (request == generation && utteranceId == utterance.toString()) fail()
+                                }
+                            }
+                        })
+                        if (listenerStatus != TextToSpeech.SUCCESS) fail() else playNext()
+                    } catch (_: RuntimeException) { fail() }
                 }
             }
             handler.postDelayed({ if (generation == request && !ready) fail() }, 6000L)
         } catch (_: RuntimeException) { fail() }
     }
 
-    private fun flush() {
-        val play = pending
-        pending = null
-        play?.invoke()
+    private fun playNext() {
+        val part = pending.firstOrNull()
+        if (part == null) {
+            speaking = false
+            val callback = finished
+            finished = null
+            callback?.invoke()
+            return
+        }
+        pending = pending.drop(1)
+        val language = if (part.arabic) "ar" else "en"
+        val id = (++utterance).toString()
+        val tts = engine
+        try {
+            // Never pay for or transmit learner content to a cloud voice.
+            val voice = tts?.voices.orEmpty().filter {
+                it.locale.language == language && !it.isNetworkConnectionRequired &&
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+            }.sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }
+                .thenByDescending { it.locale == Locale.getDefault() }
+                .thenBy { it.latency }.thenBy { it.name }).firstOrNull()
+            if (tts == null || voice == null || tts.setVoice(voice) != TextToSpeech.SUCCESS ||
+                tts.setPitch(1f) != TextToSpeech.SUCCESS ||
+                tts.setSpeechRate(if (part.slow || slowSpeech) .78f else .95f) != TextToSpeech.SUCCESS ||
+                tts.speak(part.phrase, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS
+            ) fail()
+            else {
+                val request = generation
+                // Broken engines must not leave the screen permanently in a speaking state.
+                handler.postDelayed({
+                    if (request == generation && id == utterance.toString() && speaking) fail()
+                }, (12000L + part.phrase.length * 150L).coerceAtMost(90000L))
+            }
+        } catch (_: RuntimeException) { fail() }
     }
 
     fun stop() {
         utterance++
-        pending = null
+        pending = emptyList()
+        finished = null
+        speaking = false
         runCatching { engine?.stop() }
     }
 
@@ -128,10 +175,10 @@ internal fun rememberGardenVoice(): GardenVoice {
 
 @Composable
 internal fun ListenButton(phrase: String, arabic: Boolean, tag: String = "garden_listen",
-    label: String? = null, slow: Boolean = false) {
+    label: String? = null, slow: Boolean = false, onFinished: (() -> Unit)? = null) {
     val player = LocalGardenVoice.current
     val text = LocalGardenText.current
-    TextButton(onClick = { player.read(phrase, arabic, slow) }, modifier = Modifier.testTag(tag)) {
+    TextButton(onClick = { player.read(phrase, arabic, slow, onFinished) }, modifier = Modifier.testTag(tag)) {
         Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
         Spacer(Modifier.width(6.dp))
         Text(label ?: text.getString(R.string.garden_listen))

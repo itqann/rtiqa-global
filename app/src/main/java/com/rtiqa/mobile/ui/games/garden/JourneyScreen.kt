@@ -1,8 +1,6 @@
 package com.rtiqa.mobile.ui.games.garden
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,6 +30,8 @@ internal fun JourneyMap(ar: Boolean, done: Set<String>, finish: (Mission) -> Uni
     val mission = chapter?.missions?.getOrNull(index)
     val voice = LocalGardenVoice.current
     var narrate by rememberSaveable { mutableStateOf(false) }
+    var slow by rememberSaveable { mutableStateOf(false) }
+    SideEffect { voice.slowSpeech = slow }
     val welcome = if (ar) "اختر وجهتك. يمكنك العودة لإكمال الرحلة." else "Choose a destination. Come back to continue."
     val directions = welcome + " " + chapters.joinToString(". ") { it.title }
     LaunchedEffect(selected, index) { scroll.scrollTo(0) }
@@ -43,6 +43,15 @@ internal fun JourneyMap(ar: Boolean, done: Set<String>, finish: (Mission) -> Uni
         Text(if (narrate) (if (ar) "🔊 إيقاف الإرشاد الصوتي" else "🔊 Turn narration off")
             else (if (ar) "🔈 تشغيل الإرشاد الصوتي" else "🔈 Turn narration on"))
     }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = slow, onClick = { slow = !slow; voice.stop() },
+            label = { Text(if (ar) "صوت بطيء" else "Slow voice") },
+            modifier = Modifier.testTag("journey_slow_voice"))
+        OutlinedButton(onClick = { voice.stop() }, enabled = voice.speaking,
+            modifier = Modifier.testTag("journey_stop_voice")) {
+            Text(if (ar) "إيقاف الصوت" else "Stop audio")
+        }
+    }
     if (chapter == null || mission == null) {
         Text(if (ar) "اختر لغة التعلّم" else "Choose a learning language")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -52,9 +61,18 @@ internal fun JourneyMap(ar: Boolean, done: Set<String>, finish: (Mission) -> Uni
                 label = { Text("English") }, modifier = Modifier.testTag("journey_language_en"))
         }
         LaunchedEffect(narrate, learnArabic) { if (narrate) voice.read(directions, ar) }
-        val finishedChapters = chapters.count { route -> route.missions.all { it.id in done } }
-        FlowerBed(finishedChapters, chapters.size,
-            Modifier.fillMaxWidth().height(104.dp).clip(RoundedCornerShape(22.dp)))
+        val totalMissions = chapters.sumOf { it.missions.size }
+        val finishedMissions = chapters.sumOf { route -> route.missions.count { it.id in done } }
+        LearningTown(chapters, done)
+        Text(if (ar) "مدينتك تنمو مع تعلّمك: ${finishedMissions.digits(ar)} / ${totalMissions.digits(ar)} مهمة"
+            else "Your town grows as you learn: $finishedMissions / $totalMissions missions")
+        val recommended = chapters.firstOrNull { route -> route.missions.any { it.id !in done } }
+        if (recommended != null) {
+            Button(onClick = { index = recommended.resume(done); selected = recommended.id },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("journey_resume")) {
+                Text((if (ar) "واصل التعلّم: " else "Continue learning: ") + recommended.title)
+            }
+        }
         Text(welcome)
         ListenButton(directions, ar)
         chapters.forEach { route ->
@@ -94,6 +112,9 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, narrate:
     var hint by rememberSaveable { mutableStateOf(false) }
     var written by rememberSaveable { mutableStateOf("") }
     var picked by rememberSaveable { mutableIntStateOf(0) }
+    var heard by rememberSaveable { mutableStateOf(false) }
+    val canChoose = m.kind != Challenge.LISTEN || heard || usedHelp
+    val markHeard: () -> Unit = { if (m.kind == Challenge.LISTEN) heard = true }
     val solved = step == m.parts.size
     val prompt = when (m.kind) {
         Challenge.FIND -> if (ar) "ابحث عن مفتاح الباب. اختر الحرف." else "Find the key. Choose the letter."
@@ -103,7 +124,9 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, narrate:
         Challenge.SENTENCE -> if (ar) "رتّب كلمات الرسالة" else "Put the message in order"
         Challenge.WRITE -> if (ar) "استمع واكتب ما تسمع" else "Listen and type what you hear"
         Challenge.COUNT -> if (ar) "اجمع الثمار في السلة ثم اختر العدد" else "Collect the fruit, then choose the number"
-        Challenge.CALCULATE -> m.speech
+        Challenge.CALCULATE, Challenge.PATTERN -> m.speech
+        Challenge.LISTEN -> if (ar) "استمع ثم اختر الصورة التي سمعت اسمها" else "Listen, then choose the picture you heard"
+        Challenge.SIGN -> m.directions
     }
     val complete: () -> Unit = {
         if (step < m.parts.size) {
@@ -131,9 +154,10 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, narrate:
     }
     LaunchedEffect(narrate, solved, misses, hint, attempt) {
         if (narrate) {
-            if (!solved && !hint && misses == 0 && m.kind == Challenge.WRITE)
-                voice.read(m.speech, learnArabic, slow = true)
-            else voice.read(feedback, ar)
+            if (!solved && !hint && misses == 0 && m.kind in listOf(
+                    Challenge.FIND, Challenge.TRACE, Challenge.SPELL, Challenge.SENTENCE, Challenge.WRITE, Challenge.LISTEN)) {
+                voice.readSeries(listOf(SpeechPart(prompt, ar), SpeechPart(m.speech, learnArabic, slow = true)), markHeard)
+            } else voice.read(feedback, ar)
         }
     }
     val crossing = m.kind == Challenge.SPELL || m.kind == Challenge.SENTENCE
@@ -142,17 +166,20 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, narrate:
         Crossing(m, step, tiles, ar) { option ->
             if (step < m.parts.size && option == m.parts[step]) complete() else wrong()
         }
-    } else JourneyGate(m, solved)
+    } else if (m.kind == Challenge.PATTERN) PatternBoard(m, step)
+    else JourneyGate(m, solved)
     Text(if (solved) m.answer else prompt, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     // Instructions use the interface language. The letter/word model uses the chosen learning language.
     key(solved, prompt) {
-        ListenButton(feedback, ar)
+        ListenButton(feedback, ar, label = if (ar) "استمع إلى الإرشاد" else "Listen to instructions")
     }
-    if (m.kind !in listOf(Challenge.CALCULATE, Challenge.COUNT) &&
-        (m.kind != Challenge.READ || solved || hint)) {
+    if (m.kind !in listOf(Challenge.CALCULATE, Challenge.COUNT, Challenge.PATTERN) &&
+        (m.kind !in listOf(Challenge.READ, Challenge.SIGN) || solved || hint)) {
         key(solved, m.speech) {
             ListenButton(m.speech, learnArabic, tag = "journey_example",
-                label = if (ar) "استمع ببطء" else "Listen slowly", slow = true)
+                label = if (ar) "استمع إلى المثال" else "Listen to the example", onFinished = markHeard)
+            ListenButton(m.speech, learnArabic, tag = "journey_example_slow",
+                label = if (ar) "استمع ببطء" else "Listen slowly", slow = true, onFinished = markHeard)
         }
     }
     if (solved) {
@@ -163,6 +190,7 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, narrate:
                 attempt++
                 written = ""
                 picked = 0
+                heard = false
                 usedHelp = false
             }, modifier = Modifier.testTag("journey_retry")) {
                 Text(if (ar) "أحاول وحدي" else "Try on my own")
@@ -200,15 +228,23 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, narrate:
                 return
             }
         }
-        if (m.parts.size > 1) {
+        if (m.kind == Challenge.LISTEN && !hint) {
+            TextButton(onClick = { hint = true; usedHelp = true }, modifier = Modifier.testTag("journey_visual_practice")) {
+                Text(if (ar) "التدريب بالصورة والنص" else "Practice with picture and text")
+            }
+        }
+        if (m.parts.size > 1 && m.kind != Challenge.PATTERN) {
             val join = if (m.kind == Challenge.SENTENCE) " " else ""
             Text(m.parts.take(step).joinToString(join) + " …", style = MaterialTheme.typography.headlineSmall)
         }
         val options = remember(m.id, step, attempt) { if (crossing) emptyList() else m.choices(step, attempt) }
         if (!crossing) options.forEach { option ->
             OutlinedButton(onClick = {
-                if (step < m.parts.size && option == m.parts[step]) complete() else wrong()
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("choice_$option")) {
+                if (canChoose && step < m.parts.size) {
+                    if (option == m.parts[step]) complete() else wrong()
+                }
+            }, enabled = canChoose,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("choice_$option")) {
                 Text(if (option == " ") (if (ar) "مسافة" else "Space") else option, fontSize = 22.sp)
             }
         }
@@ -216,7 +252,8 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, narrate:
     if (misses > 0) Text(if (ar) "جرّب مرة أخرى" else "Try again")
     if (hint && m.kind != Challenge.TRACE) {
         val item = m.parts[step].let { if (it == " ") (if (ar) "مسافة" else "Space") else it }
-        Text((if (ar) "جرّب: " else "Try: ") + item)
+        Text((if (ar) "جرّب: " else "Try: ") + item +
+            if (m.kind == Challenge.LISTEN) " — ${m.speech}" else "")
     } else if (m.kind != Challenge.TRACE) {
         TextButton(onClick = { hint = true; usedHelp = true }) { Text(if (ar) "تلميح" else "Hint") }
     }

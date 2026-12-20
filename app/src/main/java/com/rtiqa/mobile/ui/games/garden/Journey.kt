@@ -3,7 +3,7 @@ package com.rtiqa.mobile.ui.games.garden
 import java.util.Locale
 import kotlin.random.Random
 
-internal enum class Challenge { FIND, TRACE, SPELL, READ, SENTENCE, WRITE, COUNT, CALCULATE }
+internal enum class Challenge { FIND, TRACE, SPELL, READ, SENTENCE, WRITE, COUNT, CALCULATE, LISTEN, SIGN, PATTERN }
 
 internal data class Mission(
     val id: String,
@@ -16,9 +16,11 @@ internal data class Mission(
     val quantity: Int? = null,
     val addend: Int? = null,
     val addition: Boolean = true,
+    val directions: String = "",
+    val patternPrefix: List<String> = emptyList(),
 ) {
     val answer get() = when (kind) {
-        Challenge.SENTENCE -> parts.joinToString(" ")
+        Challenge.SENTENCE, Challenge.PATTERN -> parts.joinToString(" ")
         Challenge.SPELL -> parts.joinToString("")
         else -> parts.single()
     }
@@ -114,5 +116,5 @@ internal fun journey(learnArabic: Boolean, uiArabic: Boolean = learnArabic): Lis
         Chapter("story", "📖", if (uiArabic) "رسائل مصوّرة" else "Picture messages", story),
         Chapter("count", "🧺", if (uiArabic) "حصاد الحديقة" else "Garden harvest", count),
         Chapter("market", "🍎", if (uiArabic) "سوق التفاح" else "Apple market", market)
-    )
+    ) + discoveryChapters(learnArabic, uiArabic)
 }

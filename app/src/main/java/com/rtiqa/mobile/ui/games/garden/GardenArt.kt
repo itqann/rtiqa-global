@@ -67,7 +67,7 @@ internal fun FlowerBed(bloomed: Int, total: Int, modifier: Modifier) {
             else scale(growth, growth, bud) {
                 repeat(6) {
                     rotate(it * 60f, bud) {
-                        drawCircle(petals[i], radius * .49f, Offset(x, y - radius * .68f))
+                        drawCircle(petals[i % petals.size], radius * .49f, Offset(x, y - radius * .68f))
                     }
                 }
                 drawCircle(Color(0xFFFFE16A), radius * .55f, bud)

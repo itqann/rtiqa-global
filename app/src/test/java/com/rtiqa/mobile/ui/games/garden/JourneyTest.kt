@@ -8,8 +8,8 @@ class JourneyTest {
         val ids = mutableSetOf<String>()
         for (ar in listOf(true, false)) {
             val chapters = journey(ar)
-            assertEquals(5, chapters.size)
-            assertEquals(if (ar) 205 else 221, chapters.sumOf { it.missions.size })
+            assertEquals(8, chapters.size)
+            assertEquals(if (ar) 245 else 261, chapters.sumOf { it.missions.size })
             chapters.forEach { chapter ->
                 chapter.missions.forEach { task ->
                     assertTrue(ids.add(task.id))
@@ -29,12 +29,35 @@ class JourneyTest {
             assertEquals(chapters.flatMap { it.missions.map(Mission::id) },
                 journey(ar, !ar).flatMap { it.missions.map(Mission::id) })
             assertEquals((0..20).toSet(), chapters.first { it.id == "count" }.missions.map { it.quantity }.toSet())
-            chapters.last().missions.forEachIndexed { i, task ->
+            chapters.first { it.id == "market" }.missions.forEachIndexed { i, task ->
                 val x = i / 2 + 1
                 val delta = (x + 1) / 2
                 assertEquals((if (i % 2 == 0) x + delta else x - delta).digits(ar), task.answer)
                 assertEquals(x, task.quantity)
                 assertEquals(delta, task.addend)
+            }
+        }
+    }
+
+    @Test fun discoveryContentKeepsLanguageAndPatternRulesConsistent() {
+        for (ar in listOf(true, false)) {
+            val chapters = journey(ar, !ar).associateBy { it.id }
+            val sounds = chapters.getValue("sounds").missions
+            assertEquals(16, sounds.size)
+            assertEquals(16, sounds.map { it.answer }.distinct().size)
+            assertTrue(sounds.all { it.kind == Challenge.LISTEN && it.picture == "🎧" && it.speech.isNotBlank() })
+            assertEquals("🐱", sounds.first().answer)
+            val signs = chapters.getValue("city").missions
+            assertEquals(12, signs.size)
+            assertTrue(signs.all { it.kind == Challenge.SIGN && it.directions.isNotBlank() })
+            assertEquals(if (ar) "مكتبة" else "Library", signs.first().answer)
+            val patterns = chapters.getValue("workshop").missions
+            assertEquals(12, patterns.size)
+            patterns.forEach { task ->
+                assertEquals(Challenge.PATTERN, task.kind)
+                assertEquals(task.parts + task.parts, task.patternPrefix)
+                assertTrue(task.parts.distinct().size > 1)
+                assertEquals(task.parts.joinToString(" "), task.answer)
             }
         }
     }

@@ -16,6 +16,7 @@ import com.rtiqa.mobile.data.repository.TutorTurn
 import com.rtiqa.mobile.ui.screens.AiTutorScreen
 import com.rtiqa.mobile.ui.viewmodel.AiTutorViewModel
 import com.rtiqa.mobile.ui.viewmodel.TutorState
+import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,8 +41,10 @@ class TutorScreenTest {
     }
 
     @Test fun learnerCanEnableLocalModelWithoutLoginAndSeesGenerationLabel() {
-        val vm = AiTutorViewModel()
-        val api = TutorFlowTest.Gateway(TestTutorModel())
+        // Run the in-memory fake on the same looper that Compose drives under Robolectric.
+        val vm = AiTutorViewModel(Dispatchers.Main.immediate)
+        val model = TestTutorModel().apply { result = "يتشتّت الضوء الأزرق في الهواء أكثر من الضوء الأحمر." }
+        val api = TutorFlowTest.Gateway(model)
         vm.bind(api, TutorOwner(null, null, null))
         compose.setContent {
             MaterialTheme { AiTutorScreen(vm.state.collectAsState().value, vm, true, false) }
@@ -49,8 +52,14 @@ class TutorScreenTest {
         compose.onNodeWithTag("tutor_model").performScrollTo().performClick()
         compose.onNodeWithTag("tutor_model_enable").performScrollTo().performClick()
         compose.onNodeWithTag("tutor_mode").assertTextContains("Qwen3", substring = true)
-        compose.onNodeWithText("لماذا تبدو السماء زرقاء؟").performClick()
-        compose.waitUntil(8000) { vm.state.value.turns.isNotEmpty() }
+        val question = "لماذا تبدو السماء زرقاء؟"
+        compose.onNodeWithText(question).assertIsEnabled().performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertNull(vm.state.value.issue)
+            org.junit.Assert.assertEquals(question, model.received.single().question.lineSequence().first())
+            org.junit.Assert.assertTrue(vm.state.value.turns.single().generated)
+        }
+        compose.onNodeWithText(checkNotNull(model.result)).assertExists()
         compose.onNodeWithText("رتقاء · نموذج على الجهاز").assertExists()
         compose.onNodeWithText("قد يخطئ النموذج", substring = true).assertExists()
         org.junit.Assert.assertTrue(api.requests.isEmpty())

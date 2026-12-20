@@ -126,6 +126,7 @@ object LocalTutor {
         val q = normalized(prompt.take(1000))
         fun has(vararg keys: String) = keys.any { q.contains(it) }
         fun say(a: String, e: String) = if (ar) a else e
+        if (practice != null && q == normalized(practice.expected)) return feedback(q, practice, ar)
         if (has("اختبرني", "تمرين", "quiz me", "practice", "test me")) return drill(ar, lesson, level, turn)
         if (practice != null && has("تلميح", "hint")) return StudyReply(practice.hint, practice)
         if (practice != null && q.length in 1..45 && !q.contains(' ') && !q.contains('?') && !q.contains('؟')) {

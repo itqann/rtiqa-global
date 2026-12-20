@@ -28,7 +28,8 @@ fun AiTutorBubble(
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 if (!user) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val source = if (cloud) "Gemini" else if (arabic) "على الجهاز" else "On device"
+                        val source = if (cloud) (if (arabic) "من الخادم" else "From server")
+                            else if (arabic) "على الجهاز" else "On device"
                         Text(if (arabic) "رتقاء · $source" else "Rtiqa · $source",
                             Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold, color = colors.primary)

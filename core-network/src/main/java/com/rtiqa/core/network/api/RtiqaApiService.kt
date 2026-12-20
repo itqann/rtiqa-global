@@ -268,6 +268,10 @@ interface RtiqaApiService {
     @DELETE("api/v1/user/account")
     suspend fun deleteUserAccount(): Response<NetworkDeleteAccountResponseDto>
 
+    @retrofit2.http.Headers("X-No-Auth: 1")
+    @GET("api/v1/ai/daily")
+    suspend fun dailyTutor(): Response<Map<String, NetworkAiGenerateResponse>>
+
     @GET("api/v1/ai/availability")
     suspend fun tutorAvailability(@Tag owner: TutorSession): Response<TutorAvailability>
 
@@ -406,7 +410,7 @@ class TutorSession(val id: String, val org: String?) {
     override fun toString() = "TutorSession(redacted)"
 }
 
-data class TutorAvailability(val available: Boolean)
+data class TutorAvailability(val available: Boolean, val schoolReview: Boolean = false)
 data class TutorHistoryTurn(val question: String, val answer: String)
 
 data class NetworkAiGenerateRequest(
@@ -424,7 +428,9 @@ data class NetworkAiGenerateRequest(
 data class NetworkAiGenerateResponse(
     val text: String,
     val model: String,
-    val isServerProcessed: Boolean
+    val isServerProcessed: Boolean,
+    val expected: String? = null,
+    val hint: String? = null
 ) {
     override fun toString() = "NetworkAiGenerateResponse(redacted)"
 }

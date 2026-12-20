@@ -147,6 +147,7 @@ class FakeRtiqaApiService : RtiqaApiService {
     override suspend fun deleteUserAccount(): Response<com.rtiqa.core.network.api.NetworkDeleteAccountResponseDto> =
         error("Unexpected API call: deleteUserAccount")
 
+    override suspend fun dailyTutor(): Response<Map<String, com.rtiqa.core.network.api.NetworkAiGenerateResponse>> = error("Unexpected daily tutor request")
     override suspend fun tutorAvailability(owner: com.rtiqa.core.network.api.TutorSession): Response<com.rtiqa.core.network.api.TutorAvailability> = error("Unexpected tutor request")
     override suspend fun generateAiGuidance(request: com.rtiqa.core.network.api.NetworkAiGenerateRequest, owner: com.rtiqa.core.network.api.TutorSession): Response<com.rtiqa.core.network.api.NetworkAiGenerateResponse> =
         error("Unexpected API call: generateAiGuidance")

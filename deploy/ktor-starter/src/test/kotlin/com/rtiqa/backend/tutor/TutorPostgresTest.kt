@@ -9,6 +9,51 @@ import java.util.UUID
 
 @Tag("postgres-integration")
 class TutorPostgresTest {
+    @Test fun guardianReviewedStudentCanOnlyStudyReviewedMaterialWithCurrentPermission() {
+        openReleaseFixture().use { db ->
+            db.autoCommit = false
+            try {
+                applyReleaseSchema(db)
+                fun exec(sql: String) { db.createStatement().use { it.execute(sql) } }
+                val child = UUID.randomUUID()
+                val guardian = UUID.randomUUID()
+                val org = UUID.randomUUID()
+                val course = UUID.randomUUID()
+                val lesson = UUID.randomUUID()
+                val sid = UUID.randomUUID()
+                exec("""
+                    INSERT INTO mobile.organizations(id,name,slug) VALUES ('$org','School','school');
+                    INSERT INTO auth.users(id) VALUES ('$child'),('$guardian');
+                    INSERT INTO auth.sessions(id,user_id) VALUES ('$sid','$child');
+                    INSERT INTO mobile.profiles(id,name,email) VALUES ('$child','A','a@example.org'),('$guardian','B','b@example.org');
+                    INSERT INTO mobile.user_child_safety(user_id) VALUES ('$child') ON CONFLICT DO NOTHING;
+                    INSERT INTO mobile.organization_members(organization_id,user_id,role) VALUES ('$org','$child','STUDENT');
+                    INSERT INTO mobile.courses(id,organization_id,title,child_reviewed_at) VALUES ('$course','$org','Reading',now());
+                    INSERT INTO mobile.lessons(id,course_id,title,content,module_order)
+                      VALUES ('$lesson','$course','Light','Sunlight shines on the leaves.',1);
+                    SET LOCAL ROLE rtiqa_runtime;
+                    SELECT set_config('app.current_user_id','$child',true), set_config('app.current_tenant_id','$org',true);
+                """.trimIndent())
+                assertFalse(SchoolAccess.permitted(db, sid))
+                exec("""
+                    RESET ROLE;
+                    INSERT INTO mobile.safety_reviews(subject_id,kind,guardian_id,evidence_ref,policy_version,expires_at)
+                    VALUES ('$guardian','ADULT',NULL,gen_random_uuid(),'v1',now()+interval '1 day'),
+                           ('$child','GUARDIAN','$guardian',gen_random_uuid(),'v1',now()+interval '1 day');
+                    SET LOCAL ROLE rtiqa_runtime;
+                """.trimIndent())
+                assertTrue(SchoolAccess.permitted(db, sid))
+                assertFalse(SchoolAccess.permitted(db, UUID.randomUUID()))
+                assertThrows(TutorFailure::class.java) { SchoolAccess.reviewedLesson(db, sid, lesson) }
+                exec("RESET ROLE; UPDATE mobile.lessons SET child_reviewed_at=now() WHERE id='$lesson'; SET LOCAL ROLE rtiqa_runtime")
+                assertEquals("Light", SchoolAccess.reviewedLesson(db, sid, lesson).title)
+                exec("INSERT INTO mobile.privacy_requests(subject_id,action) VALUES ('$child','REVOKE_CONSENT')")
+                assertFalse(SchoolAccess.permitted(db, sid))
+                assertThrows(TutorFailure::class.java) { SchoolAccess.reviewedLesson(db, sid, lesson) }
+            } finally { db.rollback() }
+        }
+    }
+
     @Test fun limitsAreDurableAndSourcesFollowMembershipAndSafety() {
         openReleaseFixture().use { db ->
             db.autoCommit = false

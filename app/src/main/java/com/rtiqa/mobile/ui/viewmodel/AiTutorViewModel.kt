@@ -5,7 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.rtiqa.core.ai.Practice
 import com.rtiqa.core.ai.StudyLesson
 import com.rtiqa.core.ai.StudyLevel
-import com.rtiqa.core.network.api.TutorHistoryTurn
+import com.rtiqa.core.ai.GuidedRound
+import com.rtiqa.core.ai.GuidedStudy
+import com.rtiqa.core.ai.LocalTutor
+import com.rtiqa.core.ai.StudyPath
+import com.rtiqa.core.ai.StudyProgress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.rtiqa.mobile.data.repository.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -23,14 +29,22 @@ data class TutorState(
     val busy: Boolean = false,
     val pending: String? = null,
     val issue: TutorIssue? = null,
-    val cloud: Boolean = false,
+    val guided: GuidedSession? = null,
     val saving: Boolean = false,
     val exercise: Practice? = null,
     val graded: Int = 0,
     val correct: Int = 0
 )
 
-class AiTutorViewModel : ViewModel() {
+data class GuidedSession(
+    val path: StudyPath,
+    val ar: Boolean,
+    val progress: StudyProgress,
+    val round: GuidedRound = GuidedStudy.start(path, progress, ar),
+    val unsaved: Boolean = false
+)
+
+class AiTutorViewModel(private val compute: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default) : ViewModel() {
     private val mutable = MutableStateFlow(TutorState())
     val state = mutable.asStateFlow()
     private var ui: TutorState
@@ -39,7 +53,6 @@ class AiTutorViewModel : ViewModel() {
 
     private lateinit var repo: TutorRepository
     private var job: Job? = null
-    private var cloudHistory = emptyList<TutorHistoryTurn>()
     private var generation = 0L
     private var drillNumber = 0
 
@@ -50,13 +63,12 @@ class AiTutorViewModel : ViewModel() {
 
     fun selectLesson(lesson: StudyLesson?) {
         val owner = ui.owner ?: return
-        if (ui.lesson != lesson) open(owner, lesson)
+        if (ui.lesson != lesson) open(owner, lesson) else exitGuided()
     }
 
     private fun open(owner: TutorOwner, lesson: StudyLesson?) {
         generation++
         job?.cancel()
-        cloudHistory = emptyList()
         drillNumber = 0
         ui = TutorState(owner = owner, lesson = lesson)
         if (owner.signedIn) perform { snapshot ->
@@ -93,17 +105,44 @@ class AiTutorViewModel : ViewModel() {
     }
     fun issue(reason: TutorIssue?) { if (!ui.busy) ui = ui.copy(issue = reason) }
     fun level(value: StudyLevel) { if (!ui.busy) ui = ui.copy(level = value, exercise = null) }
-    fun setCloud(enabled: Boolean) {
-        if (ui.busy) return
-        cloudHistory = emptyList()
-        if (!enabled) {
-            ui = ui.copy(cloud = false, issue = null, exercise = null)
-            return
-        }
-        perform { s ->
-            val problem = repo.availability(checkNotNull(s.owner))
-            s.copy(cloud = problem == null, issue = problem, exercise = null)
-        }
+    fun startGuided(path: StudyPath, ar: Boolean) {
+        val owner = ui.owner ?: return
+        if (ui.busy || !repo.current(owner)) return
+        val saved = runCatching { repo.progress(owner, ar, path) }.getOrNull()
+        ui = ui.copy(guided = GuidedSession(path, ar, saved ?: StudyProgress(), unsaved = saved == null))
+    }
+
+    fun exitGuided() { ui = ui.copy(guided = null) }
+
+    fun tap(index: Int) = updateRound { it.tap(index) }
+    fun help() = updateRound { it.help() }
+    fun choose(index: Int) = updateRound { it.answer(index) }
+
+    private fun updateRound(change: (GuidedRound) -> GuidedRound) {
+        val game = ui.guided ?: return
+        val owner = ui.owner ?: return
+        if (game.round.solved || !repo.current(owner)) return
+        val next = change(game.round)
+        if (next == game.round) return
+        ui = ui.copy(guided = if (next.solved) {
+            val progress = game.progress.advance(next.helped)
+            val saved = runCatching { repo.progress(owner, game.ar, game.path, progress) }.isSuccess
+            game.copy(round = next, progress = progress, unsaved = !saved)
+        } else game.copy(round = next))
+    }
+
+    fun nextGuided() {
+        val game = ui.guided ?: return
+        if (game.round.solved) ui = ui.copy(guided = game.copy(
+            round = GuidedStudy.start(game.path, game.progress, game.ar)))
+    }
+
+    fun restartGuided() {
+        val game = ui.guided ?: return
+        val owner = ui.owner ?: return
+        val reset = StudyProgress()
+        val saved = runCatching { repo.progress(owner, game.ar, game.path, reset) }.isSuccess
+        ui = ui.copy(guided = GuidedSession(game.path, game.ar, reset, unsaved = !saved))
     }
 
     fun setSaving(enabled: Boolean) {
@@ -119,7 +158,6 @@ class AiTutorViewModel : ViewModel() {
         val owner = previous.owner ?: return
         generation++
         job?.cancel()
-        cloudHistory = emptyList()
         drillNumber = 0
         ui = TutorState(owner = owner, lesson = previous.lesson, level = previous.level)
         if (owner.signedIn) perform { s ->
@@ -131,39 +169,54 @@ class AiTutorViewModel : ViewModel() {
         }
     }
 
-    fun send(input: String, arabic: Boolean, online: Boolean, jpeg: String? = null) {
+    fun send(input: String, arabic: Boolean) {
         val prompt = input.trim()
-        if (ui.busy || prompt.isBlank() || prompt.length > 1000) return
-        if (jpeg != null && (!online || !ui.cloud)) return issue(TutorIssue.IMAGE)
+        if (ui.busy || ui.guided != null || prompt.isBlank() || prompt.length > 1000) return
         perform(prompt) { s ->
-            val owner = checkNotNull(s.owner)
-            val result = repo.answer(TutorQuery(owner, prompt, arabic, s.lesson, s.level,
-                s.exercise, drillNumber, online, s.cloud, cloudHistory, jpeg))
-            val reply = result.reply
-            if (reply == null) return@perform s.copy(draft = prompt, issue = result.issue)
-            if (reply.practice != null && reply.practice != s.exercise) drillNumber++
-            val pair = TutorTurn(prompt, reply.text, result.cloud, jpeg != null)
-            val updated = (s.turns + pair).takeLast(40)
-            var reason = result.issue
-            if (s.saving && !pair.image) {
-                try { repo.save(owner, s.lesson?.id, updated) }
-                catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { reason = TutorIssue.SAVE }
+            val reply = withContext(compute) {
+                LocalTutor.reply(prompt, arabic, s.lesson, s.level, s.exercise, drillNumber)
             }
-            if (result.cloud && !pair.image) {
-                cloudHistory = (cloudHistory + TutorHistoryTurn(prompt.take(500), reply.text.take(900))).takeLast(3)
-            } else {
-                cloudHistory = emptyList()
-            }
-            val graded = s.graded + if (reply.grade != null) 1 else 0
-            val correct = s.correct + if (reply.grade == true) 1 else 0
-            val nextLevel = when {
-                reply.grade == false -> StudyLevel.entries[(s.level.ordinal - 1).coerceAtLeast(0)]
-                reply.grade == true && correct % 3 == 0 -> StudyLevel.entries[(s.level.ordinal + 1).coerceAtMost(2)]
-                else -> s.level
-            }
-            s.copy(turns = updated, draft = "", exercise = reply.practice, issue = reason,
-                cloud = result.cloud, correct = correct, graded = graded, level = nextLevel)
+            append(s, prompt, TutorResult(reply))
         }
+    }
+
+    // A deliberate single request. There is no persistent sharing mode for later messages.
+    fun requestExercise(arabic: Boolean) {
+        if (ui.busy || ui.guided != null || ui.draft.isNotBlank()) return
+        val prompt = when {
+            ui.lesson != null -> if (arabic) "مراجعة من المدرسة" else "School review"
+            else -> if (arabic) "تمرين اليوم" else "Daily exercise"
+        }
+        perform(prompt) { s ->
+            val result = repo.exercise(ExerciseRequest(checkNotNull(s.owner), arabic, s.level, s.lesson?.id))
+            if (result.reply == null) {
+                if (result.issue in setOf(TutorIssue.OFFLINE, TutorIssue.UNAVAILABLE) && s.lesson == null) {
+                    val alternative = LocalTutor.reply("Quiz me", arabic, level = s.level, turn = drillNumber)
+                    append(s, prompt, TutorResult(alternative, issue = result.issue))
+                } else s.copy(issue = result.issue ?: TutorIssue.UNAVAILABLE)
+            } else append(s, prompt, result)
+        }
+    }
+
+    private suspend fun append(s: TutorState, prompt: String, result: TutorResult): TutorState {
+        val reply = checkNotNull(result.reply)
+        val practice = reply.practice
+        if (practice != null && s.exercise?.expected != practice.expected) drillNumber++
+        val updated = (s.turns + TutorTurn(prompt, reply.text, result.cloud)).takeLast(40)
+        var reason = result.issue
+        if (s.saving) {
+            try { repo.save(checkNotNull(s.owner), s.lesson?.id, updated) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { reason = TutorIssue.SAVE }
+        }
+        val graded = s.graded + if (reply.grade != null) 1 else 0
+        val correct = s.correct + if (reply.grade == true) 1 else 0
+        val nextLevel = when {
+            reply.grade == false -> StudyLevel.entries[(s.level.ordinal - 1).coerceAtLeast(0)]
+            reply.grade == true && correct % 3 == 0 -> StudyLevel.entries[(s.level.ordinal + 1).coerceAtMost(2)]
+            else -> s.level
+        }
+        return s.copy(turns = updated, draft = "", exercise = reply.practice, issue = reason,
+            correct = correct, graded = graded, level = nextLevel)
     }
 }

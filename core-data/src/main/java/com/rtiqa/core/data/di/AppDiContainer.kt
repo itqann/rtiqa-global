@@ -201,7 +201,7 @@ class AppDiContainer(val context: Context) {
         val dao = database.aiInsightDao()
         GeminiAiRepositoryImpl(dao) { prompt ->
             // Non-interactive callers have no explicit permission to share text.
-            // Only the tutor screen can start an authorized cloud conversation.
+            // The all-age app keeps all free-form questions on device.
             val arabic = context.resources.configuration.locales[0].language == "ar"
             val answer = com.rtiqa.core.ai.LocalTutor.reply(prompt, arabic)
             AiInsight(java.util.UUID.randomUUID().toString(), prompt, answer.text,

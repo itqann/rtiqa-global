@@ -2,6 +2,7 @@ package com.rtiqa.mobile.ui.tutor
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -43,10 +44,53 @@ class TutorScreenTest {
         val vm = AiTutorViewModel()
         val turns = listOf(TutorTurn("Earlier", "On this device", false), TutorTurn("Now", "Cloud answer", true))
         compose.setContent {
-            MaterialTheme { AiTutorScreen(TutorState(turns = turns, cloud = true), vm, false, true) }
+            MaterialTheme { AiTutorScreen(TutorState(turns = turns), vm, false, true) }
         }
-        compose.onNodeWithText("Rtiqa · Gemini").assertExists()
-        compose.onNodeWithContentDescription("Attach image").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Dictate question").assertIsDisplayed()
+        compose.onNodeWithText("Rtiqa · From server").assertExists()
+        compose.onNodeWithContentDescription("Attach image").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Dictate question").assertDoesNotExist()
+        compose.onNodeWithText("Daily exercise").assertExists()
+    }
+
+    @Test fun arabicChildCanCountRetryAndContinueWithoutTyping() {
+        val vm = AiTutorViewModel()
+        val api = TutorFlowTest.Gateway()
+        vm.bind(api, TutorOwner(null, null, null))
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MaterialTheme { AiTutorScreen(vm.state.collectAsState().value, vm, true, false) }
+            }
+        }
+        compose.onNodeWithTag("tutor_count").performClick()
+        compose.onNodeWithTag("guided_question").assertTextContains("ثلاث تفاحات", substring = true)
+        compose.onNodeWithTag("guided_sound").performClick()
+        compose.onNodeWithTag("guided_apple_0").performScrollTo().performClick()
+        compose.onNodeWithTag("guided_count").assertTextContains("١", substring = true)
+        compose.onNodeWithTag("guided_option_0").performScrollTo().performClick()
+        compose.onNodeWithTag("guided_count").assertTextContains("٠", substring = true)
+        compose.onNodeWithTag("guided_option_0").assertIsNotEnabled()
+        for (i in 0..4) compose.onNodeWithTag("guided_apple_$i").performScrollTo().performClick()
+        compose.onNodeWithTag("guided_count").assertTextContains("٥", substring = true)
+        compose.onNodeWithTag("guided_option_1").assertTextEquals("٥").performScrollTo().performClick()
+        compose.onNodeWithTag("guided_next").performScrollTo().performClick()
+        compose.onNodeWithTag("guided_count").assertTextContains("٠", substring = true)
+        compose.onNodeWithTag("guided_back").performClick()
+        compose.onNodeWithTag("ai_chat_input").assertIsDisplayed()
+        org.junit.Assert.assertTrue(api.requests.isEmpty())
+        org.junit.Assert.assertEquals(1, api.scores.values.single().completed)
+    }
+
+    @Test fun pathsIncludeGardenStoryAndUniversityInEnglish() {
+        val vm = AiTutorViewModel()
+        vm.bind(TutorFlowTest.Gateway(), TutorOwner(null, null, null))
+        compose.setContent {
+            MaterialTheme { AiTutorScreen(vm.state.collectAsState().value, vm, false, true) {} }
+        }
+        compose.onNodeWithTag("tutor_paths").performScrollTo().performClick()
+        compose.onNodeWithTag("garden_open").assertExists()
+        compose.onNodeWithTag("path_STORY").assertExists()
+        compose.onNodeWithTag("path_DATA").performScrollTo().performClick()
+        compose.onNodeWithTag("guided_question").assertTextContains("overall mean", substring = true)
+        compose.onNodeWithTag("ai_chat_input").assertDoesNotExist()
     }
 }

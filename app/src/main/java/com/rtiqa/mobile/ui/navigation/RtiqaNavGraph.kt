@@ -544,7 +544,9 @@ fun RtiqaApp(
             composable("ai_tutor") {
                 if (tutor.owner == tutorOwner && tutorRepository.current(tutorOwner)) {
                     key(tutorOwner, tutor.lesson?.id) {
-                        AiTutorScreen(tutor, aiTutorViewModel, isArabic, isOnline)
+                        AiTutorScreen(tutor, aiTutorViewModel, isArabic, isOnline) {
+                            navController.navigate("play_and_learn") { launchSingleTop = true }
+                        }
                     }
                 } else {
                     androidx.compose.material3.CircularProgressIndicator()
@@ -856,7 +858,7 @@ fun RtiqaApp(
 
             composable("settings") {
                 SettingsScreen(
-                    tutorOnline = tutor.owner == tutorOwner && tutor.cloud && isOnline,
+                    tutorOnline = isOnline,
                     userProfile = userProfile,
                     isOnline = isOnline,
                     onBack = { navController.popBackStack() },

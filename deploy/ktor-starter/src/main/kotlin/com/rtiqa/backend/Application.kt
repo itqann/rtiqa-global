@@ -63,7 +63,7 @@ fun Application.module() {
     
 
     val verifier = configureSecurity(supabaseConfig)
-    val tutor = com.rtiqa.backend.tutor.createTutor(this)
+    val tutor = com.rtiqa.backend.tutor.schoolTutor()
     environment.monitor.subscribe(ApplicationStopped) { authClient.close() }
     
     val environmentName = System.getenv("KTOR_ENV") ?: "development"

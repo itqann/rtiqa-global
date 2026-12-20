@@ -49,7 +49,7 @@ class TutorRoutesTest {
         }
     }
 
-    private fun Application.moduleForTest() {
+    private fun Application.moduleForTest(school: Boolean = false) {
         install(ContentNegotiation) { json() }
         install(Authentication) {
             provider("auth-jwt") {
@@ -67,7 +67,7 @@ class TutorRoutesTest {
             seen = vertexPayload(q, lesson).toString()
             AiGenerateResponse("Half is 1/2", "gemini-test", true)
         }
-        routing { userSyncRoutes(tutor = TutorService(fake, access)) }
+        routing { userSyncRoutes(tutor = TutorService(if (school) SchoolTutor else fake, access)) }
     }
 
     private suspend fun ApplicationTestBuilder.ask(body: String = input, org: String = tenant.toString()) =
@@ -76,6 +76,48 @@ class TutorRoutesTest {
             contentType(ContentType.Application.Json)
             setBody(body)
         }
+
+    @Test fun publicDailyPacketNeedsNoIdentityAndDoesNotStartGeneration() = testApplication {
+        application { moduleForTest(school = true) }
+        val response = client.get("/api/v1/ai/daily")
+        assertEquals(200, response.status.value)
+        val exercises = Json.decodeFromString<Map<String, AiGenerateResponse>>(response.bodyAsText())
+        assertEquals(6, exercises.size)
+        for (level in listOf("PRIMARY", "STANDARD", "ADVANCED")) {
+            val ar = exercises.getValue("ar_$level")
+            val en = exercises.getValue("en_$level")
+            assertNotEquals(ar.text, en.text)
+            assertTrue(ar.expected!!.toInt() > 0)
+            assertEquals(ar.expected, en.expected)
+            assertEquals("rtiqa-daily-v1", en.model)
+            assertFalse(en.hint.isNullOrBlank())
+        }
+        assertEquals(400, client.get("/api/v1/ai/daily?level=PRIMARY").status.value)
+        assertEquals(0, calls + reservations)
+    }
+
+    @Test fun schoolDeploymentOnlyAcceptsFixedReviewWithoutChatOrAttachments() = testApplication {
+        application { moduleForTest(school = true) }
+        assertSame(SchoolTutor, schoolTutor().provider)
+        assertSame(SchoolAccess, schoolTutor().access)
+        val payload = """{"prompt":"LESSON_REVIEW_V1","lessonId":"$lessonId","shareWithTutor":true,"isArabic":false}"""
+        val status = client.get("/api/v1/ai/availability") { header("X-Tenant-Id", tenant.toString()) }
+        assertTrue(Json.parseToJsonElement(status.bodyAsText()).jsonObject.getValue("schoolReview").jsonPrimitive.boolean)
+        for (body in listOf(input, payload.replace("LESSON_REVIEW_V1","Explain something"),
+            payload.replaceFirst("{", """{"imageJpeg":"abc","""),
+            payload.replaceFirst("{", """{"history":[{"question":"why","answer":"yes"}],"""))) {
+            assertEquals(400, ask(body).status.value)
+        }
+        assertEquals(0, reservations)
+        val result = ask(payload)
+        assertEquals(200, result.status.value)
+        val exercise = Json.decodeFromString<AiGenerateResponse>(result.bodyAsText())
+        assertEquals("rtiqa-lesson-v1", exercise.model)
+        assertEquals("half", exercise.expected)
+        assertTrue("____" in exercise.text && "half" !in exercise.text)
+        assertEquals(1, reservations)
+        assertEquals(0, calls)
+    }
 
     @Test fun preflightAndLessonConversation() = testApplication {
         application { moduleForTest() }

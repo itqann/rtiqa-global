@@ -190,7 +190,7 @@ fun SettingsScreen(
                     Text(stringResource(R.string.gemini_status_title), fontWeight = FontWeight.Bold)
                     Text(
                         text = if (tutorOnline) {
-                            if (isArabic) "وضع Gemini عبر رتقاء" else "Gemini mode via Rtiqa"
+                            if (isArabic) "تمارين رتقاء وأسئلة محلية" else "Rtiqa exercises and on-device questions"
                         } else if (isArabic) "التعلّم على الجهاز" else "On-device study",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

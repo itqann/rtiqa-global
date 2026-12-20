@@ -11,8 +11,10 @@ import io.ktor.server.routing.*
 import java.util.UUID
 import com.rtiqa.backend.tutor.TutorService
 import com.rtiqa.backend.tutor.tutorRoutes
+import com.rtiqa.backend.tutor.dailyTutorRoute
 
 fun Route.userSyncRoutes(repository: UserSyncRepository = UserSyncRepository(), tutor: TutorService? = null) {
+    dailyTutorRoute()
     authenticate("auth-jwt") {
         get("/api/v1/user/profile") {
             val id = call.principal<JWTPrincipal>()?.payload?.subject

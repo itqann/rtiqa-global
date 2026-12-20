@@ -1,70 +1,32 @@
 package com.rtiqa.mobile.ui.screens
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
 import android.speech.tts.TextToSpeech
-import android.util.Base64
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import java.io.ByteArrayOutputStream
-import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
-internal class TutorPhoto(val preview: Bitmap, val jpeg: String)
-
-internal suspend fun prepareTutorPhoto(context: Context, uri: Uri): TutorPhoto = withContext(Dispatchers.IO) {
-    require(uri.scheme == "content")
-    val resolver = context.contentResolver
-    // Take a single bounded snapshot so the provider cannot swap files between probing and decoding.
-    val source = checkNotNull(resolver.openInputStream(uri)).use { input ->
-        val buffer = ByteArray(16384)
-        val output = ByteArrayOutputStream()
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            require(count > 0 && output.size() + count <= 10_000_000)
-            output.write(buffer, 0, count)
-        }
-        output.toByteArray()
-    }
-    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(source, 0, source.size, options)
-    require(options.outWidth in 1..16000 && options.outHeight in 1..16000)
-    options.inJustDecodeBounds = false
-    options.inSampleSize = 1
-    while (maxOf(options.outWidth, options.outHeight) > 1280 * options.inSampleSize) options.inSampleSize *= 2
-    val bitmap = checkNotNull(BitmapFactory.decodeByteArray(source, 0, source.size, options))
-    val bytes = ByteArrayOutputStream()
-    for (quality in listOf(86, 70, 52, 35)) {
-        bytes.reset()
-        check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, bytes))
-        if (bytes.size() <= 255_000) break
-    }
-    require(bytes.size() in 1..255_000)
-    TutorPhoto(Bitmap.createScaledBitmap(bitmap, 92, 92, true),
-        Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
-}
-
-/** No fallback to a network TTS voice. Stop audio on backgrounding and when the owner changes. */
+/** Keep only the latest request while the engine initializes. Empty text stops playback. */
 @Composable
-internal fun rememberTutorReader(arabic: Boolean, unavailable: () -> Unit): (String) -> Unit {
+internal fun rememberTutorReader(
+    arabic: Boolean, interrupt: Boolean = false, unavailable: () -> Unit
+): (String) -> Unit {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var ready by remember(arabic) { mutableStateOf(false) }
-    var engine by remember(arabic) { mutableStateOf<TextToSpeech?>(null) }
+    var status by remember(arabic, lifecycle) { mutableStateOf<Int?>(null) }
+    var engine by remember(arabic, lifecycle) { mutableStateOf<TextToSpeech?>(null) }
+    var queued by remember(arabic, lifecycle) { mutableStateOf<String?>(null) }
+    val onUnavailable by rememberUpdatedState(unavailable)
     DisposableEffect(lifecycle, arabic) {
-        val speaker = runCatching {
-            TextToSpeech(context) { status -> ready = status == TextToSpeech.SUCCESS }
-        }.getOrNull()
+        val speaker = runCatching { TextToSpeech(context) { status = it } }.getOrNull()
         engine = speaker
+        if (speaker == null) status = TextToSpeech.ERROR
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) speaker?.stop()
+            if (event == Lifecycle.Event.ON_STOP) {
+                queued = null
+                speaker?.stop()
+            }
         }
         lifecycle.addObserver(observer)
         onDispose {
@@ -73,15 +35,22 @@ internal fun rememberTutorReader(arabic: Boolean, unavailable: () -> Unit): (Str
             speaker?.shutdown()
         }
     }
-    return { text ->
+    LaunchedEffect(queued, status, engine) {
+        val text = queued ?: return@LaunchedEffect
+        val initialized = status ?: return@LaunchedEffect
+        queued = null
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
         val ok = runCatching {
             val tts = checkNotNull(engine)
-            if (tts.isSpeaking) {
+            check(initialized == TextToSpeech.SUCCESS)
+            if (!interrupt && tts.isSpeaking) {
                 tts.stop()
             } else {
-                check(ready)
-                val language = if (arabic) "ar" else Locale.ENGLISH.language
-                val voice = tts.voices.orEmpty().first { it.locale.language == language && !it.isNetworkConnectionRequired }
+                val language = if (arabic) "ar" else "en"
+                val voice = tts.voices.orEmpty().first {
+                    it.locale.language == language && !it.isNetworkConnectionRequired &&
+                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+                }
                 check(tts.setVoice(voice) == TextToSpeech.SUCCESS)
                 text.chunked(3000).forEachIndexed { index, part ->
                     val mode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
@@ -89,6 +58,12 @@ internal fun rememberTutorReader(arabic: Boolean, unavailable: () -> Unit): (Str
                 }
             }
         }.isSuccess
-        if (!ok) unavailable()
+        if (!ok) onUnavailable()
+    }
+    return { text ->
+        if (text.isBlank()) {
+            queued = null
+            engine?.stop()
+        } else queued = text
     }
 }

@@ -74,6 +74,9 @@ data class AiGenerateRequest(
 }
 
 @Serializable
-data class AiGenerateResponse(val text: String, val model: String, val isServerProcessed: Boolean) {
+data class AiGenerateResponse(
+    val text: String, val model: String, val isServerProcessed: Boolean,
+    val expected: String? = null, val hint: String? = null
+) {
     override fun toString() = "AiGenerateResponse(redacted)"
 }

@@ -48,7 +48,11 @@ internal object PostgresTutorAccess : TutorAccess {
         conn.prepareStatement("""
             SELECT l.title, left(l.content, 3200), c.level, c.target_age_group
             FROM mobile.localized_lessons l JOIN mobile.localized_courses c ON c.id=l.course_id
-            WHERE l.id=? AND c.organization_id=mobile.tenant() AND c.content_status='PUBLISHED'
+            JOIN mobile.lessons original ON original.id=l.id
+            JOIN mobile.courses parent ON parent.id=c.id
+            WHERE (mobile.clearance()='ADULT' OR
+                   (mobile.clearance()='GUARDIAN' AND original.child_reviewed_at<=now() AND parent.child_reviewed_at<=now()))
+              AND l.id=? AND c.organization_id=mobile.tenant() AND c.content_status='PUBLISHED'
               AND nullif(btrim(l.content),'') IS NOT NULL
         """.trimIndent()).use { query ->
             query.setObject(1, lesson)
@@ -91,20 +95,21 @@ internal fun validateQuestion(q: AiGenerateRequest) {
 }
 
 internal fun interface TutorProvider {
+    fun validate(question: AiGenerateRequest) = Unit
     suspend fun generate(question: AiGenerateRequest, lesson: TutorLesson?): AiGenerateResponse
 }
 
 class TutorService internal constructor(
     internal val provider: TutorProvider,
-    internal val access: TutorAccess = PostgresTutorAccess
+    internal val access: TutorAccess
 )
 
 private const val MAX_BODY = 400_000L
-private suspend fun ApplicationCall.tutorRequest(): AiGenerateRequest {
+private suspend fun ApplicationCall.tutorRequest(limit: Long): AiGenerateRequest {
     if (!request.contentType().match(ContentType.Application.Json)) reject(HttpStatusCode.UnsupportedMediaType)
-    if ((request.header(HttpHeaders.ContentLength)?.toLongOrNull() ?: 0L) > MAX_BODY) reject(HttpStatusCode(413, "Payload Too Large"))
-    val bytes = receiveChannel().readRemaining(MAX_BODY + 1).readBytes()
-    if (bytes.size > MAX_BODY) reject(HttpStatusCode(413, "Payload Too Large"))
+    if ((request.header(HttpHeaders.ContentLength)?.toLongOrNull() ?: 0L) > limit) reject(HttpStatusCode(413, "Payload Too Large"))
+    val bytes = receiveChannel().readRemaining(limit + 1).readBytes()
+    if (bytes.size > limit) reject(HttpStatusCode(413, "Payload Too Large"))
     val q = try {
         Json.decodeFromString<AiGenerateRequest>(bytes.decodeToString(throwOnInvalidSequence = true))
     } catch (_: IllegalArgumentException) { reject(HttpStatusCode.BadRequest) }
@@ -125,8 +130,10 @@ private suspend fun ApplicationCall.runTutor(service: TutorService?, generate: B
     val owner = TutorOwner(UUID.fromString(uid), tenant?.let(UUID::fromString), UUID.fromString(sid))
     try {
         if (!service.access.available(owner)) reject(HttpStatusCode.Forbidden)
-        if (!generate) return respond(mapOf("available" to true))
-        val request = tutorRequest()
+        if (!generate) return respond(mapOf("available" to true,
+            "schoolReview" to (service.provider === SchoolTutor)))
+        val request = tutorRequest(if (service.provider === SchoolTutor) 2048L else MAX_BODY)
+        service.provider.validate(request)
         val question = if (request.imageJpeg == null) request else withContext(Dispatchers.Default) {
             request.copy(imageJpeg = sanitizedImage(request.imageJpeg))
         }

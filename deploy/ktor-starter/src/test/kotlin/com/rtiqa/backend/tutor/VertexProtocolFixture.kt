@@ -2,47 +2,10 @@ package com.rtiqa.backend.tutor
 
 import com.rtiqa.backend.sync.AiGenerateRequest
 import com.rtiqa.backend.sync.AiGenerateResponse
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.*
-import io.ktor.client.statement.*
 import io.ktor.http.*
-import io.ktor.server.application.Application
-import io.ktor.server.application.ApplicationStopped
-import io.ktor.utils.io.*
-import io.ktor.utils.io.core.readBytes
 import kotlinx.serialization.json.*
-import java.io.ByteArrayOutputStream
-import java.util.Base64
-import javax.imageio.ImageIO
-import javax.imageio.stream.MemoryCacheImageInputStream
-import javax.imageio.stream.MemoryCacheImageOutputStream
 
-// Decode a single bounded JPEG and emit pixels only. No metadata, original file or disk cache.
-internal fun sanitizedImage(encoded: String): String {
-    if (encoded.length !in 4..350_000) reject(HttpStatusCode.BadRequest)
-    return try {
-        val bytes = Base64.getDecoder().decode(encoded)
-        val reader = ImageIO.getImageReadersByFormatName("JPEG").next()
-        try {
-            MemoryCacheImageInputStream(bytes.inputStream()).use { input ->
-                reader.setInput(input, true, true)
-                require(reader.getWidth(0) in 1..1280 && reader.getHeight(0) in 1..1280)
-                val pixels = reader.read(0)
-                val buffer = ByteArrayOutputStream()
-                MemoryCacheImageOutputStream(buffer).use { stream ->
-                    check(ImageIO.write(pixels, "jpeg", stream))
-                }
-                require(buffer.size() <= 320_000)
-                Base64.getEncoder().encodeToString(buffer.toByteArray())
-            }
-        } finally {
-            reader.dispose()
-        }
-    } catch (_: Exception) { reject(HttpStatusCode.BadRequest) }
-}
-
+// Legacy provider protocol regression fixtures. No transport or credentials.
 internal fun vertexEndpoint(env: Map<String, String>): String? {
     val project = env["RTIQA_TUTOR_PROJECT"] ?: return null
     val location = env["RTIQA_TUTOR_LOCATION"] ?: return null
@@ -135,42 +98,4 @@ internal fun vertexAnswer(data: JsonObject): AiGenerateResponse {
     val model = data["modelVersion"]?.jsonPrimitive?.contentOrNull
         ?.takeIf { it.startsWith("gemini-") && it.length <= 96 } ?: reject(HttpStatusCode.ServiceUnavailable)
     return AiGenerateResponse(text, model, true)
-}
-
-private suspend fun HttpResponse.boundedJson(limit: Long): JsonObject {
-    if (status == HttpStatusCode.TooManyRequests) reject(status)
-    if (status != HttpStatusCode.OK) reject(HttpStatusCode.ServiceUnavailable)
-    val body = bodyAsChannel().readRemaining(limit + 1).readBytes()
-    if (body.size > limit) reject(HttpStatusCode.ServiceUnavailable)
-    return Json.parseToJsonElement(body.decodeToString()).jsonObject
-}
-
-internal class VertexTutor(private val client: HttpClient, private val endpoint: String) : TutorProvider {
-    override suspend fun generate(question: AiGenerateRequest, lesson: TutorLesson?): AiGenerateResponse {
-        val metadata = client.get("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token") {
-            header("Metadata-Flavor", "Google")
-        }
-        check(metadata.headers["Metadata-Flavor"] == "Google")
-        val token = metadata.boundedJson(16384)["access_token"]?.jsonPrimitive?.contentOrNull
-        check(!token.isNullOrBlank())
-        val result = client.post(endpoint) {
-            bearerAuth(token)
-            contentType(ContentType.Application.Json)
-            setBody(vertexPayload(question, lesson).toString())
-        }
-        return vertexAnswer(result.boundedJson(131072))
-    }
-}
-
-internal fun createTutor(application: Application): TutorService? {
-    val endpoint = vertexEndpoint(System.getenv()) ?: return null
-    val client = HttpClient(CIO) {
-        followRedirects = false
-        install(HttpTimeout) {
-            connectTimeoutMillis = 3500
-            requestTimeoutMillis = 18000
-        }
-    }
-    application.environment.monitor.subscribe(ApplicationStopped) { client.close() }
-    return TutorService(VertexTutor(client, endpoint))
 }

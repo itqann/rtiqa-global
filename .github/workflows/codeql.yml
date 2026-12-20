@@ -42,7 +42,11 @@ jobs:
     - name: Build for CodeQL Analysis
       run: |
         bash ./gradlew assembleDebug --stacktrace
-        bash ./gradlew -p deploy/ktor-starter assemble --stacktrace
+        # Release the Android Gradle daemon before tracing the independent Ktor build.
+        bash ./gradlew --stop
+        bash ./gradlew -p deploy/ktor-starter assemble --stacktrace --no-daemon --max-workers=2 \
+          -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" \
+          -Pkotlin.compiler.execution.strategy=in-process
 
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@v4

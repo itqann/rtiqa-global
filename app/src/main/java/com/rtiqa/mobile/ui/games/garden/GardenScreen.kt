@@ -119,7 +119,8 @@ internal fun GardenContent(
         }
     }
     BackHandler(enabled = adventure || drawing || current != null, onBack = back)
-    CompositionLocalProvider(LocalGardenText provides text) {
+    val voice = rememberGardenVoice()
+    CompositionLocalProvider(LocalGardenText provides text, LocalGardenVoice provides voice) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = back, modifier = Modifier.testTag("garden_back")) {
@@ -139,8 +140,10 @@ internal fun GardenContent(
                 }
             }
             key(adventure, current?.seed, current?.position, drawing, finished) {
+                DisposableEffect(voice) { onDispose { voice.stop() } }
+                val scroll = rememberScrollState()
                 Column(
-                    Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(scroll)
                         .padding(vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -149,7 +152,7 @@ internal fun GardenContent(
                         Text(text.getString(R.string.garden_save_error), color = MaterialTheme.colorScheme.error)
                     }
                     when {
-                        adventure -> JourneyMap(isArabic, progress.learned, onMission)
+                        adventure -> JourneyMap(isArabic, progress.learned, onMission, scroll)
                         drawing -> SketchPad(current, eastern)
                         current == null -> {
                             JourneyEntry(isArabic) { adventure = true }

@@ -146,4 +146,25 @@ class GardenUiTest {
         tap("journey_check_write")
         compose.runOnIdle { assertEquals(listOf("journey.2.en.A.write"), saved) }
     }
+
+    @Test fun riverRestoresPartialWordAndCreditsOnlyTheFinishedCrossing() {
+        val saved = mutableListOf<String>()
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            MaterialTheme { GardenContent(GardenProgress(), false, {}, {}, { saved.add(it.id) }) }
+        }
+        tap("journey_start")
+        tap("journey_words")
+        compose.onNodeWithTag("journey_river").assertExists()
+        tap("choice_a")
+        tap("choice_p")
+        restore.emulateSavedInstanceStateRestore()
+        tap("choice_p")
+        tap("choice_l")
+        compose.runOnIdle { assertEquals(emptyList<String>(), saved) }
+        tap("choice_e")
+        compose.runOnIdle { assertEquals(listOf("journey.2.en.A.spell"), saved) }
+        tap("journey_next")
+        compose.onNodeWithTag("journey_river").assertDoesNotExist()
+    }
 }

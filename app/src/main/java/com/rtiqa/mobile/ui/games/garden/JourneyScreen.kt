@@ -23,13 +23,26 @@ internal fun JourneyEntry(ar: Boolean, open: () -> Unit) {
 }
 
 @Composable
-internal fun JourneyMap(ar: Boolean, done: Set<String>, finish: (Mission) -> Unit) {
+internal fun JourneyMap(ar: Boolean, done: Set<String>, finish: (Mission) -> Unit, scroll: androidx.compose.foundation.ScrollState) {
     var learnArabic by rememberSaveable { mutableStateOf(ar) }
     val chapters = remember(ar, learnArabic) { journey(learnArabic, ar) }
     var selected by rememberSaveable { mutableStateOf("") }
     var index by rememberSaveable { mutableIntStateOf(0) }
     val chapter = chapters.find { it.id == selected }
     val mission = chapter?.missions?.getOrNull(index)
+    val voice = LocalGardenVoice.current
+    var narrate by rememberSaveable { mutableStateOf(false) }
+    val welcome = if (ar) "اختر وجهتك. يمكنك العودة لإكمال الرحلة." else "Choose a destination. Come back to continue."
+    val directions = welcome + " " + chapters.joinToString(". ") { it.title }
+    LaunchedEffect(selected, index) { scroll.scrollTo(0) }
+    DisposableEffect(selected, index) { onDispose { voice.stop() } }
+    TextButton(onClick = {
+        narrate = !narrate
+        if (!narrate) voice.stop()
+    }, modifier = Modifier.testTag("journey_narrator")) {
+        Text(if (narrate) (if (ar) "🔊 إيقاف الإرشاد الصوتي" else "🔊 Turn narration off")
+            else (if (ar) "🔈 تشغيل الإرشاد الصوتي" else "🔈 Turn narration on"))
+    }
     if (chapter == null || mission == null) {
         Text(if (ar) "اختر لغة التعلّم" else "Choose a learning language")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -38,12 +51,12 @@ internal fun JourneyMap(ar: Boolean, done: Set<String>, finish: (Mission) -> Uni
             FilterChip(selected = !learnArabic, onClick = { learnArabic = false },
                 label = { Text("English") }, modifier = Modifier.testTag("journey_language_en"))
         }
-        val welcome = if (ar) "اختر وجهتك. يمكنك العودة لإكمال الرحلة." else "Choose a destination. Come back to continue."
+        LaunchedEffect(narrate, learnArabic) { if (narrate) voice.read(directions, ar) }
         val finishedChapters = chapters.count { route -> route.missions.all { it.id in done } }
         FlowerBed(finishedChapters, chapters.size,
             Modifier.fillMaxWidth().height(104.dp).clip(RoundedCornerShape(22.dp)))
         Text(welcome)
-        ListenButton(welcome + " " + chapters.joinToString(". ") { it.title }, ar)
+        ListenButton(directions, ar)
         chapters.forEach { route ->
             val total = route.missions.size
             val count = route.missions.count { it.id in done }
@@ -66,14 +79,14 @@ internal fun JourneyMap(ar: Boolean, done: Set<String>, finish: (Mission) -> Uni
         Text("🗺️  " + chapter.title + "   " + (index + 1).digits(ar) + " / " + chapter.missions.size.digits(ar))
     }
     key(mission.id) {
-        MissionPanel(mission, ar, learnArabic, finish, index == chapter.missions.lastIndex) {
+        MissionPanel(mission, ar, learnArabic, narrate, finish, index == chapter.missions.lastIndex) {
             if (index == chapter.missions.lastIndex) selected = "" else index++
         }
     }
 }
 
 @Composable
-private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, finish: (Mission) -> Unit, last: Boolean, next: () -> Unit) {
+private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, narrate: Boolean, finish: (Mission) -> Unit, last: Boolean, next: () -> Unit) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var misses by rememberSaveable { mutableIntStateOf(0) }
     var attempt by rememberSaveable { mutableIntStateOf(0) }
@@ -108,17 +121,38 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, finish: 
         }
     }
 
-    JourneyGate(m, solved)
+    val voice = LocalGardenVoice.current
+    val feedback = when {
+        solved && usedHelp -> if (ar) "جرّب مرة أخرى دون تلميح" else "Try again without a hint"
+        solved -> if (ar) "أحسنت، تابع الرحلة" else "Well done, continue your journey"
+        hint -> if (ar) "انظر إلى التلميح" else "Look at the hint"
+        misses > 0 -> if (ar) "حاول مرة أخرى" else "Try again"
+        else -> prompt
+    }
+    LaunchedEffect(narrate, solved, misses, hint, attempt) {
+        if (narrate) {
+            if (!solved && !hint && misses == 0 && m.kind == Challenge.WRITE)
+                voice.read(m.speech, learnArabic, slow = true)
+            else voice.read(feedback, ar)
+        }
+    }
+    val crossing = m.kind == Challenge.SPELL || m.kind == Challenge.SENTENCE
+    if (crossing) {
+        val tiles = remember(m.id, step, attempt) { if (solved) emptyList() else m.choices(step, attempt) }
+        Crossing(m, step, tiles, ar) { option ->
+            if (step < m.parts.size && option == m.parts[step]) complete() else wrong()
+        }
+    } else JourneyGate(m, solved)
     Text(if (solved) m.answer else prompt, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     // Instructions use the interface language. The letter/word model uses the chosen learning language.
     key(solved, prompt) {
-        ListenButton(if (solved) (if (ar) "أحسنت" else "Well done") else prompt, ar)
+        ListenButton(feedback, ar)
     }
     if (m.kind !in listOf(Challenge.CALCULATE, Challenge.COUNT) &&
         (m.kind != Challenge.READ || solved || hint)) {
         key(solved, m.speech) {
             ListenButton(m.speech, learnArabic, tag = "journey_example",
-                label = if (ar) "استمع إلى المثال" else "Listen to the example")
+                label = if (ar) "استمع ببطء" else "Listen slowly", slow = true)
         }
     }
     if (solved) {
@@ -144,6 +178,11 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, finish: 
     if (m.kind == Challenge.TRACE) {
         TraceLetter(m.answer, ar, complete)
     } else if (m.kind == Challenge.WRITE) {
+        if (voice.unavailable && !hint) {
+            Button(onClick = { hint = true; usedHelp = true }) {
+                Text(if (ar) "عرض النص للتدريب" else "Show text for copy practice")
+            }
+        }
         OutlinedTextField(value = written, onValueChange = { written = it.take(128) },
             label = { Text(if (ar) "اكتب هنا" else "Write here") },
             modifier = Modifier.fillMaxWidth().testTag("journey_write"))
@@ -152,7 +191,7 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, finish: 
             Text(if (ar) "تحقّق" else "Check")
         }
     } else {
-        if (m.clue.isNotEmpty()) Text(m.clue, fontSize = 26.sp, lineHeight = 36.sp, textAlign = TextAlign.Center)
+        if (m.clue.isNotEmpty() && (attempt == 0 || m.kind == Challenge.CALCULATE || m.kind == Challenge.FIND)) Text(m.clue, fontSize = 26.sp, lineHeight = 36.sp, textAlign = TextAlign.Center)
         if (m.kind == Challenge.COUNT || m.kind == Challenge.CALCULATE) {
             val required = if (m.kind == Challenge.COUNT) checkNotNull(m.quantity) else checkNotNull(m.addend)
             FruitMission(m, ar, picked, { if (picked < required) picked++ })
@@ -165,8 +204,8 @@ private fun MissionPanel(m: Mission, ar: Boolean, learnArabic: Boolean, finish: 
             val join = if (m.kind == Challenge.SENTENCE) " " else ""
             Text(m.parts.take(step).joinToString(join) + " …", style = MaterialTheme.typography.headlineSmall)
         }
-        val options = remember(m.id, step, attempt) { m.choices(step, attempt) }
-        options.forEach { option ->
+        val options = remember(m.id, step, attempt) { if (crossing) emptyList() else m.choices(step, attempt) }
+        if (!crossing) options.forEach { option ->
             OutlinedButton(onClick = {
                 if (step < m.parts.size && option == m.parts[step]) complete() else wrong()
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("choice_$option")) {

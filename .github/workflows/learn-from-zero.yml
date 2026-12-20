@@ -1,0 +1,42 @@
+name: Android learning journey verification
+on:
+  push:
+    branches: [feat/android-learn-from-zero]
+permissions:
+  contents: read
+concurrency:
+  group: learning-journey-branch
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: bash scripts/bootstrap.sh
+      - name: Run unit and Robolectric tests, lint and debug build
+        run: bash gradlew testDebugUnitTest lintDebug :app:assembleDebug --continue --stacktrace
+      - name: Save test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: learning-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          retention-days: 5
+          if-no-files-found: warn
+      - name: Save internal APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: learning-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 5
+          if-no-files-found: error

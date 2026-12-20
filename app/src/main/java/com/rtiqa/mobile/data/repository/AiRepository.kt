@@ -13,6 +13,7 @@ import com.rtiqa.core.network.api.NetworkAiGenerateResponse
 import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.core.network.api.TutorSession
 import com.rtiqa.core.network.session.RestSessionStoreImpl
+import com.rtiqa.core.security.SecurityManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,10 +48,18 @@ interface TutorRepository {
 }
 
 /** Never dispatch a local question, restored transcript or guest message to a provider. */
-class AiRepository(private val app: AppDiContainer) : TutorRepository {
-    override val model: TutorModel by lazy { PhoneTutorModel(app.context) }
-    private val sessions get() = app.restSessionStore
-    private val encrypted get() = app.coreDiContainer.securityManager
+class AiRepository internal constructor(
+    private val sessions: RestSessionStoreImpl,
+    private val encrypted: SecurityManager,
+    private val api: () -> RtiqaApiService,
+    modelFactory: () -> TutorModel? = { null }
+) : TutorRepository {
+    constructor(app: AppDiContainer) : this(
+        app.restSessionStore, app.coreDiContainer.securityManager, { app.apiService },
+        { PhoneTutorModel(app.context) }
+    )
+
+    override val model: TutorModel? by lazy(modelFactory)
     private val key = RestSessionStoreImpl.TUTOR_HISTORY_KEY
 
     override fun current(owner: TutorOwner): Boolean = synchronized(sessions) {
@@ -60,7 +69,7 @@ class AiRepository(private val app: AppDiContainer) : TutorRepository {
     }
 
     override suspend fun exercise(request: ExerciseRequest): TutorResult = fetchTutorExercise(
-        request, { app.apiService }, { current(request.owner) }, { sessions.getSessionToken() != null }
+        request, api, { current(request.owner) }, { sessions.getSessionToken() != null }
     )
 
     // Save only counters. A guest has a shared device slot, separate from the encrypted session slot.

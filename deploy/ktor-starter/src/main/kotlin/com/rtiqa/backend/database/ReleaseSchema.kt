@@ -7,7 +7,7 @@ internal object ReleaseSchema {
     val migrations = checkNotNull(javaClass.getResourceAsStream("/db/release.txt"))
         .bufferedReader().use { it.readLines() }
         .also { files ->
-            check(files.size in 14..18)
+            check(files.size in 14..19)
             files.forEachIndexed { index, file ->
                 check(Regex("V${index + 1}__[a-z0-9_]+[.]sql").matches(file))
                 check(ReleaseSchema::class.java.getResource("/db/migration/$file") != null)
@@ -16,6 +16,7 @@ internal object ReleaseSchema {
 
     val gameSync = migrations.size >= 15
     val globalCurriculum = migrations.size >= 18
+    val logicCup = migrations.size >= 19
     val supportedGames = when {
         migrations.size >= 17 -> linkedSetOf("MATH_SPEED", "MEMORY_MATRIX")
         migrations.size == 16 -> setOf("MATH_SPEED")
@@ -61,6 +62,22 @@ internal object ReleaseSchema {
             to_regclass('mobile.curriculum_frameworks') IS NULL
             AND to_regclass('mobile.course_units') IS NULL
         """
+        val tournamentFeatures = if (logicCup) """
+            has_function_privilege('mobile.logic_cup_state()', 'EXECUTE')
+            AND has_function_privilege('mobile.logic_cup_entry(text,jsonb)', 'EXECUTE')
+            AND has_function_privilege('mobile.logic_cup_questions(uuid)', 'EXECUTE')
+            AND NOT has_any_column_privilege('mobile.tournament_questions', 'SELECT,INSERT,UPDATE')
+            AND NOT has_any_column_privilege('mobile.tournament_participants', 'SELECT,INSERT,UPDATE')
+            AND NOT has_any_column_privilege('mobile.tournament_answers', 'SELECT,INSERT,UPDATE')
+            AND NOT has_table_privilege('mobile.tournament_participants', 'DELETE,TRUNCATE')
+            AND NOT has_table_privilege('mobile.tournament_answers', 'DELETE,TRUNCATE')
+            AND NOT EXISTS (
+                SELECT FROM pg_proc p
+                CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f',p.proowner))) acl
+                WHERE p.pronamespace='mobile'::regnamespace AND p.proname IN
+                    ('logic_cup_entry','logic_cup_state','logic_cup_questions')
+                    AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
+        """ else "TRUE"
         return connection.prepareStatement("""
             SELECT current_setting('server_version_num')::int >= 170000
                 AND session_user = current_user AND current_user = 'rtiqa_runtime'
@@ -82,6 +99,7 @@ internal object ReleaseSchema {
                 AND mobile.live_session(NULL::uuid) IS FALSE
                 AND ($features)
                 AND ($curriculumFeatures)
+                AND ($tournamentFeatures)
             FROM pg_roles WHERE rolname=current_user
         """.trimIndent()).use { statement ->
             statement.setInt(1, migrations.size)

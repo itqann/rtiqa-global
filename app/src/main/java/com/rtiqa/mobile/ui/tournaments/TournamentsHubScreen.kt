@@ -1,450 +1,204 @@
 package com.rtiqa.mobile.ui.tournaments
 
-import androidx.compose.foundation.clickable
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.rtiqa.core.network.api.NetworkLogicCup
+import kotlinx.coroutines.delay
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TournamentsHubScreen(
     viewModel: TournamentsViewModel,
+    account: String?,
     isArabic: Boolean,
     onBack: () -> Unit,
-    onStartTournament: (TournamentItem) -> Unit,
-    onViewLeaderboard: (TournamentItem) -> Unit
+    onSignIn: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: All, 1: Global, 2: National
-    var selectedTournamentForStages by remember { mutableStateOf<TournamentItem?>(null) }
-    var selectedTournamentForTeam by remember { mutableStateOf<TournamentItem?>(null) }
-    var teamNameInput by remember { mutableStateOf("") }
+    val observed by viewModel.uiState.collectAsState()
+    val state = if (observed.owner == account) observed else TournamentsUiState(busy = true)
+    val cup = state.cup
+    var panel by rememberSaveable(account) { mutableStateOf("hub") }
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val scroll = rememberScrollState()
+    val remaining = state.localDeadline?.minus(now)
+    val isPlaying = panel == "play" && cup?.participantStatus == "IN_PROGRESS" && cup.questions.isNotEmpty()
+
+    LaunchedEffect(account) { viewModel.enter(account) }
+    LaunchedEffect(panel, state.questionIndex) { scroll.scrollTo(0) }
+    LaunchedEffect(state.localDeadline, state.localTransition) {
+        val deadline = state.localDeadline?.takeIf { cup?.participantStatus == "IN_PROGRESS" }
+        val refreshAt = listOfNotNull(deadline, state.localTransition).minOrNull()
+        now = SystemClock.elapsedRealtime()
+        if (refreshAt != null) {
+            while (now < refreshAt) {
+                delay(minOf(1000, refreshAt - now))
+                now = SystemClock.elapsedRealtime()
+            }
+            viewModel.refresh()
+        }
+    }
+    LaunchedEffect(cup?.participantStatus, panel) {
+        if (panel == "play" && cup?.participantStatus == "SUBMITTED") panel = "history"
+    }
+
+    val exit = { if (panel == "hub") onBack() else panel = "hub" }
+    BackHandler(panel != "hub") { exit() }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.EmojiEvents,
-                            contentDescription = null,
-                            tint = Color(0xFFF59E0B)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isArabic) "البطولات والمسابقات التعليمية 🏆" else "Educational Tournaments 🏆",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        )
-                    }
-                },
+                title = { Text(if (isArabic) cup?.titleAr ?: "كأس المنطق" else cup?.titleEn ?: "Logic Cup") },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("tournaments_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = if (isArabic) "رجوع" else "Back"
-                        )
+                    IconButton(onClick = exit) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, if (isArabic) "رجوع" else "Back")
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                }
             )
         }
-    ) { innerPadding ->
+    ) { padding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp)
+            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(scroll).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Scope Filter Row
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = uiState.selectedScope == null,
-                        onClick = { viewModel.setScopeFilter(null) },
-                        label = { Text(if (isArabic) "جميع المستويات" else "All Scopes") },
-                        modifier = Modifier.testTag("filter_all_scopes")
-                    )
-                }
-                items(TournamentScope.entries.toTypedArray()) { scope ->
-                    FilterChip(
-                        selected = uiState.selectedScope == scope,
-                        onClick = { viewModel.setScopeFilter(scope) },
-                        label = { Text(scope.getLabel(isArabic)) },
-                        modifier = Modifier.testTag("filter_scope_${scope.name}")
-                    )
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            state.error?.let { code ->
+                Text(cupMessage(code, isArabic), color = MaterialTheme.colorScheme.error)
+                if (code == "SIGN_IN") {
+                    TextButton(onClick = onSignIn) { Text(if (isArabic) "تسجيل الدخول" else "Sign in") }
                 }
             }
-
-            // Category Filter Row
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = uiState.selectedCategory == null,
-                        onClick = { viewModel.setCategoryFilter(null) },
-                        label = { Text(if (isArabic) "كل المجالات" else "All Disciplines") }
-                    )
-                }
-                items(TournamentCategory.entries.toTypedArray()) { category ->
-                    FilterChip(
-                        selected = uiState.selectedCategory == category,
-                        onClick = { viewModel.setCategoryFilter(category) },
-                        label = { Text(category.getLabel(isArabic)) }
-                    )
-                }
-            }
-
-            if (uiState.isLoading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.testTag("tournaments_loading"))
-                }
-            } else if (uiState.tournaments.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (isArabic) "لا توجد بطولات متاحة حالياً في هذا التصنيف" else "No tournaments found for this filter",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)
-                ) {
-                    items(uiState.tournaments, key = { it.id }) { tournament ->
-                        TournamentCard(
-                            tournament = tournament,
-                            isArabic = isArabic,
-                            onRegister = {
-                                viewModel.registerForTournament(tournament.id) {}
-                            },
-                            onStart = {
-                                viewModel.selectTournament(tournament)
-                                onStartTournament(tournament)
-                            },
-                            onLeaderboard = {
-                                viewModel.selectTournament(tournament)
-                                onViewLeaderboard(tournament)
-                            },
-                            onViewStages = {
-                                viewModel.loadStages(tournament.id)
-                                selectedTournamentForStages = tournament
-                            },
-                            onRegisterTeam = {
-                                selectedTournamentForTeam = tournament
-                                teamNameInput = ""
-                            }
-                        )
+            when {
+                isPlaying -> TournamentPlayScreen(
+                    state, remaining ?: 0, isArabic, viewModel::selectAnswer, viewModel::selectQuestion,
+                    viewModel::submit
+                )
+                cup == null -> Unit
+                cup.status == "UNAVAILABLE" -> Text(if (isArabic) "لم يُعلن موعد كأس المنطق بعد." else "The Logic Cup dates have yet to be announced.")
+                panel == "leaderboard" -> TournamentLeaderboardScreen(cup.leaderboard, isArabic)
+                panel == "history" -> ParticipationHistory(cup, isArabic)
+                else -> {
+                    Text(if (isArabic) cup.descriptionAr else cup.descriptionEn, style = MaterialTheme.typography.titleLarge)
+                    Text(if (isArabic) "${cup.totalQuestions} أسئلة · ${cup.durationMinutes} دقيقة · مشاركة فردية"
+                        else "${cup.totalQuestions} questions · ${cup.durationMinutes} minutes · Individual")
+                    cup.startsAt?.let {
+                        Text(if (isArabic) "البداية ${cupDate(it, true)}" else "Starts ${cupDate(it, false)}")
                     }
-                }
-            }
-        }
-
-        if (selectedTournamentForStages != null) {
-            val tourn = selectedTournamentForStages!!
-            AlertDialog(
-                onDismissRequest = { selectedTournamentForStages = null },
-                title = { Text(if (isArabic) "مراحل البطولة ومسار التأهيل 🏆" else "Tournament Stages & Brackets 🏆") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = if (isArabic) "البطولة: ${tourn.title(true)}" else "Tournament: ${tourn.title(false)}",
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        if (uiState.stages.isEmpty()) {
-                            CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
-                        } else {
-                            uiState.stages.forEach { stage ->
-                                Card(
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (stage.isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(stage.label(isArabic), fontWeight = FontWeight.Bold)
-                                        Text(
-                                            text = if (isArabic) "درجة العبور: ${stage.passingScore} | الحد الأقصى للمتأهلين: ${stage.maxQualifiers}" else "Passing: ${stage.passingScore} | Max Qualifiers: ${stage.maxQualifiers}",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
+                    cup.endsAt?.let {
+                        Text(if (isArabic) "النهاية ${cupDate(it, true)}" else "Ends ${cupDate(it, false)}")
+                    }
+                    Text(if (isArabic) "تُنشر النتائج بعد الإغلاق. يتشارك أصحاب النقاط المتساوية المركز والميدالية. يظهر المشاركون بأرقام مجهولة."
+                        else "Results appear after closing. Equal scores share a rank and medal. Participants appear under anonymous numbers.")
+                    when {
+                        cup.status == "COMPLETED" -> Button(onClick = { panel = "leaderboard" }, modifier = Modifier.testTag("logic_cup_leaderboard")) {
+                            Text(if (isArabic) "الترتيب العالمي" else "Global leaderboard")
+                        }
+                        cup.participantStatus == "SUBMITTED" -> Text(if (isArabic) "استلمنا إجاباتك." else "We received your answers.")
+                        cup.eligibility == "SIGN_IN" -> Button(onClick = onSignIn) {
+                            Text(if (isArabic) "سجّل الدخول للمشاركة" else "Sign in to compete")
+                        }
+                        cup.eligibility == "CONSENT_REQUIRED" -> Text(cupMessage(cup.eligibility, isArabic))
+                        cup.participantStatus == "EXPIRED" -> Text(cupMessage("EXPIRED", isArabic))
+                        cup.participantStatus == "IN_PROGRESS" -> Button(
+                            onClick = { panel = "play"; viewModel.refresh() },
+                            enabled = !state.busy,
+                            modifier = Modifier.testTag("logic_cup_resume")
+                        ) { Text(if (isArabic) "استئناف المحاولة" else "Resume attempt") }
+                        cup.status == "FINISHING" -> Text(cupMessage("CLOSED", isArabic))
+                        cup.participantStatus == "REGISTERED" && cup.status == "ACTIVE" -> {
+                            var confirm by rememberSaveable { mutableStateOf(false) }
+                            Button(onClick = { confirm = true }, enabled = !state.busy, modifier = Modifier.testTag("logic_cup_start")) {
+                                Text(if (isArabic) "ابدأ التحدي" else "Start challenge")
+                            }
+                            if (confirm) AlertDialog(
+                                onDismissRequest = { confirm = false },
+                                title = { Text(if (isArabic) "بدء المحاولة" else "Start your attempt") },
+                                text = {
+                                    Text(if (isArabic) "لديك محاولة واحدة. يبدأ المؤقت عند التأكيد ويستمر عند انقطاع الاتصال. أرسل إجاباتك قبل انتهاء الوقت."
+                                        else "You have one attempt. The timer starts on confirmation and keeps running if you go offline. Submit before time runs out.")
+                                },
+                                confirmButton = {
+                                    Button(onClick = { confirm = false; panel = "play"; viewModel.start() },
+                                        modifier = Modifier.testTag("logic_cup_confirm_start")) {
+                                        Text(if (isArabic) "ابدأ الآن" else "Start now")
                                     }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { confirm = false }) { Text(if (isArabic) "إلغاء" else "Cancel") }
                                 }
-                            }
+                            )
                         }
+                        cup.participantStatus == "REGISTERED" -> Text(if (isArabic) "تم التسجيل. عُد عند بدء البطولة." else "You're registered. Come back when the cup starts.")
+                        cup.participantStatus == null -> Button(
+                            onClick = viewModel::register, enabled = !state.busy,
+                            modifier = Modifier.testTag("logic_cup_register")
+                        ) { Text(if (isArabic) "التسجيل الفردي" else "Register individually") }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { selectedTournamentForStages = null }) {
-                        Text(if (isArabic) "إغلاق" else "Close")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        val t = selectedTournamentForStages
-                        selectedTournamentForStages = null
-                        if (t != null) {
-                            selectedTournamentForTeam = t
-                            teamNameInput = ""
-                        }
-                    }) {
-                        Text(if (isArabic) "تسجيل فريق جماعي" else "Register Team")
-                    }
+                    if (account != null) OutlinedButton(
+                        onClick = { panel = "history" },
+                        modifier = Modifier.testTag("logic_cup_history")
+                    ) { Text(if (isArabic) "سجل مشاركاتي" else "My participation") }
                 }
-            )
-        }
-
-        if (selectedTournamentForTeam != null) {
-            val tourn = selectedTournamentForTeam!!
-            AlertDialog(
-                onDismissRequest = { selectedTournamentForTeam = null },
-                title = { Text(if (isArabic) "تسجيل فريق جماعي جديد 👥" else "Register New Team 👥") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (isArabic) "أدخل اسم الفريق المشارك في البطولة:" else "Enter team name for the tournament:")
-                        OutlinedTextField(
-                            value = teamNameInput,
-                            onValueChange = { teamNameInput = it },
-                            label = { Text(if (isArabic) "اسم الفريق" else "Team Name") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            if (teamNameInput.isNotBlank()) {
-                                viewModel.registerTeam(tourn.id, teamNameInput) {
-                                    selectedTournamentForTeam = null
-                                }
-                            }
-                        }
-                    ) {
-                        Text(if (isArabic) "تأكيد التسجيل" else "Confirm Registration")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { selectedTournamentForTeam = null }) {
-                        Text(if (isArabic) "إلغاء" else "Cancel")
-                    }
+            }
+            if ((!isPlaying || state.pendingSubmission || (remaining ?: 0) <= 0) && !state.busy) {
+                TextButton(onClick = viewModel::refresh, modifier = Modifier.testTag("logic_cup_refresh")) {
+                    Text(if (isArabic) "تحديث" else "Refresh")
                 }
-            )
+            }
         }
     }
 }
-
 
 @Composable
-fun TournamentCard(
-    tournament: TournamentItem,
-    isArabic: Boolean,
-    onRegister: () -> Unit,
-    onStart: () -> Unit,
-    onLeaderboard: () -> Unit,
-    onViewStages: () -> Unit,
-    onRegisterTeam: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("tournament_item_${tournament.slug}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            // Header Row: Scope & Status Badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AssistChip(
-                    onClick = {},
-                    label = { Text(tournament.scope.getLabel(isArabic), fontSize = 12.sp) }
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(
-                        onClick = onViewStages,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp)
-                    ) {
-                        Text(if (isArabic) "المراحل والفرق" else "Stages & Teams", fontSize = 10.sp)
-                    }
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(tournament.status.getLabel(isArabic), fontSize = 12.sp) },
-                        colors = AssistChipDefaults.assistChipColors(
-                            labelColor = if (tournament.status == TournamentStatus.ACTIVE) Color(0xFF10B981) else MaterialTheme.colorScheme.primary
-                        )
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Title & Description
-            Text(
-                text = tournament.title(isArabic),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = tournament.description(isArabic),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Stats Row: Duration, Questions, Rewards
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Timer,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "${tournament.durationMinutes} ${if (isArabic) "دقيقة" else "min"}",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Star,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = Color(0xFFF59E0B)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "+${tournament.rewardXp} XP",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFF59E0B)
-                    )
-                }
-
-                Text(
-                    text = "${tournament.totalQuestions} ${if (isArabic) "أسئلة" else "questions"}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Actions Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onLeaderboard,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("leaderboard_btn_${tournament.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.EmojiEvents,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (isArabic) "لوحة الشرف" else "Leaderboard", fontSize = 13.sp)
-                }
-
-                if (tournament.userStatus == "SUBMITTED") {
-                    FilledTonalButton(
-                        onClick = onLeaderboard,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (isArabic) "مكتملة (${tournament.userScore ?: 100} نقطة)" else "Completed", fontSize = 13.sp)
-                    }
-                } else if (!tournament.isRegistered && tournament.status == TournamentStatus.UPCOMING) {
-                    Button(
-                        onClick = onRegister,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("register_btn_${tournament.id}")
-                    ) {
-                        Text(if (isArabic) "تسجيل في البطولة" else "Register", fontSize = 13.sp)
-                    }
-                } else {
-                    Button(
-                        onClick = onStart,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("start_btn_${tournament.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isArabic) "بدء المنافسة" else "Start Match", fontSize = 13.sp)
-                    }
-                }
+private fun ParticipationHistory(cup: NetworkLogicCup, isArabic: Boolean) {
+    Text(if (isArabic) "سجل مشاركاتي" else "My participation", style = MaterialTheme.typography.headlineSmall)
+    Text(when (cup.participantStatus) {
+        "REGISTERED" -> if (isArabic) "مسجّل" else "Registered"
+        "IN_PROGRESS" -> if (isArabic) "محاولة جارية" else "Attempt in progress"
+        "EXPIRED" -> cupMessage("EXPIRED", isArabic)
+        "SUBMITTED" -> if (isArabic) "تم تسليم الإجابات" else "Answers submitted"
+        else -> if (isArabic) "لا توجد مشاركة مسجّلة." else "No participation recorded."
+    })
+    cup.submittedAt?.let { Text(cupDate(it, isArabic)) }
+    if (cup.participantStatus == "SUBMITTED") {
+        if (cup.score == null) {
+            Text(if (isArabic) "تظهر نتيجتك بعد انتهاء البطولة." else "Your result appears when the cup closes.")
+        } else {
+            Text(if (isArabic) "النتيجة ${cup.score} نقطة" else "Score ${cup.score} points", modifier = Modifier.testTag("logic_cup_score"))
+            Text(if (isArabic) "الإجابات الصحيحة ${cup.correctCount} من ${cup.totalQuestions}"
+                else "Correct answers ${cup.correctCount} of ${cup.totalQuestions}")
+            cup.rank?.let { rank ->
+                Text(if (isArabic) "المركز العالمي ${rank}" else "Global rank ${rank}")
+                cupMedal(rank, isArabic)?.let { Text(it, modifier = Modifier.testTag("logic_cup_medal")) }
             }
         }
     }
 }
 
+private fun cupDate(epoch: Long, isArabic: Boolean): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.forLanguageTag(if (isArabic) "ar" else "en"))
+        .format(Date(epoch))
+
+private fun cupMessage(code: String, isArabic: Boolean): String = when (code) {
+    "SIGN_IN" -> if (isArabic) "سجّل الدخول لمتابعة المشاركة." else "Sign in to continue."
+    "CONSENT_REQUIRED" -> if (isArabic) "المشاركة تتطلب تحققًا ساريًا من الأهلية أو موافقة ولي الأمر."
+        else "Participation requires valid adult verification or guardian consent."
+    "CLOSED" -> if (isArabic) "أُغلق التسجيل وبدء المحاولات." else "Registration and new attempts are closed."
+    "EXPIRED" -> if (isArabic) "انتهى وقت المحاولة ولم تُسلَّم الإجابات." else "Your time ran out before a submission was received."
+    "NOT_STARTED" -> if (isArabic) "لا توجد محاولة جارية الآن." else "There is no active attempt right now."
+    "INVALID" -> if (isArabic) "تعذّر قبول الإجابات. حدّث المحاولة وأعد التحقق منها." else "The answers could not be accepted. Refresh and check them."
+    else -> if (isArabic) "تعذّر الاتصال بكأس المنطق. حاول مجددًا." else "Could not reach the Logic Cup. Try again."
+}

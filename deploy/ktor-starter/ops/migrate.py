@@ -6,7 +6,7 @@ from pathlib import Path
 base = Path(__file__).resolve().parents[1] / 'src/main/resources/db/migration'
 # No environment or CLI switch can select an unapproved migration.
 release = (base.parent / "release.txt").read_text(encoding="utf-8").splitlines()
-if len(release) not in (14, 15, 16, 17, 18):
+if len(release) not in (14, 15, 16, 17, 18, 19):
     raise SystemExit("Unsupported release manifest")
 files = []
 for n, name in enumerate(release, 1):

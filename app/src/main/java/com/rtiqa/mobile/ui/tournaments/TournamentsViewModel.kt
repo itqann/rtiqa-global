@@ -1,331 +1,168 @@
 package com.rtiqa.mobile.ui.tournaments
 
+import android.os.Bundle
+import android.os.SystemClock
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rtiqa.core.network.RetrofitNetworkClient
-import com.rtiqa.core.network.api.NetworkTournamentCertificateDto
-import com.rtiqa.core.network.api.NetworkTournamentSubmitRequestDto
-import com.rtiqa.core.network.api.NetworkTournamentSubmitResponseDto
-import com.rtiqa.core.network.api.RtiqaApiService
+import com.rtiqa.core.network.api.NetworkLogicCup
+import com.rtiqa.core.network.api.NetworkLogicCupAction
+import com.rtiqa.core.network.api.LogicCupApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import retrofit2.Response
 
 data class TournamentsUiState(
-    val isLoading: Boolean = false,
-    val selectedScope: TournamentScope? = null,
-    val selectedCategory: TournamentCategory? = null,
-    val tournaments: List<TournamentItem> = emptyList(),
-    val activeTournament: TournamentItem? = null,
-    val questions: List<TournamentQuestion> = emptyList(),
-    val currentQuestionIndex: Int = 0,
-    val selectedAnswers: Map<String, Int> = emptyMap(),
-    val timeRemainingSeconds: Int = 900,
-    val isSubmitting: Boolean = false,
-    val submissionResult: NetworkTournamentSubmitResponseDto? = null,
-    val leaderboard: List<LeaderboardItem> = emptyList(),
-    val activeCertificate: NetworkTournamentCertificateDto? = null,
-    val stages: List<TournamentStageItem> = emptyList(),
-    val errorMessage: String? = null
+    val owner: String? = null,
+    val cup: NetworkLogicCup? = null,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val answers: Map<String, Int> = emptyMap(),
+    val questionIndex: Int = 0,
+    val localDeadline: Long? = null,
+    val localTransition: Long? = null,
+    val pendingSubmission: Boolean = false
 )
 
 class TournamentsViewModel(
-    private val apiService: RtiqaApiService? = RetrofitNetworkClient.activeApiService
+    private val saved: SavedStateHandle,
+    private val api: LogicCupApi? = RetrofitNetworkClient.activeLogicCupApi,
+    private val elapsed: () -> Long = SystemClock::elapsedRealtime
 ) : ViewModel() {
+    // Navigation's default factory supplies this constructor and restores its SavedStateHandle.
+    constructor(saved: SavedStateHandle) : this(saved, RetrofitNetworkClient.activeLogicCupApi)
 
-    private val _uiState = MutableStateFlow(TournamentsUiState())
-    val uiState: StateFlow<TournamentsUiState> = _uiState.asStateFlow()
+    private var owner: String? = null
+    private var entered = false
+    private val state = MutableStateFlow(TournamentsUiState())
+    val uiState = state.asStateFlow()
 
-    init {
-        loadTournaments()
-    }
-
-    fun loadTournaments() {
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-        viewModelScope.launch {
-            try {
-                val service = apiService
-                if (service != null) {
-                    val response = service.getTournaments(
-                        scope = _uiState.value.selectedScope?.name,
-                        category = _uiState.value.selectedCategory?.name
-                    )
-                    if (response.isSuccessful && response.body() != null) {
-                        val items = response.body()!!.map { dto ->
-                            TournamentItem(
-                                id = dto.id,
-                                slug = dto.slug,
-                                titleAr = dto.titleAr,
-                                titleEn = dto.titleEn,
-                                descriptionAr = dto.descriptionAr,
-                                descriptionEn = dto.descriptionEn,
-                                scope = try { TournamentScope.valueOf(dto.scope) } catch (e: Exception) { TournamentScope.GLOBAL },
-                                category = try { TournamentCategory.valueOf(dto.category) } catch (e: Exception) { TournamentCategory.MATH },
-                                status = try { TournamentStatus.valueOf(dto.status) } catch (e: Exception) { TournamentStatus.ACTIVE },
-                                durationMinutes = dto.durationMinutes,
-                                totalQuestions = dto.totalQuestions,
-                                rewardXp = dto.rewardXp,
-                                rewardCoins = dto.rewardCoins,
-                                badgeId = dto.badgeId,
-                                isRegistered = dto.isRegistered,
-                                userStatus = dto.userStatus,
-                                userScore = dto.userScore,
-                                userRank = dto.userRank
-                            )
-                        }
-                        _uiState.update { it.copy(tournaments = items, isLoading = false) }
-                        return@launch
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Network errors and rejected operations share the same non-success state.
-            }
-            _uiState.update { it.copy(tournaments = emptyList(), isLoading = false, errorMessage = "REQUEST_FAILED") }
+    fun enter(account: String?) {
+        if (entered && owner == account) {
+            refresh()
+            return
         }
+        requestJob?.cancel()
+        entered = true
+        owner = account
+        if (saved.get<String>("owner") != account) clearDraft()
+        saved["owner"] = account
+        state.value = TournamentsUiState(owner = account)
+        refresh()
     }
 
-    fun setScopeFilter(scope: TournamentScope?) {
-        _uiState.update { it.copy(selectedScope = scope) }
-        loadTournaments()
+    fun refresh() = runRequest { load(it) }
+
+    fun register() = action { registerForLogicCup() }
+
+    fun start() = action { startLogicCup() }
+
+    fun selectAnswer(questionId: String, optionIndex: Int) {
+        val current = state.value
+        if (current.busy || current.pendingSubmission || (current.localDeadline ?: 0) <= elapsed()) return
+        val answers = current.answers + (questionId to optionIndex)
+        saved["answers"] = Bundle().apply { answers.forEach { (id, option) -> putInt(id, option) } }
+        state.update { it.copy(answers = answers) }
     }
 
-    fun setCategoryFilter(category: TournamentCategory?) {
-        _uiState.update { it.copy(selectedCategory = category) }
-        loadTournaments()
+    fun selectQuestion(index: Int) {
+        if (index !in state.value.cup?.questions.orEmpty().indices) return
+        saved["questionIndex"] = index
+        state.update { it.copy(questionIndex = index) }
     }
 
-    fun selectTournament(tournament: TournamentItem) {
-        _uiState.update {
+    fun submit() {
+        val current = state.value
+        if (current.busy || current.answers.isEmpty()) return
+        saved["pending"] = true
+        state.update { it.copy(pendingSubmission = true) }
+        action { submitLogicCup(current.answers) }
+    }
+
+    private fun action(request: suspend LogicCupApi.() -> Response<NetworkLogicCupAction>) =
+        runRequest { service ->
+            val response = service.request()
+            currentCoroutineContext().ensureActive()
+            val result = response.requiredBody().status
+            if (result != "OK") {
+                saved["pending"] = false
+                state.update { it.copy(pendingSubmission = false) }
+            }
+            load(service)
+            if (result != "OK") state.update { it.copy(error = result) }
+        }
+
+    private suspend fun load(service: LogicCupApi) {
+        val cup = service.getLogicCup().requiredBody()
+        currentCoroutineContext().ensureActive()
+        val active = cup.participantStatus == "IN_PROGRESS" && cup.eligibility == "OK"
+        val attempt = cup.id?.let { id -> cup.startedAt?.let { "$id:$it" } }
+        if (!active || saved.get<String>("attempt") != attempt) clearDraft()
+        if (active) saved["attempt"] = attempt
+
+        val receivedAt = elapsed()
+        val serverTime = cup.serverTime
+        fun localTime(serverTimestamp: Long?): Long? =
+            if (serverTimestamp == null || serverTime == null) null
+            else receivedAt + (serverTimestamp - serverTime).coerceAtLeast(0)
+
+        val answers = saved.get<Bundle>("answers")
+        val phaseChange = when (cup.status) {
+            "UPCOMING" -> cup.startsAt
+            "ACTIVE" -> cup.endsAt?.minus(cup.durationMinutes * 60_000L)?.plus(1)
+            "FINISHING" -> cup.endsAt
+            else -> null
+        }
+        state.update {
             it.copy(
-                activeTournament = tournament,
-                timeRemainingSeconds = tournament.durationMinutes * 60,
-                selectedAnswers = emptyMap(),
-                currentQuestionIndex = 0,
-                submissionResult = null
+                cup = cup,
+                answers = answers?.let { draft -> draft.keySet().associateWith(draft::getInt) }.orEmpty(),
+                questionIndex = saved.get<Int>("questionIndex") ?: 0,
+                localDeadline = localTime(cup.deadline),
+                localTransition = localTime(phaseChange),
+                pendingSubmission = saved.get<Boolean>("pending") == true
             )
         }
-        loadQuestions(tournament.id)
     }
 
-    fun loadQuestions(tournamentId: String) {
-        viewModelScope.launch {
+    private fun clearDraft() {
+        saved.remove<String>("attempt")
+        saved.remove<Bundle>("answers")
+        saved.remove<Int>("questionIndex")
+        saved.remove<Boolean>("pending")
+    }
+
+    private var requestGeneration = 0
+    private var requestJob: Job? = null
+
+    private fun runRequest(block: suspend (LogicCupApi) -> Unit) {
+        if (state.value.busy) return
+        val generation = ++requestGeneration
+        state.update { it.copy(busy = true, error = null) }
+        requestJob = viewModelScope.launch {
             try {
-                val service = apiService
-                if (service != null) {
-                    val response = service.getTournamentQuestions(tournamentId)
-                    if (response.isSuccessful && response.body() != null) {
-                        val qs = response.body()!!.map {
-                            TournamentQuestion(
-                                id = it.id,
-                                tournamentId = it.tournamentId,
-                                questionIndex = it.questionIndex,
-                                promptAr = it.promptAr,
-                                promptEn = it.promptEn,
-                                optionsAr = it.optionsAr,
-                                optionsEn = it.optionsEn,
-                                points = it.points
-                            )
-                        }
-                        _uiState.update { it.copy(questions = qs) }
-                        return@launch
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+                block(checkNotNull(api))
+            } catch (e: CancellationException) {
                 throw e
+            } catch (e: CupRequestException) {
+                if (generation == requestGeneration) state.update { it.copy(error = e.code) }
             } catch (_: Exception) {
-                // Network errors and rejected operations share the same non-success state.
-            }
-            _uiState.update { it.copy(questions = emptyList(), errorMessage = "REQUEST_FAILED") }
-        }
-    }
-
-    fun registerForTournament(tournamentId: String, onRegistered: () -> Unit) {
-        viewModelScope.launch {
-            try {
-                val service = apiService
-                if (service != null) {
-                    val response = service.registerForTournament(tournamentId)
-                    if (response.isSuccessful && response.body()?.success == true) {
-                        onRegistered()
-                        loadTournaments()
-                        return@launch
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Network errors and rejected operations share the same non-success state.
-            }
-            _uiState.update { it.copy(isSubmitting = false, errorMessage = "REQUEST_FAILED") }
-        }
-    }
-
-    fun selectOption(questionId: String, optionIndex: Int) {
-        _uiState.update { current ->
-            current.copy(selectedAnswers = current.selectedAnswers + (questionId to optionIndex))
-        }
-    }
-
-    fun nextQuestion() {
-        _uiState.update {
-            val next = (it.currentQuestionIndex + 1).coerceAtMost(it.questions.size - 1)
-            it.copy(currentQuestionIndex = next)
-        }
-    }
-
-    fun prevQuestion() {
-        _uiState.update {
-            val prev = (it.currentQuestionIndex - 1).coerceAtLeast(0)
-            it.copy(currentQuestionIndex = prev)
-        }
-    }
-
-    fun submitTournament(
-        timeTakenSeconds: Int,
-        onSubmitted: (Int, Int, String?) -> Unit
-    ) {
-        val tournId = _uiState.value.activeTournament?.id ?: return
-        _uiState.update { it.copy(isSubmitting = true) }
-
-        viewModelScope.launch {
-            try {
-                val service = apiService
-                if (service != null) {
-                    val req = NetworkTournamentSubmitRequestDto(
-                        answers = _uiState.value.selectedAnswers,
-                        timeTakenSeconds = timeTakenSeconds
-                    )
-                    val response = service.submitTournamentAnswers(tournId, req)
-                    if (response.isSuccessful && response.body() != null) {
-                        val body = response.body()!!
-                        if (!body.success) {
-                            _uiState.update { it.copy(isSubmitting = false, errorMessage = "REQUEST_FAILED") }
-                            return@launch
-                        }
-                        _uiState.update {
-                            it.copy(isSubmitting = false, submissionResult = body)
-                        }
-                        onSubmitted(body.xpEarned, body.coinsEarned, body.certificateId)
-                        loadLeaderboard(tournId)
-                        return@launch
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Network errors and rejected operations share the same non-success state.
-            }
-            _uiState.update { it.copy(isSubmitting = false, submissionResult = null, errorMessage = "REQUEST_FAILED") }
-        }
-    }
-
-    fun loadLeaderboard(tournamentId: String) {
-        viewModelScope.launch {
-            try {
-                val service = apiService
-                if (service != null) {
-                    val response = service.getTournamentLeaderboard(tournamentId)
-                    if (response.isSuccessful && response.body() != null) {
-                        val entries = response.body()!!.entries.map {
-                            LeaderboardItem(
-                                rank = it.rank,
-                                displayName = it.displayName,
-                                isChildMasked = it.isChildMasked,
-                                score = it.score,
-                                timeTakenSeconds = it.timeTakenSeconds,
-                                badgeId = it.badgeId,
-                                isCurrentUser = it.isCurrentUser
-                            )
-                        }
-                        _uiState.update { it.copy(leaderboard = entries) }
-                        return@launch
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Network errors and rejected operations share the same non-success state.
-            }
-            _uiState.update { it.copy(leaderboard = emptyList(), errorMessage = "REQUEST_FAILED") }
-        }
-    }
-
-    fun loadCertificate(tournamentId: String) {
-        viewModelScope.launch {
-            try {
-                val service = apiService
-                if (service != null) {
-                    val response = service.getTournamentCertificate(tournamentId)
-                    if (response.isSuccessful && response.body() != null) {
-                        _uiState.update { it.copy(activeCertificate = response.body()) }
-                    }
-                }
-            } catch (e: Exception) {
-                // Fallback
+                if (generation == requestGeneration) state.update { it.copy(error = "TRY_AGAIN") }
+            } finally {
+                if (generation == requestGeneration) state.update { it.copy(busy = false) }
             }
         }
     }
 
-    fun dismissCertificate() {
-        _uiState.update { it.copy(activeCertificate = null) }
-    }
+    private fun <T> Response<T>.requiredBody(): T = body()?.takeIf { isSuccessful }
+        ?: throw CupRequestException(if (code() == 401) "SIGN_IN" else "TRY_AGAIN")
 
-    fun loadStages(tournamentId: String) {
-        viewModelScope.launch {
-            try {
-                val service = apiService
-                if (service != null) {
-                    val res = service.getTournamentStages(tournamentId)
-                    if (res.isSuccessful && res.body() != null) {
-                        val items = res.body()!!.map {
-                            TournamentStageItem(
-                                id = it.id,
-                                tournamentId = it.tournamentId,
-                                stageName = it.stageName,
-                                stageIndex = it.stageIndex,
-                                startTime = it.startTime,
-                                endTime = it.endTime,
-                                passingScore = it.passingScore,
-                                maxQualifiers = it.maxQualifiers,
-                                isCurrent = it.isCurrent
-                            )
-                        }
-                        _uiState.update { state -> state.copy(stages = items) }
-                        return@launch
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Network errors and rejected operations share the same non-success state.
-            }
-            _uiState.update { it.copy(stages = emptyList(), errorMessage = "REQUEST_FAILED") }
-        }
-    }
-
-    fun registerTeam(tournamentId: String, teamName: String, onRegistered: () -> Unit) {
-        viewModelScope.launch {
-            try {
-                val service = apiService
-                if (service != null) {
-                    val req = com.rtiqa.core.network.api.NetworkTeamRegistrationRequestDto(teamName = teamName)
-                    val res = service.registerTeam(tournamentId, req)
-                    if (res.isSuccessful && res.body()?.success == true) {
-                        onRegistered()
-                        loadTournaments()
-                        return@launch
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Network errors and rejected operations share the same non-success state.
-            }
-            _uiState.update { it.copy(isSubmitting = false, errorMessage = "REQUEST_FAILED") }
-        }
-    }
+    private class CupRequestException(val code: String) : Exception()
 }

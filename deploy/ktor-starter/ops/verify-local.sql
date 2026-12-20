@@ -5,7 +5,7 @@ SET LOCAL app.release = :'release';
 SET LOCAL search_path=mobile,pg_catalog,pg_temp;
 DO $$
 BEGIN
- IF current_database() <> 'foundation' OR EXISTS (SELECT FROM tournaments)
+ IF current_database() <> 'foundation' OR EXISTS (SELECT FROM tournaments WHERE slug <> 'logic-cup' OR status <> 'DRAFT')
     OR EXISTS (SELECT FROM profiles) OR (SELECT array_agg(version ORDER BY version) FROM schema_history) IS DISTINCT FROM
        ARRAY(SELECT generate_series(1, current_setting('app.release')::integer))
  THEN RAISE EXCEPTION 'Expected clean local fixture'; END IF;
@@ -76,8 +76,15 @@ BEGIN
  OR EXISTS(SELECT FROM roster_names) OR EXISTS(SELECT FROM class_students) OR (SELECT title FROM localized_courses) IS DISTINCT FROM 'Cours'
  OR (SELECT count(*) FROM localized_lessons)<>1 OR member_role() IS DISTINCT FROM 'STUDENT'
  OR (SELECT skill_name_en FROM localized_skills_mastery) IS DISTINCT FROM 'Addition'
- OR EXISTS(SELECT FROM localized_tournament_questions) OR EXISTS(SELECT FROM localized_tournaments) OR EXISTS(SELECT FROM localized_learning_paths)
+ OR EXISTS(SELECT FROM localized_tournaments) OR EXISTS(SELECT FROM localized_learning_paths)
  THEN RAISE EXCEPTION 'Student visibility or localization incorrect'; END IF;
+ IF current_setting('app.release')::int < 19 THEN
+  IF EXISTS(SELECT FROM localized_tournament_questions) THEN RAISE EXCEPTION 'Unexpected questions'; END IF;
+ ELSE
+  IF has_any_column_privilege('mobile.tournament_questions','SELECT')
+      OR logic_cup_state()->>'status' IS DISTINCT FROM 'UNAVAILABLE'
+  THEN RAISE EXCEPTION 'Logic Cup draft or question bank leaked'; END IF;
+ END IF;
  INSERT INTO progress_records(user_id,lesson_id,completed,fraction) VALUES(actor(),tenant(),false,0.4);
  UPDATE progress_records SET completed=true,fraction=1 WHERE user_id=actor();
  IF NOT EXISTS(SELECT FROM progress_records WHERE completed AND fraction=1 AND score=0)

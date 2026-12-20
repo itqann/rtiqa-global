@@ -100,7 +100,21 @@ class CourseCurriculumRobolectricTest {
     ) { _, method, args ->
         when (method.name) {
             "tutorAvailability" -> Response.success(availability)
-            "generateAiGuidance" -> handler(args!![0] as NetworkAiGenerateRequest, args[1] as TutorSession)
+            "generateAiGuidance" -> {
+                val arguments = checkNotNull(args)
+                try {
+                    handler(arguments[0] as NetworkAiGenerateRequest, arguments[1] as TutorSession)
+                } catch (failure: IOException) {
+                    // Retrofit suspend calls deliver network failures to the continuation.
+                    // Throwing a checked IOException directly from a Java Proxy instead
+                    // wraps it in UndeclaredThrowableException and misclassifies the failure.
+                    @Suppress("UNCHECKED_CAST")
+                    val continuation = arguments.last() as
+                        kotlin.coroutines.Continuation<Response<NetworkAiGenerateResponse>>
+                    continuation.resumeWith(Result.failure(failure))
+                    kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+                }
+            }
             else -> throw UnsupportedOperationException("Unexpected API call: ${method.name}")
         }
     } as RtiqaApiService
@@ -392,7 +406,7 @@ class CourseCurriculumRobolectricTest {
         suspend fun exercise(api: RtiqaApiService) =
             fetchTutorExercise(request, { api }, { true }, { true })
         val result = exercise(liveApi)
-        assertTrue(result.cloud)
+        assertTrue("Approved school exercise should be available; issue=${result.issue}", result.cloud)
         assertNotNull(result.reply)
         assertEquals("fraction", result.reply!!.practice!!.expected)
         val sent = checkNotNull(captured)
@@ -413,12 +427,15 @@ class CourseCurriculumRobolectricTest {
             val denied = exercise(fakeApiService { _, _ ->
                 Response.error(status, "{}".toResponseBody(jsonType))
             })
-            assertEquals(reason, denied.issue)
+            assertEquals("HTTP $status must map to the correct tutor issue", reason, denied.issue)
             assertFalse(denied.cloud)
             assertEquals(null, denied.reply)
         }
         val offline = exercise(fakeApiService { _, _ -> throw IOException("No network") })
-        assertEquals(TutorIssue.OFFLINE, offline.issue)
+        assertEquals("A suspend transport IOException must be classified as offline",
+            TutorIssue.OFFLINE, offline.issue)
+        assertFalse(offline.cloud)
+        assertEquals(null, offline.reply)
         val olderServer = exercise(fakeApiService(TutorAvailability(true, false)) { _, _ ->
             throw AssertionError("Unapproved provider must not receive a lesson")
         })

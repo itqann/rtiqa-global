@@ -76,7 +76,7 @@ internal fun GardenScreen(owner: String, store: GardenProgressStore, isArabic: B
     if (ready == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     } else {
-        GardenContent(ready, isArabic, { store.collectFlower(owner, it) }, onBack)
+        GardenContent(ready, isArabic, { store.collectFlower(owner, it) }, onBack, { store.finishMission(owner, it) })
     }
 }
 
@@ -97,16 +97,19 @@ internal fun GardenContent(
     progress: GardenProgress,
     isArabic: Boolean,
     onLearned: (GardenRound) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onMission: (Mission) -> Unit = {}
 ) {
     val text = gardenResources(isArabic)
     var round by rememberSaveable(stateSaver = roundSaver) { mutableStateOf<GardenRound?>(null) }
     var drawing by rememberSaveable { mutableStateOf(false) }
     var finished by rememberSaveable { mutableStateOf(false) }
     var eastern by rememberSaveable { mutableStateOf(isArabic) }
+    var adventure by rememberSaveable { mutableStateOf(false) }
     val current = round
     val back: () -> Unit = {
         when {
+            adventure -> adventure = false
             drawing -> drawing = false
             round != null -> {
                 finished = false
@@ -115,7 +118,7 @@ internal fun GardenContent(
             else -> onBack()
         }
     }
-    BackHandler(enabled = drawing || current != null, onBack = back)
+    BackHandler(enabled = adventure || drawing || current != null, onBack = back)
     CompositionLocalProvider(LocalGardenText provides text) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -135,7 +138,7 @@ internal fun GardenContent(
                     }
                 }
             }
-            key(current?.seed, current?.position, drawing, finished) {
+            key(adventure, current?.seed, current?.position, drawing, finished) {
                 Column(
                     Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                         .padding(vertical = 10.dp),
@@ -146,9 +149,13 @@ internal fun GardenContent(
                         Text(text.getString(R.string.garden_save_error), color = MaterialTheme.colorScheme.error)
                     }
                     when {
+                        adventure -> JourneyMap(isArabic, progress.learned, onMission)
                         drawing -> SketchPad(current, eastern)
-                        current == null -> GardenMenu(progress, isArabic, onDraw = { drawing = true }) {
-                            round = GardenRound.start(it, progress.learned)
+                        current == null -> {
+                            JourneyEntry(isArabic) { adventure = true }
+                            GardenMenu(progress, isArabic, onDraw = { drawing = true }) {
+                                round = GardenRound.start(it, progress.learned)
+                            }
                         }
                         finished -> {
                             FlowerBed(current.flowers, current.order.size,

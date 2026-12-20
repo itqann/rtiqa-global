@@ -84,7 +84,7 @@ private class GardenVoice(private val context: Context, private val language: St
 }
 
 @Composable
-internal fun ListenButton(phrase: String, arabic: Boolean) {
+internal fun ListenButton(phrase: String, arabic: Boolean, tag: String = "garden_listen", label: String? = null) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val player = remember(context, arabic) { GardenVoice(context, if (arabic) "ar" else "en") }
@@ -98,10 +98,10 @@ internal fun ListenButton(phrase: String, arabic: Boolean) {
         }
     }
     TextButton(onClick = { player.read(phrase) }, enabled = !player.loading,
-        modifier = Modifier.testTag("garden_listen")) {
+        modifier = Modifier.testTag(tag)) {
         Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
         Spacer(Modifier.width(6.dp))
-        Text(text.getString(R.string.garden_listen))
+        Text(label ?: text.getString(R.string.garden_listen))
     }
     if (player.unavailable) {
         Text(text.getString(R.string.garden_voice_missing), textAlign = TextAlign.Center,

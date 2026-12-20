@@ -68,7 +68,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LinearScale
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Star
@@ -101,7 +100,7 @@ fun HomeScreen(
 
     // Enrolled courses list or fallback to courses marked as enrolled
     val activeEnrolledCourses = if (enrolledCourses.isNotEmpty()) enrolledCourses else courses.filter { it.isEnrolled }
-    val continueCourse = activeEnrolledCourses.firstOrNull() ?: courses.firstOrNull()
+    val continueCourse = activeEnrolledCourses.firstOrNull()
 
     LazyColumn(
         modifier = modifier
@@ -144,7 +143,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (isArabic) "المستوى ${userProfile.level} • طالب متميز" else "Level ${userProfile.level} • Star Student",
+                            text = if (isArabic) "المستوى ${userProfile.level}" else "Level ${userProfile.level}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -209,39 +208,6 @@ fun HomeScreen(
             )
 
             Spacer(modifier = Modifier.height(12.dp))
-
-            // Last Activity Badge Card
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("last_activity_card"),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.History,
-                        contentDescription = "آخر نشاط",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isArabic) "آخر نشاط: أكملت درس الخلايا العصبية بنجاح • منذ 15 دقيقة"
-                        else "Last Activity: Completed Neural Networks lesson • 15m ago",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
 
             Text(
                 text = if (isArabic) "تعلّم من الصفر" else "Learn from scratch",
@@ -400,7 +366,7 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 1.5. Structured Learning Paths Carousel (المسارات التعليمية المتدرجة)
+            // Existing learning-path navigation
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -640,75 +606,6 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // 2.5 Smart Recommendations & Skill Mastery Section (التوصيات الذكية وتطوير المهارات)
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("smart_recommendations_card"),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = "توصيات ذكية",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isArabic) "توصيات مخصصة وتطوير المهارات 💡" else "Adaptive Recommendations & Skills 💡",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                        }
-                        Text(
-                            text = if (isArabic) "تطابق 98%" else "98% Match",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = if (isArabic) "استناداً إلى أدائك المتميز في اختبارات التفكير الخوارزمي، نقترح عليك دراسة: 'خوارزميات البحث والاستدلال الذكي'."
-                        else "Based on your high score in algorithmic reasoning, we recommend: 'Search Algorithms & Intelligent Inference'.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Mini skill mastery bars
-                    SkillMasteryBar(
-                        name = if (isArabic) "التفكير المنطقي والخوارزمي" else "Logical & Algorithmic Thinking",
-                        percent = 0.88f,
-                        color = Color(0xFF3B82F6)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    SkillMasteryBar(
-                        name = if (isArabic) "الحساب الذهني السريع" else "Mental Arithmetic Speed",
-                        percent = 0.94f,
-                        color = Color(0xFF10B981)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    SkillMasteryBar(
-                        name = if (isArabic) "معمارية الشبكات العصبية" else "Neural Networks Architecture",
-                        percent = 0.76f,
-                        color = Color(0xFF8B5CF6)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
             // 3. Statistics Section (قسم: الإحصائيات)
             Text(
                 text = if (isArabic) "إحصائيات الإنجاز 📊" else "Learning Statistics 📊",
@@ -733,14 +630,14 @@ fun HomeScreen(
                 )
                 StatCard(
                     title = if (isArabic) "الدروس المكتملة" else "Completed Lessons",
-                    value = "${completedLessonsCount.coerceAtLeast(1)}",
+                    value = "${completedLessonsCount.coerceAtLeast(0)}",
                     icon = Icons.Default.PlayArrow,
                     accentColor = Color(0xFF10B981),
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
                     title = if (isArabic) "الاختبارات المجتازة" else "Passed Quizzes",
-                    value = "${passedQuizzesCount.coerceAtLeast(1)}",
+                    value = "${passedQuizzesCount.coerceAtLeast(0)}",
                     icon = Icons.Default.Quiz,
                     accentColor = Color(0xFFF59E0B),
                     modifier = Modifier.weight(1f)
@@ -813,35 +710,6 @@ fun HomeScreen(
         item {
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 5. Achievements Section (قسم: الإنجازات)
-            Text(
-                text = if (isArabic) "الأوسمة والإنجازات 🏆" else "Achievements & Badges 🏆",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.testTag("section_achievements_header")
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            AchievementItem(
-                title = if (isArabic) "رائد الذكاء الاصطناعي 🤖" else "AI Pioneer 🤖",
-                desc = if (isArabic) "إكمال أول وحدة في التعلم العميق والشبكات العصبية" else "Completed first module in Deep Learning",
-                reward = "+200 XP",
-                unlocked = true
-            )
-            AchievementItem(
-                title = if (isArabic) "المتعلم المواظب 🔥" else "Consistent Learner 🔥",
-                desc = if (isArabic) "المواظبة على الدراسة لمدة 3 أيام متتالية" else "Maintain 3 consecutive learning days",
-                reward = "+150 XP",
-                unlocked = true
-            )
-            AchievementItem(
-                title = if (isArabic) "خبير الاختبارات 🎯" else "Quiz Master 🎯",
-                desc = if (isArabic) "اجتياز جميع اختبارات الدروس بعلامة كاملة" else "Pass all lesson quizzes with 100% score",
-                reward = "+300 XP",
-                unlocked = true
-            )
-
             Spacer(modifier = Modifier.height(80.dp))
         }
     }
@@ -865,11 +733,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    NotificationCard(
-                        title = "تمت المزامنة أوتوماتيكياً 🔄",
-                        time = "منذ 5 دقائق",
-                        desc = "تم حفظ جميع تقدمك واختباراتك في قاعدة البيانات المحلية والسحابية بنجاح."
-                    )
+                    Text(if (isArabic) "لا توجد تنبيهات معروضة حاليًا" else "No notifications to display")
 
                 }
             },

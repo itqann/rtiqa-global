@@ -93,4 +93,57 @@ class GardenUiTest {
         tap("garden_clear")
         compose.onNodeWithTag("garden_undo").assertIsNotEnabled()
     }
+
+    @Test
+    fun hintsRequireAnIndependentRetryAndSkippingATraceEarnsNothing() {
+        val saved = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme { GardenContent(GardenProgress(), false, {}, {}, { saved.add(it.id) }) }
+        }
+        tap("journey_start")
+        tap("journey_letters")
+        compose.onNodeWithText("Hint").performScrollTo().performClick()
+        tap("choice_A")
+        compose.runOnIdle { assertEquals(emptyList<String>(), saved) }
+        tap("journey_retry")
+        tap("choice_A")
+        tap("journey_next")
+        tap("journey_check")
+        compose.onNodeWithText("Skip without credit").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("journey.2.en.A.find"), saved) }
+    }
+
+    @Test
+    fun countRequiresCollectingFruitAndTheLanguageCanChangeWithoutChangingTheApp() {
+        val saved = mutableListOf<String>()
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            MaterialTheme { GardenContent(GardenProgress(), true, {}, {}, { saved.add(it.id) }) }
+        }
+        tap("journey_start")
+        tap("journey_language_en")
+        tap("journey_count")
+        compose.onNodeWithTag("choice_1").assertDoesNotExist()
+        tap("journey_collect")
+        restore.emulateSavedInstanceStateRestore()
+        tap("choice_1")
+        compose.runOnIdle { assertEquals(listOf("journey.2.en.count.1"), saved) }
+    }
+
+    @Test
+    fun dictationRespondsToInputAndDoesNotCreditWrongAnswers() {
+        val saved = mutableListOf<String>()
+        val progress = journey(false).first { it.id == "words" }.missions.take(2).map { it.id }.toSet()
+        compose.setContent {
+            MaterialTheme { GardenContent(GardenProgress(progress), false, {}, {}, { saved.add(it.id) }) }
+        }
+        tap("journey_start")
+        tap("journey_words")
+        compose.onNodeWithTag("journey_write").performScrollTo().performTextInput("pear")
+        tap("journey_check_write")
+        compose.runOnIdle { assertEquals(emptyList<String>(), saved) }
+        compose.onNodeWithTag("journey_write").performTextReplacement("apple")
+        tap("journey_check_write")
+        compose.runOnIdle { assertEquals(listOf("journey.2.en.A.write"), saved) }
+    }
 }

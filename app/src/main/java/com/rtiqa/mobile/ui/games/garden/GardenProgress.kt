@@ -34,7 +34,12 @@ internal class GardenProgressStore(
 
     fun collectFlower(owner: String, round: GardenRound) {
         if (!round.solved) return
-        val lessonId = round.track.id(round.target)
+        save(owner, round.track.id(round.target))
+    }
+
+    fun finishMission(owner: String, mission: Mission) = save(owner, mission.id)
+
+    private fun save(owner: String, lessonId: String) {
         // Scope outlives the destination. Capture the owner before the asynchronous edit.
         scope.launch {
             try {

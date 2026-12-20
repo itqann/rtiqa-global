@@ -2,6 +2,8 @@ package com.rtiqa.mobile.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rtiqa.core.ai.StudyGeneration
+import com.rtiqa.mobile.data.tutor.TutorModel
 import com.rtiqa.core.ai.Practice
 import com.rtiqa.core.ai.StudyLesson
 import com.rtiqa.core.ai.StudyLevel
@@ -30,6 +32,7 @@ data class TutorState(
     val pending: String? = null,
     val issue: TutorIssue? = null,
     val guided: GuidedSession? = null,
+    val modelEnabled: Boolean = false,
     val saving: Boolean = false,
     val exercise: Practice? = null,
     val graded: Int = 0,
@@ -52,13 +55,18 @@ class AiTutorViewModel(private val compute: kotlinx.coroutines.CoroutineDispatch
         set(value) { mutable.value = value }
 
     private lateinit var repo: TutorRepository
+    val model: TutorModel? get() = if (::repo.isInitialized) repo.model else null
+    private var transfer: Job? = null
     private var job: Job? = null
     private var generation = 0L
     private var drillNumber = 0
 
     fun bind(repository: TutorRepository, owner: TutorOwner) {
         repo = repository
-        if (ui.owner != owner) open(owner, null)
+        if (ui.owner != owner) {
+            transfer?.cancel()
+            open(owner, null)
+        }
     }
 
     fun selectLesson(lesson: StudyLesson?) {
@@ -169,6 +177,32 @@ class AiTutorViewModel(private val compute: kotlinx.coroutines.CoroutineDispatch
         }
     }
 
+    fun enableModel(value: Boolean) {
+        if (!ui.busy) ui = ui.copy(modelEnabled = value && model?.status?.value?.installed == true, issue = null)
+    }
+
+    fun installModel(source: android.net.Uri?) {
+        val pack = model ?: return
+        if (ui.busy || transfer?.isActive == true || pack.status.value.installed) return
+        transfer = viewModelScope.launch { pack.install(source) }
+    }
+
+    fun stopTransfer() { transfer?.cancel() }
+
+    fun removeModel() {
+        val pack = model ?: return
+        if (ui.busy || transfer?.isActive == true) return
+        enableModel(false)
+        transfer = viewModelScope.launch { pack.remove() }
+    }
+
+    fun stopAnswer() {
+        if (ui.pending == null) return
+        generation++
+        job?.cancel()
+        ui = ui.copy(busy = false, pending = null)
+    }
+
     fun send(input: String, arabic: Boolean) {
         val prompt = input.trim()
         if (ui.busy || ui.guided != null || prompt.isBlank() || prompt.length > 1000) return
@@ -176,7 +210,23 @@ class AiTutorViewModel(private val compute: kotlinx.coroutines.CoroutineDispatch
             val reply = withContext(compute) {
                 LocalTutor.reply(prompt, arabic, s.lesson, s.level, s.exercise, drillNumber)
             }
-            append(s, prompt, TutorResult(reply))
+            val pack = model
+            if (!s.modelEnabled || !reply.canExplain || pack == null || s.exercise != null) {
+                return@perform append(s, prompt, TutorResult(reply))
+            }
+            val inputForModel = withContext(compute) {
+                StudyGeneration.prepare(prompt, arabic, s.level, s.lesson)
+            } ?: return@perform s.copy(draft = prompt, issue = TutorIssue.SUBJECT)
+            val explanation = try {
+                pack.answer(inputForModel, arabic)
+            } catch (cancel: CancellationException) { throw cancel }
+              catch (_: Exception) { null }
+            if (explanation == null) {
+                return@perform s.copy(draft = prompt, issue = TutorIssue.MODEL,
+                    modelEnabled = pack.status.value.installed)
+            }
+            val answer = com.rtiqa.core.ai.StudyReply(explanation)
+            append(s, prompt, TutorResult(answer, generated = true))
         }
     }
 
@@ -202,7 +252,7 @@ class AiTutorViewModel(private val compute: kotlinx.coroutines.CoroutineDispatch
         val reply = checkNotNull(result.reply)
         val practice = reply.practice
         if (practice != null && s.exercise?.expected != practice.expected) drillNumber++
-        val updated = (s.turns + TutorTurn(prompt, reply.text, result.cloud)).takeLast(40)
+        val updated = (s.turns + TutorTurn(prompt, reply.text, result.cloud, result.generated)).takeLast(40)
         var reason = result.issue
         if (s.saving) {
             try { repo.save(checkNotNull(s.owner), s.lesson?.id, updated) }

@@ -1,5 +1,9 @@
 package com.rtiqa.mobile.ui.tutor
 
+import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import com.rtiqa.mobile.ui.screens.installedTutorVoice
+import java.util.Locale
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -22,6 +26,35 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w360dp-h740dp")
 class TutorScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun readerRequiresAnInstalledVoiceInTheSelectedLanguage() {
+        fun voice(name: String, lang: String, network: Boolean, vararg features: String) =
+            Voice(name, Locale.forLanguageTag(lang), 300, 300, network, features.toSet())
+        val ar = voice("arabic", "ar-YE", false)
+        val en = voice("english", "en-US", false)
+        val others = setOf(en, voice("remote", "ar", true),
+            voice("missing", "ar", false, TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))
+        org.junit.Assert.assertNull(installedTutorVoice(others, "ar"))
+        org.junit.Assert.assertEquals(ar, installedTutorVoice(others + ar, "ar"))
+        org.junit.Assert.assertEquals(en, installedTutorVoice(others + ar, "en"))
+    }
+
+    @Test fun learnerCanEnableLocalModelWithoutLoginAndSeesGenerationLabel() {
+        val vm = AiTutorViewModel()
+        val api = TutorFlowTest.Gateway(TestTutorModel())
+        vm.bind(api, TutorOwner(null, null, null))
+        compose.setContent {
+            MaterialTheme { AiTutorScreen(vm.state.collectAsState().value, vm, true, false) }
+        }
+        compose.onNodeWithTag("tutor_model").performScrollTo().performClick()
+        compose.onNodeWithTag("tutor_model_enable").performScrollTo().performClick()
+        compose.onNodeWithTag("tutor_mode").assertTextContains("Qwen3", substring = true)
+        compose.onNodeWithText("لماذا تبدو السماء زرقاء؟").performClick()
+        compose.waitUntil(8000) { vm.state.value.turns.isNotEmpty() }
+        compose.onNodeWithText("رتقاء · نموذج على الجهاز").assertExists()
+        compose.onNodeWithText("قد يخطئ النموذج", substring = true).assertExists()
+        org.junit.Assert.assertTrue(api.requests.isEmpty())
+    }
 
     @Test fun arabicGuestHasLocalToolsAndNoCloudUpload() {
         val vm = AiTutorViewModel()

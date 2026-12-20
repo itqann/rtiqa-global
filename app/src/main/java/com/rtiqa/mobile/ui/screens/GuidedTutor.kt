@@ -10,6 +10,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,9 +55,9 @@ private fun StudyPath.title(ar: Boolean) = when (this) {
 
 private fun StudyPath.icon(): ImageVector = when (this) {
     StudyPath.COUNT -> Icons.Default.TouchApp
-    StudyPath.STORY -> Icons.Default.MenuBook
+    StudyPath.STORY -> Icons.AutoMirrored.Filled.MenuBook
     StudyPath.FRACTIONS -> Icons.Default.PieChart
-    StudyPath.MOTION -> Icons.Default.DirectionsBike
+    StudyPath.MOTION -> Icons.AutoMirrored.Filled.DirectionsBike
     StudyPath.DATA -> Icons.Default.BarChart
     StudyPath.TEACHING -> Icons.Default.School
     StudyPath.SELF_STUDY -> Icons.Default.Lightbulb
@@ -72,7 +76,7 @@ internal fun GuidedEntry(ar: Boolean, enabled: Boolean, start: () -> Unit, paths
                     Text(StudyPath.COUNT.title(ar), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(if (ar) "المس واسمع وتعلّم" else "Tap, listen and learn", style = MaterialTheme.typography.bodyMedium)
                 }
-                Icon(Icons.Default.VolumeUp, null)
+                Icon(Icons.AutoMirrored.Filled.VolumeUp, null)
             }
         }
         FilledTonalButton(onClick = paths, enabled = enabled,
@@ -149,7 +153,7 @@ internal fun GuidedTutor(game: GuidedSession, guest: Boolean, vm: AiTutorViewMod
                 Icon(Icons.Default.Replay, lang("أعد القراءة", "Read again"))
             }
             IconButton(onClick = { muted = !muted }, modifier = Modifier.testTag("guided_sound")) {
-                Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                Icon(if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                     if (muted) lang("تشغيل الصوت", "Unmute") else lang("كتم الصوت", "Mute"))
             }
         }

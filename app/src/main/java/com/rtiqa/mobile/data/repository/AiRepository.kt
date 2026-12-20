@@ -1,5 +1,7 @@
 package com.rtiqa.mobile.data.repository
 
+import com.rtiqa.mobile.data.tutor.PhoneTutorModel
+import com.rtiqa.mobile.data.tutor.TutorModel
 import com.rtiqa.core.ai.Practice
 import com.rtiqa.core.ai.StudyLevel
 import com.rtiqa.core.ai.StudyPath
@@ -22,12 +24,12 @@ data class TutorOwner(val user: String?, val session: String?, val org: String?)
     override fun toString() = "TutorOwner(redacted)"
 }
 
-enum class TutorIssue { SIGN_IN, UNAVAILABLE, OFFLINE, LIMIT, BLOCKED, INVALID, SAVE, SPEECH }
+enum class TutorIssue { SIGN_IN, UNAVAILABLE, OFFLINE, LIMIT, BLOCKED, INVALID, SAVE, SPEECH, MODEL, SUBJECT }
 
-data class TutorTurn(val question: String, val answer: String, val cloud: Boolean) {
+data class TutorTurn(val question: String, val answer: String, val cloud: Boolean, val generated: Boolean = false) {
     override fun toString() = "TutorTurn(redacted)"
 }
-data class TutorResult(val reply: StudyReply?, val cloud: Boolean = false, val issue: TutorIssue? = null)
+data class TutorResult(val reply: StudyReply?, val cloud: Boolean = false, val issue: TutorIssue? = null, val generated: Boolean = false)
 
 /** Only the lesson identifier and presentation options can cross this boundary. */
 data class ExerciseRequest(val owner: TutorOwner, val arabic: Boolean, val level: StudyLevel, val lessonId: String?) {
@@ -35,6 +37,7 @@ data class ExerciseRequest(val owner: TutorOwner, val arabic: Boolean, val level
 }
 
 interface TutorRepository {
+    val model: TutorModel? get() = null
     fun current(owner: TutorOwner): Boolean
     suspend fun exercise(request: ExerciseRequest): TutorResult
     fun progress(owner: TutorOwner, ar: Boolean, path: StudyPath, write: StudyProgress? = null): StudyProgress
@@ -44,6 +47,7 @@ interface TutorRepository {
 
 /** Never dispatch a local question, restored transcript or guest message to a provider. */
 class AiRepository(private val app: AppDiContainer) : TutorRepository {
+    override val model: TutorModel by lazy { PhoneTutorModel(app.context) }
     private val sessions get() = app.restSessionStore
     private val encrypted get() = app.coreDiContainer.securityManager
     private val key = RestSessionStoreImpl.TUTOR_HISTORY_KEY
@@ -139,7 +143,7 @@ class AiRepository(private val app: AppDiContainer) : TutorRepository {
             val pairs = saved.getJSONArray("turns")
             List(pairs.length().coerceAtMost(12)) { i ->
                 val pair = pairs.getJSONObject(i)
-                TutorTurn(pair.getString("question"), pair.getString("answer"), pair.getBoolean("cloud"))
+                TutorTurn(pair.getString("question"), pair.getString("answer"), pair.getBoolean("cloud"), pair.optBoolean("generated", false))
             }
         }
     }
@@ -150,7 +154,7 @@ class AiRepository(private val app: AppDiContainer) : TutorRepository {
             val json = turns?.let {
                 val pairs = JSONArray()
                 it.takeLast(12).forEach { pair ->
-                    pairs.put(JSONObject().put("question", pair.question).put("answer", pair.answer).put("cloud", pair.cloud))
+                    pairs.put(JSONObject().put("question", pair.question).put("answer", pair.answer).put("cloud", pair.cloud).put("generated", pair.generated))
                 }
                 JSONObject().put("uid", owner.user).put("sid", owner.session).put("org", owner.org.orEmpty())
                     .put("lesson", lessonId.orEmpty()).put("turns", pairs).toString()

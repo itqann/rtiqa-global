@@ -1,0 +1,30 @@
+name: Tutor model CPU check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/src/main/java/com/rtiqa/mobile/data/tutor/**'
+      - 'core-ai/src/main/java/com/rtiqa/core/ai/StudyGeneration.kt'
+      - 'scripts/check-tutor-model.py'
+      - '.github/workflows/tutor-model.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  model:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/check-tutor-model.py
+            /app/src/main/java/com/rtiqa/mobile/data/tutor/TutorWeights.kt
+      - name: Verify pinned CPU runtime and generate Arabic and English answers
+        run: python3 -IB scripts/check-tutor-model.py

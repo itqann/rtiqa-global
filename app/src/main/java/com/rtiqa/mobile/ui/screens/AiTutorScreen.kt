@@ -11,7 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +29,8 @@ import com.rtiqa.mobile.ui.viewmodel.AiTutorViewModel
 import com.rtiqa.mobile.ui.viewmodel.TutorState
 
 private fun TutorIssue.label(ar: Boolean) = when (this) {
+    TutorIssue.MODEL -> if (ar) "تعذّر توليد شرح مناسب. راجع حالة النموذج أو اطرح سؤالًا أقصر." else "No suitable explanation. Check model status or try a shorter question."
+    TutorIssue.SUBJECT -> if (ar) "اسأل عن مادة دراسية في ٣٢٠ حرفًا أو أقل، وتجنّب البيانات الشخصية." else "Ask a study question in 320 characters or less without personal details."
     TutorIssue.SIGN_IN -> if (ar) "هذه المراجعة تتطلب جلسة مدرسية سارية." else "This review needs an active school session."
     TutorIssue.UNAVAILABLE -> if (ar) "تعذّر جلب التمرين من رتقاء. يمكنك استخدام تمارين الجهاز." else "Rtiqa practice is unavailable. On-device exercises are available."
     TutorIssue.OFFLINE -> if (ar) "تعذّر الاتصال. يمكنك متابعة التعلّم على الجهاز." else "Connection failed. You can continue on device."
@@ -48,6 +50,15 @@ private fun StudyLevel.label(ar: Boolean): String = when (this) {
 @Composable
 fun AiTutorScreen(s: TutorState, vm: AiTutorViewModel, ar: Boolean, online: Boolean, garden: (() -> Unit)? = null) {
     fun lang(a: String, e: String) = if (ar) a else e
+    var modelDialog by remember { mutableStateOf(false) }
+    val pack = vm.model
+    val packState = pack?.status?.collectAsState()?.value
+    val packTitle = when {
+        packState?.percent != null -> lang("تجهيز النموذج ${packState.percent}٪", "Preparing model ${packState.percent}%")
+        s.modelEnabled -> lang("إعدادات النموذج", "Model settings")
+        packState?.installed == true -> lang("تشغيل النموذج", "Use model")
+        else -> lang("نموذج الشرح دون إنترنت", "Offline language model")
+    }
     var paths by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf(false) }
@@ -74,6 +85,10 @@ fun AiTutorScreen(s: TutorState, vm: AiTutorViewModel, ar: Boolean, online: Bool
         if (school) review = true else vm.requestExercise(ar)
     }
     val questions = buildList {
+        if (s.modelEnabled && s.exercise == null) {
+            add(if (s.lesson != null) lang("اشرح هذا الدرس بمثال", "Explain this lesson with an example")
+                else lang("لماذا تبدو السماء زرقاء؟", "Why is the sky blue?"))
+        }
         if (s.exercise != null) add(lang("تلميح", "Hint"))
         if (s.lesson != null) add(lang("لخّص الدرس", "Summarize the lesson"))
         add(lang("اختبرني", "Quiz me"))
@@ -94,18 +109,23 @@ fun AiTutorScreen(s: TutorState, vm: AiTutorViewModel, ar: Boolean, online: Bool
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(lang("المعلم الذكي", "Smart tutor"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                val status = lang("أسئلتك على الجهاز", "Questions stay on device")
+                val status = if (s.modelEnabled) lang("نموذج محلي · Qwen3", "Qwen3 · On device")
+                    else lang("أسئلتك على الجهاز", "Questions stay on device")
                 Text("$status · ${s.level.label(ar)}", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("tutor_mode"))
             }
             IconButton(onClick = { paths = true }, enabled = ready, modifier = Modifier.testTag("tutor_all_paths")) {
-                Icon(Icons.Default.MenuBook, lang("مسارات التعلّم", "Study paths"))
+                Icon(Icons.AutoMirrored.Filled.MenuBook, lang("مسارات التعلّم", "Study paths"))
             }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.testTag("tutor_options")) {
                     Icon(Icons.Default.MoreVert, lang("خيارات المعلم", "Tutor options"))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (pack != null) {
+                        DropdownMenuItem(text = { Text(packTitle) }, enabled = ready,
+                            onClick = { menu = false; modelDialog = true })
+                    }
                     if (s.owner?.signedIn == true) {
                         DropdownMenuItem(text = { Text(if (s.saving) lang("إيقاف الحفظ وحذف النسخة", "Stop saving and erase copy")
                             else lang("احفظ آخر محادثة مشفّرة", "Save latest chat encrypted")) },
@@ -154,6 +174,10 @@ fun AiTutorScreen(s: TutorState, vm: AiTutorViewModel, ar: Boolean, online: Bool
                                 else -> lang("أساعدك في الحساب والتمارين وخطط الدراسة حتى بلا إنترنت. افتح درسًا واختر «اسأل المعلم» للمراجعة.",
                                     "Try arithmetic, practice or a study plan even offline. Open a lesson and choose Ask the tutor to review it.")
                             }, style = MaterialTheme.typography.bodyLarge)
+                            if (pack != null && packState?.issue != com.rtiqa.mobile.data.tutor.PackIssue.INCOMPATIBLE) {
+                                FilledTonalButton(onClick = { modelDialog = true }, enabled = ready,
+                                    modifier = Modifier.fillMaxWidth().testTag("tutor_model")) { Text(packTitle) }
+                            }
                             if (online && (s.lesson == null || school)) {
                                 OutlinedButton(onClick = ::fetch, enabled = ready && s.draft.isBlank(),
                                     modifier = Modifier.testTag("tutor_server")) { Text(serverLabel) }
@@ -164,11 +188,16 @@ fun AiTutorScreen(s: TutorState, vm: AiTutorViewModel, ar: Boolean, online: Bool
             }
             s.turns.forEach { turn ->
                 item { AiTutorBubble(turn.question, true, ar) }
-                item { AiTutorBubble(turn.answer, false, ar, turn.cloud, reader) }
+                item { AiTutorBubble(turn.answer, false, ar, turn.cloud, reader, turn.generated) }
             }
             s.pending?.let { pending -> item { AiTutorBubble(pending, true, ar) } }
         }
-        if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (!ready) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (s.pending != null) TextButton(onClick = vm::stopAnswer, modifier = Modifier.testTag("tutor_stop")) {
+                Text(lang("إيقاف", "Stop"))
+            }
+        }
         s.issue?.let { issue ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(issue.label(ar), color = MaterialTheme.colorScheme.error,
@@ -199,6 +228,7 @@ fun AiTutorScreen(s: TutorState, vm: AiTutorViewModel, ar: Boolean, online: Bool
             }
         }
     }
+    if (modelDialog) TutorModelDialog(vm, ar, s.modelEnabled) { modelDialog = false }
     if (review || clear) AlertDialog(
         onDismissRequest = { review = false; clear = false },
         title = { Text(if (clear) lang("مسح المحادثة؟", "Clear chat?") else serverLabel) },

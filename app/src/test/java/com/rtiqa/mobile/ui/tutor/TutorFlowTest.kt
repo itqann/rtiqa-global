@@ -11,7 +11,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class TutorFlowTest {
     private val learner = TutorOwner("a", "session-a", "org-a")
-    internal class Gateway : TutorRepository {
+    internal class Gateway(override val model: com.rtiqa.mobile.data.tutor.TutorModel? = null) : TutorRepository {
         val requests = mutableListOf<ExerciseRequest>()
         val scores = mutableMapOf<Triple<TutorOwner, Boolean, StudyPath>, StudyProgress>()
         var stored: List<TutorTurn>? = null

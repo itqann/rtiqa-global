@@ -1,11 +1,18 @@
 package com.rtiqa.mobile.ui.screens
 
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+
+internal fun installedTutorVoice(voices: Set<Voice>, language: String): Voice? =
+    voices.filter {
+        it.locale.language == language && !it.isNetworkConnectionRequired &&
+            TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+    }.maxByOrNull { it.quality }
 
 /** Keep only the latest request while the engine initializes. Empty text stops playback. */
 @Composable
@@ -47,10 +54,7 @@ internal fun rememberTutorReader(
                 tts.stop()
             } else {
                 val language = if (arabic) "ar" else "en"
-                val voice = tts.voices.orEmpty().first {
-                    it.locale.language == language && !it.isNetworkConnectionRequired &&
-                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-                }
+                val voice = checkNotNull(installedTutorVoice(tts.voices.orEmpty(), language))
                 check(tts.setVoice(voice) == TextToSpeech.SUCCESS)
                 text.chunked(3000).forEachIndexed { index, part ->
                     val mode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD

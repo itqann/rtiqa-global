@@ -6,7 +6,7 @@ import java.math.RoundingMode
 enum class StudyLevel { PRIMARY, STANDARD, ADVANCED }
 data class StudyLesson(val id: String, val title: String, val content: String)
 data class Practice(val expected: String, val hint: String, val attempts: Int = 0)
-data class StudyReply(val text: String, val practice: Practice? = null, val grade: Boolean? = null)
+data class StudyReply(val text: String, val practice: Practice? = null, val grade: Boolean? = null, val canExplain: Boolean = false)
 
 /** Bounded, deterministic learning tools. No generative model, network or analytics. */
 object LocalTutor {
@@ -155,7 +155,7 @@ object LocalTutor {
                         StudyLevel.PRIMARY -> say("ارسم ما فهمته ثم سمّه.", "Draw the idea and label it.")
                         StudyLevel.STANDARD -> say("اشرح الفكرة بكلماتك، ثم اختر «اختبرني».", "Explain it in your own words, then choose Quiz me.")
                         StudyLevel.ADVANCED -> say("اقترح مثالًا مضادًا وحدد متى تصح الفكرة.", "Give a counterexample and state when the idea holds.")
-                    })
+                    }, canExplain = true)
             }
         }
         if (has("الخلية العصبية", "عصبون", "perceptron", "artificial neuron")) return StudyReply(say(
@@ -177,6 +177,6 @@ object LocalTutor {
         return StudyReply(say(
             "لم أجد إجابة موثوقة على الجهاز. جرّب مسألة مثل ٢٥ × ١٢، أو اطلب تمرينًا أو خطة دراسة، أو افتح درسًا واسأل عن كلمة وردت فيه.",
             "I couldn't find a reliable answer on this device. Try 25 × 12, ask for a quiz or a study plan, or open a lesson and ask about a term in it."
-        ))
+        ), canExplain = true)
     }
 }

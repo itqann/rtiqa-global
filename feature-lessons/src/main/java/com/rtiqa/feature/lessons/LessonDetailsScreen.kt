@@ -35,7 +35,9 @@ fun LessonDetailsScreen(
     onStartQuiz: () -> Unit,
     onNavigateToLesson: (String) -> Unit = {},
     isQuizPassed: Boolean = false,
-    durationMinutes: Int? = null
+    durationMinutes: Int? = null,
+    tutorArabic: Boolean = true,
+    onAskTutor: ((Lesson) -> Unit)? = null
 ) {
     Scaffold(
         topBar = {
@@ -124,6 +126,17 @@ fun LessonDetailsScreen(
                     lineHeight = 32.sp
                 )
                 Spacer(modifier = Modifier.height(10.dp))
+
+                val studySource = uiState.lesson
+                if (onAskTutor != null && studySource != null && studySource.id == uiState.lessonId &&
+                    studySource.courseId == uiState.courseId && studySource.content.isNotBlank() &&
+                    studySource.content != "محتوى الدرس المفصل") {
+                    OutlinedButton(onClick = { onAskTutor(studySource) },
+                        modifier = Modifier.testTag("lesson_ask_tutor")) {
+                        Text(if (tutorArabic) "اسأل المعلم عن هذا الدرس" else "Ask the tutor about this lesson")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
 
                 // صف بطاقات الحالة والمعلومات (الحالة / المدة / المورد الصوتي)
                 Row(

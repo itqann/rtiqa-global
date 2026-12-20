@@ -80,7 +80,7 @@
 
     <!-- AI Tutor Screen -->
     <string name="ai_tutor_title">Smart Tutor - Rtiqa</string>
-    <string name="ai_tutor_subtitle">Interactive Learning Engine (Gemini Online / Local Guidance Offline)</string>
+    <string name="ai_tutor_subtitle">On-device learning and Rtiqa practice</string>
     <string name="ask_ai_placeholder">Ask the AI tutor...</string>
     <string name="suggestion_1">Explain artificial neurons simply</string>
     <string name="suggestion_2">How to write Kotlin with Clean Architecture?</string>
@@ -115,7 +115,7 @@
     <string name="offline_auto_sync">Background Auto-Sync</string>
     <string name="auto_sync_desc">Sync progress automatically when connected</string>
     <string name="gemini_status_title">AI Engine Status</string>
-    <string name="gemini_live">Gemini API Engine Active</string>
+    <string name="gemini_live">Rtiqa practice</string>
     <string name="gemini_offline">Local Guidance Mode (Offline)</string>
     <string name="network_status_title">Connection Status</string>
     <string name="network_online">Connected to Cloud</string>

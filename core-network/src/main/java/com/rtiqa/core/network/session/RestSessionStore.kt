@@ -11,6 +11,8 @@ interface RestSessionStore {
 }
 class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestSessionStore {
     companion object {
+        const val TUTOR_PROGRESS_KEY = "rtiqa_tutor_session_progress_v1"
+        const val TUTOR_HISTORY_KEY = "rtiqa_tutor_history_v1"
         private const val KEY_AUTH_TOKEN = "rtiqa_rest_auth_token"
         private const val KEY_ACTIVE_ORG_ID = "rtiqa_rest_org_id"
         private const val KEY_REFRESH = "rtiqa_refresh_token"
@@ -19,8 +21,14 @@ class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestS
     @Synchronized
     fun install(token: String, refresh: String, uid: String, org: String?, sid: String) {
         require(refresh.isNotBlank() && uid.isNotBlank() && sid == grantSessionId(token, uid))
-        securityManager.replaceEncrypted(mapOf(KEY_AUTH_TOKEN to token, KEY_REFRESH to refresh,
-            KEY_SESSION_ID to sid, KEY_ACTIVE_ORG_ID to org, "user_id" to uid))
+        val entries = mutableMapOf(KEY_AUTH_TOKEN to token, KEY_REFRESH to refresh,
+            KEY_SESSION_ID to sid, KEY_ACTIVE_ORG_ID to org, "user_id" to uid)
+        if (getSessionId() != sid || getActiveOrganizationId() != org ||
+            securityManager.getEncryptedString("user_id") != uid) {
+            entries[TUTOR_HISTORY_KEY] = null
+            entries[TUTOR_PROGRESS_KEY] = null
+        }
+        securityManager.replaceEncrypted(entries)
     }
 
     // A refresh may be needed after expiry. Never rotate a credential from a different owner.
@@ -54,7 +62,11 @@ class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestS
         val orgId = securityManager.getEncryptedString(KEY_ACTIVE_ORG_ID)
         return if (orgId.isNullOrBlank()) null else orgId
     }
+    @Synchronized
     override fun updateActiveOrganizationId(organizationId: String?) {
+        if (organizationId != getActiveOrganizationId()) {
+            securityManager.replaceEncrypted(mapOf(TUTOR_HISTORY_KEY to null, TUTOR_PROGRESS_KEY to null))
+        }
         if (organizationId != null) securityManager.putEncryptedString(KEY_ACTIVE_ORG_ID, organizationId)
         else securityManager.removeKey(KEY_ACTIVE_ORG_ID)
     }
@@ -73,7 +85,7 @@ class RestSessionStoreImpl(private val securityManager: SecurityManager) : RestS
     override fun clearSession() {
         securityManager.replaceEncrypted(mapOf(KEY_AUTH_TOKEN to null, KEY_REFRESH to null,
             KEY_ACTIVE_ORG_ID to null, KEY_SESSION_ID to null, "user_id" to null,
-            "auth_token" to null, "rtiqa_auth_token" to null))
+            "auth_token" to null, "rtiqa_auth_token" to null, TUTOR_HISTORY_KEY to null, TUTOR_PROGRESS_KEY to null))
     }
 }
 

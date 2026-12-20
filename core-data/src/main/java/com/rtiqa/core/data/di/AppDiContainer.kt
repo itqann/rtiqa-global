@@ -43,9 +43,7 @@ import com.rtiqa.core.ui.navigation.AppNavigator
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import com.rtiqa.core.database.entity.AiInsightEntity
 import com.rtiqa.core.domain.model.AiInsight
-import com.rtiqa.core.network.api.NetworkAiGenerateRequest
 
 /**
  * Root Application DI Container providing dependency graph binding across all core and feature modules.
@@ -202,23 +200,12 @@ class AppDiContainer(val context: Context) {
     val aiRepository: AiRepositoryContract by lazy {
         val dao = database.aiInsightDao()
         GeminiAiRepositoryImpl(dao) { prompt ->
-            val session = checkNotNull(restSessionStore.getSessionId())
-            val org = checkNotNull(restSessionStore.getActiveOrganizationId())
-            check(restSessionStore.getSessionToken() != null)
+            // Non-interactive callers have no explicit permission to share text.
+            // The all-age app keeps all free-form questions on device.
             val arabic = context.resources.configuration.locales[0].language == "ar"
-            val response = apiService.generateAiGuidance(NetworkAiGenerateRequest(prompt, arabic))
-            check(response.isSuccessful)
-            val body = checkNotNull(response.body())
-            check(body.isServerProcessed && body.text.isNotBlank() && body.model.isNotBlank())
-            globalSyncMutex.withLock {
-                check(session == restSessionStore.getSessionId() && org == restSessionStore.getActiveOrganizationId()
-                    && restSessionStore.getSessionToken() != null)
-                val id = java.util.UUID.randomUUID().toString()
-                val time = System.currentTimeMillis()
-                dao.insertInsight(AiInsightEntity(id = id, prompt = prompt, response = body.text,
-                    timestamp = time, modelVersion = body.model))
-                AiInsight(id = id, prompt = prompt, response = body.text, timestamp = time, modelVersion = body.model)
-            }
+            val answer = com.rtiqa.core.ai.LocalTutor.reply(prompt, arabic)
+            AiInsight(java.util.UUID.randomUUID().toString(), prompt, answer.text,
+                System.currentTimeMillis(), "local")
         }
     }
 

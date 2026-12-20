@@ -63,6 +63,7 @@ fun Application.module() {
     
 
     val verifier = configureSecurity(supabaseConfig)
+    val tutor = com.rtiqa.backend.tutor.schoolTutor()
     environment.monitor.subscribe(ApplicationStopped) { authClient.close() }
     
     val environmentName = System.getenv("KTOR_ENV") ?: "development"
@@ -104,7 +105,7 @@ fun Application.module() {
         }
         courseRoutes(com.rtiqa.backend.courses.CourseRepository(localized = true))
         gradebookRoutes()
-        userSyncRoutes()
+        userSyncRoutes(tutor = tutor)
         gameSyncRoutes(available = ReleaseSchema.supportedGames.isNotEmpty(),
             supportedGameTypes = ReleaseSchema.supportedGames)
         tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))

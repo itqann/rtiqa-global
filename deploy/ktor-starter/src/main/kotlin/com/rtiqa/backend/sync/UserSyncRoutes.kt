@@ -9,8 +9,12 @@ import io.ktor.server.auth.principal
 import io.ktor.server.response.respond
 import io.ktor.server.routing.*
 import java.util.UUID
+import com.rtiqa.backend.tutor.TutorService
+import com.rtiqa.backend.tutor.tutorRoutes
+import com.rtiqa.backend.tutor.dailyTutorRoute
 
-fun Route.userSyncRoutes(repository: UserSyncRepository = UserSyncRepository()) {
+fun Route.userSyncRoutes(repository: UserSyncRepository = UserSyncRepository(), tutor: TutorService? = null) {
+    dailyTutorRoute()
     authenticate("auth-jwt") {
         get("/api/v1/user/profile") {
             val id = call.principal<JWTPrincipal>()?.payload?.subject
@@ -40,7 +44,7 @@ fun Route.userSyncRoutes(repository: UserSyncRepository = UserSyncRepository()) 
         }
         // No production grants for client-authored rewards, consent, AI spend or account administration.
         post("/api/v1/sync") { call.syncLessons() }
-        post("/api/v1/ai/generate") { call.respond(HttpStatusCode.Forbidden) }
+        tutorRoutes(tutor)
         put("/api/v1/user/child-safety") { call.respond(HttpStatusCode.Forbidden) }
         get("/api/v1/user/export") { call.respond(HttpStatusCode.Forbidden) }
         delete("/api/v1/user/account") { call.respond(HttpStatusCode.Forbidden) }

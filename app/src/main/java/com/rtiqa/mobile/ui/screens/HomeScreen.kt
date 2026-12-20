@@ -243,6 +243,16 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            Text(
+                text = if (isArabic) "تعلّم من الصفر" else "Learn from scratch",
+                style = MaterialTheme.typography.titleLarge
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            com.rtiqa.mobile.ui.games.garden.GardenEntry(isArabic) {
+                onNavigate("play_and_learn")
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+
             // Games & Brain Challenges Hub Banner
             Card(
                 modifier = Modifier

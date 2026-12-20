@@ -76,7 +76,8 @@ internal fun GardenScreen(owner: String, store: GardenProgressStore, isArabic: B
     if (ready == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     } else {
-        GardenContent(ready, isArabic, { store.collectFlower(owner, it) }, onBack, { store.finishMission(owner, it) })
+        GardenContent(ready, isArabic, { store.collectFlower(owner, it) }, onBack,
+            { store.finishMission(owner, it) }, { store.finishAdventure(owner, it) })
     }
 }
 
@@ -98,7 +99,8 @@ internal fun GardenContent(
     isArabic: Boolean,
     onLearned: (GardenRound) -> Unit,
     onBack: () -> Unit,
-    onMission: (Mission) -> Unit = {}
+    onMission: (Mission) -> Unit = {},
+    onAdventure: (SpatialWorld) -> Unit = {}
 ) {
     val text = gardenResources(isArabic)
     var round by rememberSaveable(stateSaver = roundSaver) { mutableStateOf<GardenRound?>(null) }
@@ -106,9 +108,11 @@ internal fun GardenContent(
     var finished by rememberSaveable { mutableStateOf(false) }
     var eastern by rememberSaveable { mutableStateOf(isArabic) }
     var adventure by rememberSaveable { mutableStateOf(false) }
+    var spatial by rememberSaveable { mutableStateOf(false) }
     val current = round
     val back: () -> Unit = {
         when {
+            spatial -> spatial = false
             adventure -> adventure = false
             drawing -> drawing = false
             round != null -> {
@@ -118,7 +122,7 @@ internal fun GardenContent(
             else -> onBack()
         }
     }
-    BackHandler(enabled = adventure || drawing || current != null, onBack = back)
+    BackHandler(enabled = spatial || adventure || drawing || current != null, onBack = back)
     val voice = rememberGardenVoice()
     CompositionLocalProvider(LocalGardenText provides text, LocalGardenVoice provides voice) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -139,7 +143,7 @@ internal fun GardenContent(
                     }
                 }
             }
-            key(adventure, current?.seed, current?.position, drawing, finished) {
+            key(spatial, adventure, current?.seed, current?.position, drawing, finished) {
                 DisposableEffect(voice) { onDispose { voice.stop() } }
                 val scroll = rememberScrollState()
                 Column(
@@ -152,10 +156,12 @@ internal fun GardenContent(
                         Text(text.getString(R.string.garden_save_error), color = MaterialTheme.colorScheme.error)
                     }
                     when {
+                        spatial -> SpatialAdventure(isArabic, progress.learned, onAdventure, scroll)
                         adventure -> JourneyMap(isArabic, progress.learned, onMission, scroll)
                         drawing -> SketchPad(current, eastern)
                         current == null -> {
                             JourneyEntry(isArabic) { adventure = true }
+                            SpatialEntry(isArabic) { spatial = true }
                             GardenMenu(progress, isArabic, onDraw = { drawing = true }) {
                                 round = GardenRound.start(it, progress.learned)
                             }

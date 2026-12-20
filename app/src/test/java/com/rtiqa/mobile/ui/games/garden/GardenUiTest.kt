@@ -218,4 +218,65 @@ class GardenUiTest {
         tap("journey_retry")
         compose.onNodeWithTag("journey_visual_practice").assertExists()
     }
+    @Test fun threeDimensionalBridgeCanBeBuiltAndCrossedWithTouchControls() {
+        val saved = mutableListOf<String>()
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            MaterialTheme {
+                GardenContent(GardenProgress(), false, {}, {}, onAdventure = { saved.add(it.level.id) })
+            }
+        }
+        tap("garden_3d")
+        tap("world_BRIDGE_1")
+        compose.onNodeWithTag("world_scene").assertExists()
+        tap("world_forward")
+        tap("world_interact")
+        tap("world_forward")
+        tap("world_interact")
+        compose.onNodeWithTag("world_progress").assertTextContains("2 / 2", substring = true)
+        restore.emulateSavedInstanceStateRestore()
+        repeat(6) { tap("world_forward") }
+        compose.runOnIdle { assertEquals(emptyList<String>(), saved) }
+        tap("world_interact")
+        compose.runOnIdle { assertEquals(listOf("world.1.en.bridge.1"), saved) }
+        tap("world_next")
+        compose.onNodeWithTag("world_progress").assertTextContains("0 / 3", substring = true)
+    }
+    @Test fun farmAndIslandCanBeCompletedWithTheSameTouchControls() {
+        val saved = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme {
+                GardenContent(GardenProgress(), false, {}, {}, onAdventure = { saved.add(it.level.id) })
+            }
+        }
+        tap("garden_3d")
+        tap("world_FARM_1")
+        repeat(2) { tap("world_right") }
+        repeat(2) { tap("world_forward") }
+        tap("world_interact")
+        tap("world_forward")
+        tap("world_interact")
+        repeat(2) { tap("world_left") }
+        repeat(5) { tap("world_forward") }
+        tap("world_interact")
+        compose.runOnIdle { assertEquals(listOf("world.1.en.farm.1"), saved) }
+        tap("world_map")
+        tap("world_ISLAND_1")
+        val level = WorldLevel(WorldKind.ISLAND, 1, false)
+        var x = 0
+        var z = 0
+        fun walkTo(target: WorldCell) {
+            repeat(kotlin.math.abs(target.x - x)) { tap(if (target.x > x) "world_right" else "world_left") }
+            repeat(kotlin.math.abs(target.z - z)) { tap(if (target.z > z) "world_forward" else "world_back") }
+            x = target.x
+            z = target.z
+        }
+        level.word.forEach { letter ->
+            walkTo(level.objects.first { it.label == letter.toString() }.cell)
+            tap("world_interact")
+        }
+        walkTo(level.goal)
+        tap("world_interact")
+        compose.runOnIdle { assertEquals(listOf("world.1.en.farm.1", "world.1.en.island.1"), saved) }
+    }
 }

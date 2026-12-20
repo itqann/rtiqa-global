@@ -39,6 +39,10 @@ internal class GardenProgressStore(
 
     fun finishMission(owner: String, mission: Mission) = save(owner, mission.id)
 
+    fun finishAdventure(owner: String, world: SpatialWorld) {
+        if (world.complete && SpatialWorld.restore(world.level, world.snapshot()).complete) save(owner, world.level.id)
+    }
+
     private fun save(owner: String, lessonId: String) {
         // Scope outlives the destination. Capture the owner before the asynchronous edit.
         scope.launch {

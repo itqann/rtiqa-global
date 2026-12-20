@@ -37,4 +37,29 @@ class GardenProgressTest {
             job.cancelAndJoin()
         }
     }
+    @Test fun adventureCompletionIsOwnerScopedAndRejectedBeforeTheGoal() = runBlocking {
+        val job = SupervisorJob()
+        val db = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
+            temp.root.resolve("world.preferences_pb")
+        }
+        try {
+            val level = WorldLevel(WorldKind.BRIDGE, 1, true)
+            val start = SpatialWorld(level)
+            var world = start.move(0, 1).interact().move(0, 1).interact()
+            repeat(6) { world = world.move(0, 1) }
+            val complete = world.interact()
+            assertTrue(complete.complete)
+            coroutineScope {
+                val store = GardenProgressStore(db, this)
+                store.finishAdventure("one", start)
+                store.finishAdventure("two", world)
+                repeat(2) { store.finishAdventure("one", complete) }
+            }
+            val reopened = GardenProgressStore(db, this)
+            assertEquals(setOf(level.id), reopened.observe("one").first().learned)
+            assertTrue(reopened.observe("two").first().learned.isEmpty())
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
 }

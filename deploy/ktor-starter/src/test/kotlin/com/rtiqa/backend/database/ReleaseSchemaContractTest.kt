@@ -34,9 +34,11 @@ class ReleaseSchemaContractTest {
     }
 
     @Test
-    fun `release manifest includes verified V1-V18 games and global curriculum chain`() {
+    fun `release manifest includes V1-V19 including the Logic Cup`() {
         val migrations = ReleaseSchema.migrations
-        assertEquals(18, migrations.size)
+        assertEquals(19, migrations.size)
+        assertEquals("V19__logic_cup.sql", migrations[18])
+        assertTrue(ReleaseSchema.logicCup)
         assertEquals("V15__games_server_sync_and_rls.sql", migrations[14])
         assertEquals("V16__math_round_scoring.sql", migrations[15])
         assertEquals("V17__unified_game_scoring.sql", migrations[16])

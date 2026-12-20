@@ -10,6 +10,7 @@ import com.rtiqa.backend.config.SupabaseConfig
 import com.rtiqa.backend.database.DatabaseFactory
 import com.rtiqa.backend.sync.userSyncRoutes
 import com.rtiqa.backend.tournaments.tournamentRoutes
+import com.rtiqa.backend.tournaments.logicCupRoutes
 import com.rtiqa.backend.games.gameSyncRoutes
 import com.rtiqa.backend.database.ReleaseSchema
 import io.ktor.server.application.*
@@ -108,6 +109,10 @@ fun Application.module() {
         userSyncRoutes(tutor = tutor)
         gameSyncRoutes(available = ReleaseSchema.supportedGames.isNotEmpty(),
             supportedGameTypes = ReleaseSchema.supportedGames)
-        tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
+        if (ReleaseSchema.logicCup) {
+            logicCupRoutes()
+        } else {
+            tournamentRoutes(com.rtiqa.backend.tournaments.TournamentRepository(localized = true))
+        }
     }
 }

@@ -87,11 +87,13 @@ class TournamentRepository(localized: Boolean = false) {
         return null
     }
 
-    fun getTournamentQuestions(conn: Connection, tournamentId: UUID): List<TournamentQuestionDto> {
+    fun getTournamentQuestions(
+        conn: Connection, tournamentId: UUID, logicCup: Boolean = false
+    ): List<TournamentQuestionDto> {
+        val source = if (logicCup) "mobile.logic_cup_questions(?)" else "$questions WHERE tournament_id = ?"
         val sql = """
             SELECT id, tournament_id, question_index, prompt_ar, prompt_en, options_ar, options_en, points
-            FROM $questions
-            WHERE tournament_id = ?
+            FROM $source
             ORDER BY question_index ASC
         """.trimIndent()
 

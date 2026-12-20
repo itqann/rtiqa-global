@@ -16,3 +16,4 @@ V15__games_server_sync_and_rls.sql
 V16__math_round_scoring.sql
 V17__unified_game_scoring.sql
 V18__global_curriculum_hierarchy_and_authoring.sql
+V19__logic_cup.sql

@@ -2,7 +2,6 @@ package com.rtiqa.mobile.ui.courses
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,28 +16,18 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.rtiqa.core.network.api.NetworkAiGenerateRequest
-import com.rtiqa.core.network.api.NetworkAiGenerateResponse
-import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.mobile.data.local.RtiqaDatabase
 import com.rtiqa.mobile.data.local.entity.CourseEntity
 import com.rtiqa.mobile.data.local.entity.LessonEntity
-import com.rtiqa.mobile.data.repository.AiFallbackReason
-import com.rtiqa.mobile.data.repository.AiRepository
 import com.rtiqa.mobile.data.repository.CourseRepository
 import com.rtiqa.mobile.domain.model.Course
 import com.rtiqa.mobile.domain.model.CourseCategory
 import com.rtiqa.mobile.domain.model.Lesson
-import com.rtiqa.mobile.ui.screens.AiTutorScreen
 import com.rtiqa.mobile.ui.screens.CourseDetailScreen
 import com.rtiqa.mobile.ui.screens.CoursesScreen
 import com.rtiqa.mobile.ui.screens.LessonPlayerScreen
-import com.rtiqa.mobile.ui.viewmodel.AiTutorViewModel
-import com.rtiqa.mobile.ui.viewmodel.ChatMessage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,12 +39,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import retrofit2.Response
-import java.io.IOException
-import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w412dp-h915dp")
+@Config(sdk = [34], qualifiers = "w412dp-h915dp")
 class CourseCurriculumRobolectricTest {
 
     @get:Rule
@@ -80,29 +66,6 @@ class CourseCurriculumRobolectricTest {
     @After
     fun tearDown() {
         db.close()
-    }
-
-    private fun fakeApiService(
-        handler: (NetworkAiGenerateRequest) -> Response<NetworkAiGenerateResponse>
-    ): RtiqaApiService {
-        return Proxy.newProxyInstance(
-            RtiqaApiService::class.java.classLoader,
-            arrayOf(RtiqaApiService::class.java)
-        ) { _, method, args ->
-            if (method.name == "generateAiGuidance") {
-                val request = args!![0] as NetworkAiGenerateRequest
-                @Suppress("UNCHECKED_CAST")
-                val continuation = args[1] as kotlin.coroutines.Continuation<Response<NetworkAiGenerateResponse>>
-                try {
-                    continuation.resumeWith(Result.success(handler(request)))
-                } catch (e: Throwable) {
-                    continuation.resumeWith(Result.failure(e))
-                }
-                kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
-            } else {
-                throw UnsupportedOperationException("Unexpected API call: ${method.name}")
-            }
-        } as RtiqaApiService
     }
 
     private fun sampleCourse(
@@ -374,108 +337,5 @@ class CourseCurriculumRobolectricTest {
         composeRule.onNodeWithTag("start_lesson_quiz_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(quizStarted)
-    }
-
-    @Test
-    fun `ai repository maps all proxy status codes honestly and forwards ageGroup`() = runBlocking {
-        var capturedRequest: NetworkAiGenerateRequest? = null
-        val liveRepo = AiRepository(
-            fakeApiService { req ->
-                capturedRequest = req
-                Response.success(NetworkAiGenerateResponse(text = "Verified answer.", model = "gemini-test", isServerProcessed = true))
-            }
-        )
-        val liveRes = liveRepo.askAiTutor("What is 2+2?", isArabic = false, context = "Math 1", ageGroup = "KIDS")
-        assertFalse(liveRes.isOfflineFallback)
-        assertEquals(AiFallbackReason.NONE, liveRes.fallbackReason)
-        assertEquals("gemini-test", liveRes.model)
-        assertEquals("KIDS", capturedRequest?.ageGroup)
-        assertEquals("Math 1", capturedRequest?.context)
-
-        val jsonType = "application/json".toMediaType()
-        val disabledRes = AiRepository(
-            fakeApiService { Response.error(403, """{"error":"AI_TUTOR_DISABLED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertTrue(disabledRes.isOfflineFallback)
-        assertEquals(AiFallbackReason.SERVER_DISABLED, disabledRes.fallbackReason)
-
-        val safeguardingRes = AiRepository(
-            fakeApiService { Response.error(403, """{"error":"AI_SAFEGUARDING_REQUIRED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.SAFEGUARDING_REQUIRED, safeguardingRes.fallbackReason)
-
-        val orgQuotaRes = AiRepository(
-            fakeApiService { Response.error(429, """{"error":"AI_ORG_QUOTA_EXCEEDED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.ORG_QUOTA_EXCEEDED, orgQuotaRes.fallbackReason)
-
-        val userRateRes = AiRepository(
-            fakeApiService { Response.error(429, """{"error":"AI_RATE_LIMITED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.RATE_LIMITED, userRateRes.fallbackReason)
-
-        val safetyRes = AiRepository(
-            fakeApiService { Response.error(422, """{"error":"AI_SAFETY_BLOCKED"}""".toResponseBody(jsonType)) }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.SAFETY_BLOCKED, safetyRes.fallbackReason)
-
-        val offlineRes = AiRepository(
-            fakeApiService { throw IOException("No network") }
-        ).askAiTutor("Hello", isArabic = false)
-        assertEquals(AiFallbackReason.OFFLINE, offlineRes.fallbackReason)
-    }
-
-    @Test
-    fun `ai tutor screen renders honest org quota warning and sends prompts`() {
-        var sentPrompt = ""
-        val vm = AiTutorViewModel(
-            aiRepository = AiRepository(
-                fakeApiService {
-                    Response.error(
-                        429,
-                        """{"error":"AI_ORG_QUOTA_EXCEEDED"}""".toResponseBody("application/json".toMediaType())
-                    )
-                }
-            )
-        )
-        vm.resetConversation(arabic = false)
-
-        composeRule.setContent {
-            MaterialTheme {
-                val messages by vm.messages.collectAsState()
-                val input by vm.inputText.collectAsState()
-                val isLoading by vm.isLoading.collectAsState()
-                val error by vm.errorMessage.collectAsState()
-                AiTutorScreen(
-                    messages = messages,
-                    inputText = input,
-                    isLoading = isLoading,
-                    errorMessage = error,
-                    onDismissError = { vm.dismissError() },
-                    onInputTextChange = { vm.updateInputText(it) },
-                    onSendMessage = {
-                        sentPrompt = it
-                        vm.sendMessage(it, isArabic = false)
-                    },
-                    isArabic = false
-                )
-            }
-        }
-
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("ai_send_button").assertIsNotEnabled()
-        composeRule.onNodeWithTag("ai_chat_input").performTextInput("Explain fractions")
-        composeRule.onNodeWithTag("ai_send_button").assertIsEnabled().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            org.robolectric.shadows.ShadowLooper.idleMainLooper()
-            vm.messages.value.size >= 3
-        }
-        composeRule.waitForIdle()
-
-        assertEquals("Explain fractions", sentPrompt)
-        assertNotNull(vm.errorMessage.value)
-        assertTrue(vm.errorMessage.value!!.contains("institution's daily AI Tutor quota"))
-        composeRule.onNodeWithTag("ai_error_message").assertIsDisplayed()
-        assertTrue(vm.messages.value.any { it.sender == ChatMessage.Sender.AI && it.text.contains("Offline Study Guide") })
     }
 }

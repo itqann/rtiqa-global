@@ -367,8 +367,8 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (isArabic) "تنافس في الأولمبياد العالمي وكأس المنطق واحصل على شهادات رسمية موثقة!"
-                            else "Compete in the Global Olympiad & Logic Cup and earn certified digital badges!",
+                            text = if (isArabic) "شارك في كأس المنطق وتحدَّ مهاراتك في حل المشكلات."
+                            else "Join the Logic Cup and test your problem-solving skills.",
                             color = Color.White.copy(alpha = 0.85f),
                             fontSize = 12.sp
                         )
@@ -380,7 +380,7 @@ fun HomeScreen(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            text = if (isArabic) "تنافس الآن" else "Compete",
+                            text = if (isArabic) "تنافس الآن" else "Compete now",
                             color = Color(0xFFD97706),
                             fontWeight = FontWeight.Bold
                         )

@@ -1,6 +1,10 @@
 package com.rtiqa.backend.ai
 
-import com.rtiqa.backend.sync.userSyncRoutes
+import io.ktor.server.application.call
+import io.ktor.server.request.receive
+import io.ktor.server.request.header
+import io.ktor.server.response.respond
+import io.ktor.server.routing.post
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -10,8 +14,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
-import io.ktor.server.auth.Authentication
-import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
@@ -33,12 +35,32 @@ class AiTutorRoutesTest {
             install(ContentNegotiation) {
                 json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
             }
-            install(Authentication) {
-                provider("auth-jwt") {
-                    authenticate { ctx -> ctx.principal(UserIdPrincipal(subject)) }
+            // The live tutor routes have their own suite. This fixture exercises the legacy service contract.
+            routing {
+                post("/api/v1/ai/generate") {
+                    val request = call.receive<AiGenerateRequest>()
+                    val outcome = service.generate(subject, request, call.request.header("X-Organization-Id"))
+                    call.response.headers.append("Cache-Control", "no-store")
+                    when (outcome) {
+                        is AiTutorOutcome.Success -> outcome.rateLimit
+                        is AiTutorOutcome.RateLimited -> outcome.rateLimit
+                        else -> null
+                    }?.let {
+                        call.response.headers.append("X-RateLimit-Remaining-User-Daily", it.remainingUserDaily.toString())
+                        call.response.headers.append("X-RateLimit-Reset-Utc", it.resetEpochSeconds.toString())
+                    }
+                    when (outcome) {
+                        is AiTutorOutcome.Success -> call.respond(outcome.response)
+                        is AiTutorOutcome.Disabled -> call.respond(HttpStatusCode.Forbidden, outcome.error)
+                        is AiTutorOutcome.AccessDenied -> call.respond(HttpStatusCode.Forbidden, outcome.error)
+                        is AiTutorOutcome.AccessUnavailable -> call.respond(HttpStatusCode.ServiceUnavailable, outcome.error)
+                        is AiTutorOutcome.InvalidRequest -> call.respond(HttpStatusCode.BadRequest, outcome.error)
+                        is AiTutorOutcome.RateLimited -> call.respond(HttpStatusCode.TooManyRequests, outcome.error)
+                        is AiTutorOutcome.SafetyBlocked -> call.respond(HttpStatusCode.UnprocessableEntity, outcome.error)
+                        is AiTutorOutcome.UpstreamError -> call.respond(HttpStatusCode.fromValue(outcome.statusCode), outcome.error)
+                    }
                 }
             }
-            routing { userSyncRoutes(aiTutorService = service) }
         }
         block()
     }

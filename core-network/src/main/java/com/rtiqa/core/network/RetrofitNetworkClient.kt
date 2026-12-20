@@ -1,5 +1,6 @@
 package com.rtiqa.core.network
 
+import com.rtiqa.core.network.api.LogicCupApi
 import com.rtiqa.core.network.api.RtiqaApiService
 import com.rtiqa.core.network.interceptor.AuthInterceptor
 import com.rtiqa.core.network.interceptor.NetworkRetryInterceptor
@@ -66,17 +67,22 @@ object RetrofitNetworkClient {
     var activeApiService: RtiqaApiService? = null
         private set
 
+    @Volatile
+    var activeLogicCupApi: LogicCupApi? = null
+        private set
+
     fun createApiService(
         okHttpClient: OkHttpClient,
         moshi: Moshi = createMoshi(),
         baseUrl: String = DEFAULT_BASE_URL
     ): RtiqaApiService {
-        val service = Retrofit.Builder()
+        val retrofit = Retrofit.Builder()
             .baseUrl(baseUrl)
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
-            .create(RtiqaApiService::class.java)
+        val service = retrofit.create(RtiqaApiService::class.java)
+        activeLogicCupApi = retrofit.create(LogicCupApi::class.java)
         activeApiService = service
         return service
     }

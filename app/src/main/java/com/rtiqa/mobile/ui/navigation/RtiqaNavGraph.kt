@@ -1075,41 +1075,15 @@ fun RtiqaApp(
                 }
             }
 
-            composable("tournaments_hub") {
-                val tournamentsViewModel: com.rtiqa.mobile.ui.tournaments.TournamentsViewModel = viewModel()
+            composable("tournaments_hub") { entry ->
+                val home = remember(entry) { navController.getBackStackEntry("home") }
+                val tournamentsViewModel: com.rtiqa.mobile.ui.tournaments.TournamentsViewModel = viewModel(home)
                 com.rtiqa.mobile.ui.tournaments.TournamentsHubScreen(
                     viewModel = tournamentsViewModel,
+                    account = sessions.getSessionId()?.takeIf { activeSession != null },
                     isArabic = isArabic,
                     onBack = { navController.popBackStack() },
-                    onStartTournament = { tournament ->
-                        navController.navigate("tournament_play")
-                    },
-                    onViewLeaderboard = { tournament ->
-                        navController.navigate("tournament_leaderboard")
-                    }
-                )
-            }
-
-            composable("tournament_play") {
-                val tournamentsViewModel: com.rtiqa.mobile.ui.tournaments.TournamentsViewModel = viewModel()
-                com.rtiqa.mobile.ui.tournaments.TournamentPlayScreen(
-                    viewModel = tournamentsViewModel,
-                    isArabic = isArabic,
-                    onBack = { navController.popBackStack() },
-                    onViewLeaderboard = {
-                        navController.navigate("tournament_leaderboard") {
-                            popUpTo("tournaments_hub")
-                        }
-                    }
-                )
-            }
-
-            composable("tournament_leaderboard") {
-                val tournamentsViewModel: com.rtiqa.mobile.ui.tournaments.TournamentsViewModel = viewModel()
-                com.rtiqa.mobile.ui.tournaments.TournamentLeaderboardScreen(
-                    viewModel = tournamentsViewModel,
-                    isArabic = isArabic,
-                    onBack = { navController.popBackStack() }
+                    onSignIn = { navController.navigate("login") }
                 )
             }
         }

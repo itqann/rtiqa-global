@@ -5,14 +5,26 @@ on:
     paths:
       - 'curriculum/**'
       - 'scripts/curriculum_content.py'
-      - 'scripts/test_curriculum_content.py'
+      - 'scripts/test_curriculum*.py'
+      - 'scripts/curriculum_preview.py'
+      - 'app/src/debug/assets/curriculum/**'
+      - 'app/src/main/java/com/rtiqa/mobile/ui/curriculum/**'
+      - 'app/src/test/java/com/rtiqa/mobile/ui/curriculum/**'
+      - 'app/src/main/java/com/rtiqa/mobile/ui/navigation/RtiqaNavGraph.kt'
+      - 'feature-courses/src/main/java/com/rtiqa/feature/courses/CoursesListScreen.kt'
       - '.github/workflows/curriculum-content.yml'
   pull_request:
     branches: [main]
     paths:
       - 'curriculum/**'
       - 'scripts/curriculum_content.py'
-      - 'scripts/test_curriculum_content.py'
+      - 'scripts/test_curriculum*.py'
+      - 'scripts/curriculum_preview.py'
+      - 'app/src/debug/assets/curriculum/**'
+      - 'app/src/main/java/com/rtiqa/mobile/ui/curriculum/**'
+      - 'app/src/test/java/com/rtiqa/mobile/ui/curriculum/**'
+      - 'app/src/main/java/com/rtiqa/mobile/ui/navigation/RtiqaNavGraph.kt'
+      - 'feature-courses/src/main/java/com/rtiqa/feature/courses/CoursesListScreen.kt'
       - '.github/workflows/curriculum-content.yml'
 permissions:
   contents: read
@@ -25,7 +37,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify authoring compiler
-        run: python3 -B -m unittest discover -s scripts -p test_curriculum_content.py -v
+        run: python3 -B -m unittest discover -s scripts -p "test_curriculum*.py" -v
+      - name: Confirm debug asset matches source
+        run: python3 -B scripts/curriculum_preview.py --check
       - name: Validate and compile all curriculum packs
         shell: bash
         run: |
@@ -39,3 +53,48 @@ jobs:
             python3 -B scripts/curriculum_content.py "$pack" --check "$plan"
             rm -f "$plan"
           done
+
+  android-pilot:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/structured-curriculum-content'
+    needs: draft-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: bash scripts/bootstrap.sh
+      - name: Run pilot Robolectric tests, lint and debug APK build
+        run: bash gradlew :app:testDebugUnitTest --tests 'com.rtiqa.mobile.ui.curriculum.*' :app:lintDebug :app:assembleDebug --continue --stacktrace
+      - name: Confirm APK includes generated offline debug lesson
+        run: |
+          python3 - <<'PYAPK'
+          from zipfile import ZipFile
+          from pathlib import Path
+          with ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
+              expected = Path("app/src/debug/assets/curriculum/body_pilot.json").read_bytes()
+              assert apk.read("assets/curriculum/body_pilot.json") == expected
+          print("Debug pilot asset packaged unchanged")
+          PYAPK
+      - name: Save pilot test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: curriculum-pilot-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          retention-days: 5
+          if-no-files-found: warn
+      - name: Save internal debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: curriculum-pilot-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 5
+          if-no-files-found: error

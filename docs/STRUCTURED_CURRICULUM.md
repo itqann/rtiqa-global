@@ -26,7 +26,7 @@ Each pack is one book/edition/part. CSV UTF-8 tables use exact machine-readable 
 | activities | activity_id | lesson_id and objective_id, order, practice/mastery, interaction, bilingual instructions/options/feedback/hint/evidence and explicit correct option when scored |
 | media | asset_id | lesson_id and step/activity owner id, kind, locale, descriptions, accessible alternatives, delivery, production status, local path, published URL, checksum and license |
 
-Nonexistent assets have `PLANNED` status and empty path, URL, SHA and license cells. Never manufacture media URLs or approvals. On the existing renderer, guided practice becomes a supervised/individual practical instruction; multiple-choice checkpoints use the actual interactive format. This foundation does not introduce drag-and-drop, image hit testing, automatic speech recognition, live competitions or a new 3D game. Media plans and narration are retained for future audio/illustration production; no recorded audio or downloadable asset package is included.
+Nonexistent assets have `PLANNED` status and empty path, URL, SHA and license cells. Never manufacture media URLs or approvals. On the existing renderer, guided practice becomes a supervised/individual practical instruction; multiple-choice checkpoints use the actual interactive format. The authoring compiler does not introduce a general-purpose drag-and-drop/image-hit-testing engine, automatic speech recognition, live competitions or a new 3D game. The debug-only body preview below includes a small original tappable diagram. Media plans and narration are retained for future audio/illustration production; no recorded audio or distributable approved asset package is included. The debug-only lesson includes a generated text payload and uses an installed local TTS voice when available.
 
 The data model separates content from consumers. The existing Android UI currently understands Arabic and English, so the first schema explicitly carries both; extending runtime translations and content-language columns for additional languages requires a future version. Country and framework metadata are not hardcoded to Yemen in the converter. Real ISO membership, framework acceptance and legal rights remain human/server review requirements; the local validator checks country/locale syntax.
 
@@ -69,3 +69,19 @@ python3 -B scripts/curriculum_content.py curriculum/ye/grade-01/science-part-01 
 ## العربية
 
 نعتمد ملف CSV مستقل لكل جدول، ونربط السجلات بالمعرّفات بدل تكرار المعلومات داخل كل درس. نبدأ بمسودة علوم أول ابتدائي (الجزء الأول)، ثم نستطيع إنشاء حزم لمواد ودول أخرى وفق الهيكل نفسه. الروابط المنشورة مصادر مرجعية فقط؛ أما وسائط التعليم فمسجلة كأصول مخططة لا ملفات وهمية. لا توجد عملية نشر أو تغيير لقاعدة البيانات أو الخادم في هذه الأداة. الخطوة التالية بعد مراجعة المعلم والطبعة الأصلية هي إدخال المسودة في بيئة اختبار عبر الواجهات الحالية واختبار التعلم الفعلي دون اتصال.
+
+## One-lesson Android trial (debug builds only)
+
+The first lesson, **جسمي / My body**, is packaged as a 5 KB debug asset generated directly from the pack, using the existing `LessonPayloadParser`. A small optional diagram-label table in `preview/body_regions.csv` supplies the three localized tap targets and descriptions. The preview is read-only and independent of a network, account, course UUID, server or database. It implements the actual four teaching steps, an original interactive body diagram, two source-generated mastery checks, corrective feedback, and a restart action. A learner cannot bypass the three discoveries or correct-check requirements. Transient learning state survives recreation, but is not written to a profile or persisted across leaving the preview; it is not certified mastery.
+
+Open **Courses & curricula → Try science: My body (internal preview)** in a debug APK. An already authorized guest journey can enter the existing courses screen; no auth or tenant rules are changed. The preview route and entry are gated by app `BuildConfig.DEBUG`; its content is in `app/src/debug/assets`, not a production catalog asset. The original diagram is drawn locally using Compose, not retrieved from a link. Audio uses the existing installed, non-network TTS reader in Arabic or English. If a local voice is missing, the preview explicitly offers the text/diagram fallback. There are no audio files or cloud audio services; voice clarity and airplane-mode behavior still require physical device verification. The broader existing lesson player is not replaced by this trial.
+
+Regenerate and verify the debug asset:
+```sh
+python3 -B scripts/curriculum_preview.py --write
+python3 -B scripts/curriculum_preview.py --check
+python3 -B -m unittest discover -s scripts -p 'test_curriculum*.py' -v
+bash gradlew :app:testDebugUnitTest --tests 'com.rtiqa.mobile.ui.curriculum.*' :app:lintDebug :app:assembleDebug
+```
+
+The branch-specific Android workflow runs the same pilot Robolectric checks, lint and debug build, confirms the generated asset in the APK, and retains a private internal build artifact. This does not sign or publish a production release.

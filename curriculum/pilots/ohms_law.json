@@ -1,0 +1,179 @@
+{
+  "blocks": [
+    {
+      "accessibility_json": {},
+      "block_type": "prediction",
+      "id": "predict",
+      "payload_json": {
+        "options_ar": [
+          "ينخفض إلى النصف",
+          "يبقى كما هو",
+          "يتضاعف"
+        ],
+        "options_en": [
+          "It halves",
+          "It stays the same",
+          "It doubles"
+        ],
+        "question_ar": "إذا ضاعفنا الجهد على مقاومة ثابتة، فماذا يحدث لشدة التيار؟",
+        "question_en": "If you double the voltage across a fixed resistor, what happens to the current?"
+      },
+      "sort_order": 1
+    },
+    {
+      "accessibility_json": {
+        "alt_text_ar": "دائرة مغلقة تتكون من بطارية ومقاومة.",
+        "alt_text_en": "A closed circuit with a battery and a resistor."
+      },
+      "block_type": "simulation",
+      "id": "voltage-trial",
+      "payload_json": {
+        "widget": "ohms_voltage"
+      },
+      "sort_order": 2
+    },
+    {
+      "accessibility_json": {
+        "alt_text_ar": "دائرة مغلقة تتكون من بطارية ومقاومة.",
+        "alt_text_en": "A closed circuit with a battery and a resistor."
+      },
+      "block_type": "simulation",
+      "id": "resistance-trial",
+      "payload_json": {
+        "widget": "ohms_resistance"
+      },
+      "sort_order": 3
+    },
+    {
+      "accessibility_json": {
+        "spoken_ar": "شدة التيار تساوي الجهد مقسومًا على المقاومة.",
+        "spoken_en": "Current equals voltage divided by resistance."
+      },
+      "block_type": "formula",
+      "id": "law",
+      "payload_json": {
+        "body_ar": "يربط قانون أوم بين الجهد وشدة التيار والمقاومة في مقاومة أومية ثابتة الحرارة.",
+        "body_en": "Ohm’s law relates voltage, current, and resistance in an ohmic resistor at constant temperature.",
+        "formula": "I = V ÷ R",
+        "title_ar": "قانون أوم",
+        "title_en": "Ohm’s law"
+      },
+      "sort_order": 4
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "explanation",
+      "id": "voltage-explain",
+      "payload_json": {
+        "body_ar": "عند رفع الجهد من ٤ إلى ٨ فولت مع مقاومة ٤ أوم، ارتفع التيار من ١ إلى ٢ أمبير. مضاعفة الجهد تضاعف التيار.",
+        "body_en": "At 4 ohms, raising the voltage from 4 to 8 volts raised the current from 1 to 2 amps. Doubling voltage doubles the current.",
+        "title_ar": "عند ثبات المقاومة",
+        "title_en": "Hold resistance steady"
+      },
+      "sort_order": 5
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "explanation",
+      "id": "resistance-explain",
+      "payload_json": {
+        "body_ar": "عند رفع المقاومة من ٤ إلى ٨ أوم مع جهد ٨ فولت، انخفض التيار من ٢ إلى ١ أمبير. مضاعفة المقاومة تنصّف التيار.",
+        "body_en": "At 8 volts, raising the resistance from 4 to 8 ohms lowered the current from 2 to 1 amp. Doubling resistance halves the current.",
+        "title_ar": "عند ثبات الجهد",
+        "title_en": "Hold voltage steady"
+      },
+      "sort_order": 6
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "quiz",
+      "id": "calculate-current",
+      "payload_json": {
+        "correct_index": 1,
+        "explanation_ar": "نقسم ٦ فولت على ٣ أوم فنحصل على ٢ أمبير.",
+        "explanation_en": "6 volts divided by 3 ohms gives 2 amps.",
+        "hint_ar": "ضع الجهد في البسط والمقاومة في المقام.",
+        "hint_en": "Put voltage on top and resistance underneath.",
+        "options_ar": [
+          "٠٫٥ أمبير",
+          "٢ أمبير",
+          "١٨ أمبير"
+        ],
+        "options_en": [
+          "0.5 amps",
+          "2 amps",
+          "18 amps"
+        ],
+        "question_ar": "جهد الدائرة ٦ فولت ومقاومتها ٣ أوم. ما شدة التيار؟",
+        "question_en": "The circuit has 6 volts across a 3-ohm resistor. What current flows?"
+      },
+      "sort_order": 7
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "quiz",
+      "id": "double-resistance",
+      "payload_json": {
+        "correct_index": 0,
+        "explanation_ar": "المقاومة هي المقام. مضاعفتها مع ثبات الجهد تنصّف التيار.",
+        "explanation_en": "Resistance is in the denominator. At a fixed voltage, doubling it halves the current.",
+        "hint_ar": "تذكّر كيف تغيّرت القراءة في التجربة الثانية.",
+        "hint_en": "Think back to the reading in the second experiment.",
+        "options_ar": [
+          "ينخفض إلى النصف",
+          "يتضاعف",
+          "يبقى كما هو"
+        ],
+        "options_en": [
+          "It halves",
+          "It doubles",
+          "It stays the same"
+        ],
+        "question_ar": "إذا بقي الجهد ثابتًا وتضاعفت المقاومة، فكيف يتغير التيار؟",
+        "question_en": "At a fixed voltage, what happens to the current when resistance doubles?"
+      },
+      "sort_order": 8
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "quiz",
+      "id": "calculate-resistance",
+      "payload_json": {
+        "correct_index": 2,
+        "explanation_ar": "المقاومة تساوي الجهد مقسومًا على التيار. ١٢ ÷ ٢ = ٦ أوم.",
+        "explanation_en": "Resistance is voltage divided by current. 12 ÷ 2 = 6 ohms.",
+        "hint_ar": "أي قيمة للمقاومة تجعل ناتج قسمة ١٢ عليها يساوي ٢؟",
+        "hint_en": "Which resistance gives 2 when you divide 12 by it?",
+        "options_ar": [
+          "٢٤ أوم",
+          "١٠ أوم",
+          "٦ أوم"
+        ],
+        "options_en": [
+          "24 ohms",
+          "10 ohms",
+          "6 ohms"
+        ],
+        "question_ar": "تريد تيارًا شدته ٢ أمبير من بطارية جهدها ١٢ فولت. أي مقاومة تختار؟",
+        "question_en": "You want 2 amps from a 12-volt battery. Which resistor should you choose?"
+      },
+      "sort_order": 9
+    }
+  ],
+  "lesson_id": "PHYSICS-OHM-LAW-PILOT",
+  "mode": "DRAFT_ONLY",
+  "schema_version": 2,
+  "source_note": "Original draft adapted from the existing Ohm's law pilot (8604b407); no official curriculum or page mapping claimed.",
+  "subtitle_ar": "الفيزياء • نموذج متقدم",
+  "subtitle_en": "Physics · advanced sample",
+  "takeaways_ar": [
+    "غيّر عاملًا واحدًا في كل تجربة، ثم قارن القراءتين.",
+    "لحساب شدة التيار بالأمبير، اقسم الجهد بالفولت على المقاومة بالأوم."
+  ],
+  "takeaways_en": [
+    "Change one variable at a time, then compare the two readings.",
+    "To find current in amperes, divide voltage in volts by resistance in ohms."
+  ],
+  "title_ar": "قانون أوم",
+  "title_en": "Ohm’s law"
+}

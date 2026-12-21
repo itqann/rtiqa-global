@@ -1,7 +1,93 @@
 {
-  "interactive_payload": {
-    "checkpoints": [
-      {
+  "blocks": [
+    {
+      "accessibility_json": {},
+      "block_type": "explanation",
+      "id": "step-1",
+      "payload_json": {
+        "body_ar": "حرّك رأسك ويديك وقدميك. ما الأجزاء التي تحركت؟",
+        "body_en": "Move your head, hands and feet. Which parts moved?",
+        "narration_ar": "حرّك رأسك ويديك وقدميك. ما الأجزاء التي تحركت؟",
+        "narration_en": "Move your head, hands and feet. Which parts moved?",
+        "title_ar": "لاحظ",
+        "title_en": "Observe"
+      },
+      "sort_order": 1
+    },
+    {
+      "accessibility_json": {
+        "alt_text_ar": "رسم يوضح الرأس والجذع والأطراف.",
+        "alt_text_en": "Diagram showing the head, torso and limbs."
+      },
+      "block_type": "explore",
+      "id": "discover-body",
+      "payload_json": {
+        "body_ar": "الرأس في أعلى الجسم، والجذع في الوسط، والأطراف تشمل الذراعين والرجلين.",
+        "body_en": "The head is at the top, the torso in the middle, and the limbs include arms and legs.",
+        "narration_ar": "الرأس في أعلى الجسم، والجذع في الوسط، والأطراف تشمل الذراعين والرجلين.",
+        "narration_en": "The head is at the top, the torso in the middle, and the limbs include arms and legs.",
+        "regions": [
+          {
+            "description_ar": "الرأس في أعلى الجسم. حرّك رأسك بلطف إن استطعت.",
+            "description_en": "The head is at the top of the body. Move your head gently if you can.",
+            "label_ar": "الرأس",
+            "label_en": "Head",
+            "region_id": "head"
+          },
+          {
+            "description_ar": "الجذع في وسط الجسم. أشر إلى صدرك أو بطنك فوق الملابس.",
+            "description_en": "The torso is in the middle of the body. Point to your chest or belly over your clothes.",
+            "label_ar": "الجذع",
+            "label_en": "Torso",
+            "region_id": "torso"
+          },
+          {
+            "description_ar": "الذراعان والرجلان من الأطراف. حرّك يديك أو قدميك إن استطعت.",
+            "description_en": "Arms and legs are limbs. Move your hands or feet if you can.",
+            "label_ar": "الأطراف",
+            "label_en": "Limbs",
+            "region_id": "limbs"
+          }
+        ],
+        "title_ar": "افهم",
+        "title_en": "Understand",
+        "widget": "body_regions"
+      },
+      "sort_order": 2
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "explanation",
+      "id": "step-3",
+      "payload_json": {
+        "body_ar": "ارسم شخصًا بسيطًا أو تخيله ثم أشر إلى أجزائه الثلاثة.",
+        "body_en": "Draw or imagine a simple person and point to the three parts.",
+        "narration_ar": "ارسم شخصًا بسيطًا أو تخيله ثم أشر إلى أجزائه الثلاثة.",
+        "narration_en": "Draw or imagine a simple person and point to the three parts.",
+        "title_ar": "طبّق",
+        "title_en": "Apply"
+      },
+      "sort_order": 3
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "explanation",
+      "id": "step-4",
+      "payload_json": {
+        "body_ar": "مع شخص موثوق، تبادلوا تسمية أجزاء الجسم دون السخرية من اختلاف المظهر.",
+        "body_en": "With a trusted person, take turns naming body parts without teasing anyone about appearance.",
+        "narration_ar": "مع شخص موثوق، تبادلوا تسمية أجزاء الجسم دون السخرية من اختلاف المظهر.",
+        "narration_en": "With a trusted person, take turns naming body parts without teasing anyone about appearance.",
+        "title_ar": "نشاط عملي",
+        "title_en": "Hands-on practice"
+      },
+      "sort_order": 4
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "quiz",
+      "id": "check-1",
+      "payload_json": {
         "correct_index": 0,
         "explanation_ar": "الرأس أعلى الجذع.",
         "explanation_en": "The head is above the torso.",
@@ -20,7 +106,13 @@
         "question_ar": "أي جزء يقع أعلى الجذع؟",
         "question_en": "Which part is above the torso?"
       },
-      {
+      "sort_order": 5
+    },
+    {
+      "accessibility_json": {},
+      "block_type": "quiz",
+      "id": "check-2",
+      "payload_json": {
         "correct_index": 1,
         "explanation_ar": "نستخدم اليد للإمساك بالقلم.",
         "explanation_en": "We use a hand to hold a pencil.",
@@ -38,91 +130,24 @@
         ],
         "question_ar": "ما الجزء الذي نستخدمه عادة للإمساك بالقلم؟",
         "question_en": "Which part usually holds a pencil?"
-      }
-    ],
-    "steps": [
-      {
-        "body_ar": "حرّك رأسك ويديك وقدميك. ما الأجزاء التي تحركت؟",
-        "body_en": "Move your head, hands and feet. Which parts moved?",
-        "title_ar": "لاحظ",
-        "title_en": "Observe"
       },
-      {
-        "body_ar": "الرأس في أعلى الجسم، والجذع في الوسط، والأطراف تشمل الذراعين والرجلين.",
-        "body_en": "The head is at the top, the torso in the middle, and the limbs include arms and legs.",
-        "title_ar": "افهم",
-        "title_en": "Understand"
-      },
-      {
-        "body_ar": "ارسم شخصًا بسيطًا أو تخيله ثم أشر إلى أجزائه الثلاثة.",
-        "body_en": "Draw or imagine a simple person and point to the three parts.",
-        "title_ar": "طبّق",
-        "title_en": "Apply"
-      },
-      {
-        "body_ar": "مع شخص موثوق، تبادلوا تسمية أجزاء الجسم دون السخرية من اختلاف المظهر.",
-        "body_en": "With a trusted person, take turns naming body parts without teasing anyone about appearance.",
-        "title_ar": "نشاط عملي",
-        "title_en": "Hands-on practice"
-      }
-    ],
-    "summary_ar": "جسم الإنسان له رأس وجذع وأطراف. يختلف شكل الأشخاص، لكنهم يشتركون في أجزاء الجسم الأساسية.",
-    "summary_en": "A human body has a head, torso and limbs. People look different but share these basic body parts.",
-    "takeaways_ar": [
-      "يشير إلى الرأس والجذع والأطراف.",
-      "يربط جزءًا من الجسم بحركة مألوفة."
-    ],
-    "takeaways_en": [
-      "Point to the head, torso and limbs.",
-      "Link a body part to a familiar movement."
-    ]
-  },
+      "sort_order": 6
+    }
+  ],
   "lesson_id": "YE-AD-G01-SCI-P01-2017-U01-L01",
   "mode": "DRAFT_ONLY",
-  "narration": [
-    {
-      "ar": "حرّك رأسك ويديك وقدميك. ما الأجزاء التي تحركت؟",
-      "en": "Move your head, hands and feet. Which parts moved?"
-    },
-    {
-      "ar": "الرأس في أعلى الجسم، والجذع في الوسط، والأطراف تشمل الذراعين والرجلين.",
-      "en": "The head is at the top, the torso in the middle, and the limbs include arms and legs."
-    },
-    {
-      "ar": "ارسم شخصًا بسيطًا أو تخيله ثم أشر إلى أجزائه الثلاثة.",
-      "en": "Draw or imagine a simple person and point to the three parts."
-    },
-    {
-      "ar": "مع شخص موثوق، تبادلوا تسمية أجزاء الجسم دون السخرية من اختلاف المظهر.",
-      "en": "With a trusted person, take turns naming body parts without teasing anyone about appearance."
-    }
+  "schema_version": 2,
+  "source_note": "Draft based on secondary 2017 index; official content and page mapping not verified.",
+  "subtitle_ar": "العلوم • الصف الأول",
+  "subtitle_en": "Science · Grade 1",
+  "takeaways_ar": [
+    "يشير إلى الرأس والجذع والأطراف.",
+    "يربط جزءًا من الجسم بحركة مألوفة."
   ],
-  "regions": [
-    {
-      "description_ar": "الرأس في أعلى الجسم. حرّك رأسك بلطف إن استطعت.",
-      "description_en": "The head is at the top of the body. Move your head gently if you can.",
-      "label_ar": "الرأس",
-      "label_en": "Head",
-      "region_id": "head"
-    },
-    {
-      "description_ar": "الجذع في وسط الجسم. أشر إلى صدرك أو بطنك فوق الملابس.",
-      "description_en": "The torso is in the middle of the body. Point to your chest or belly over your clothes.",
-      "label_ar": "الجذع",
-      "label_en": "Torso",
-      "region_id": "torso"
-    },
-    {
-      "description_ar": "الذراعان والرجلان من الأطراف. حرّك يديك أو قدميك إن استطعت.",
-      "description_en": "Arms and legs are limbs. Move your hands or feet if you can.",
-      "label_ar": "الأطراف",
-      "label_en": "Limbs",
-      "region_id": "limbs"
-    }
+  "takeaways_en": [
+    "Point to the head, torso and limbs.",
+    "Link a body part to a familiar movement."
   ],
-  "schema_version": 1,
-  "source_page": 7,
-  "source_url": "https://yemenpedia.com/y/g1-sci-1/s1-1/",
   "title_ar": "جسمي",
   "title_en": "My body"
 }

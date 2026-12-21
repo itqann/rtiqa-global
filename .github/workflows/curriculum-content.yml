@@ -71,15 +71,16 @@ jobs:
       - run: bash scripts/bootstrap.sh
       - name: Run pilot Robolectric tests, lint and debug APK build
         run: bash gradlew :app:testDebugUnitTest --tests 'com.rtiqa.mobile.ui.curriculum.*' :app:lintDebug :app:assembleDebug --continue --stacktrace
-      - name: Confirm APK includes generated offline debug lesson
+      - name: Confirm APK includes both generated offline debug lessons
         run: |
           python3 - <<'PYAPK'
           from zipfile import ZipFile
           from pathlib import Path
           with ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
-              expected = Path("app/src/debug/assets/curriculum/body_pilot.json").read_bytes()
-              assert apk.read("assets/curriculum/body_pilot.json") == expected
-          print("Debug pilot asset packaged unchanged")
+              for name in ("body_pilot.json", "ohms_law.json"):
+                  expected = Path(f"app/src/debug/assets/curriculum/{name}").read_bytes()
+                  assert apk.read(f"assets/curriculum/{name}") == expected
+          print("Both debug pilot assets packaged unchanged")
           PYAPK
       - name: Save pilot test reports
         if: always()

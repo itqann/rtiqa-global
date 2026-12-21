@@ -160,7 +160,7 @@ fun CoursesListScreen(
                     onClick = onOpenCurriculumPreview,
                     modifier = Modifier.fillMaxWidth().testTag("curriculum_body_preview_entry")
                 ) {
-                    Text(if (isArabic) "جرّب درس العلوم: جسمي (معاينة داخلية)" else "Try science: My body (internal preview)")
+                    Text(if (isArabic) "جرّب الدروس التفاعلية (جسمي • قانون أوم)" else "Try interactive lessons (My body · Ohm’s law)")
                 }
             }
 

@@ -381,6 +381,8 @@ fun RtiqaApp(
                 composable("curriculum_body_preview") {
                     com.rtiqa.mobile.ui.curriculum.CurriculumPilotScreen(
                         isArabic = isArabic,
+                        userId = activeSession?.id,
+                        writeScope = scope,
                         onBack = { navController.popBackStack() }
                     )
                 }

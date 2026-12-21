@@ -1,0 +1,101 @@
+name: Curriculum content validation
+on:
+  push:
+    branches: [main, feat/structured-curriculum-content]
+    paths:
+      - 'curriculum/**'
+      - 'scripts/curriculum_content.py'
+      - 'scripts/test_curriculum*.py'
+      - 'scripts/curriculum_preview.py'
+      - 'app/src/debug/assets/curriculum/**'
+      - 'app/src/main/java/com/rtiqa/mobile/ui/curriculum/**'
+      - 'app/src/test/java/com/rtiqa/mobile/ui/curriculum/**'
+      - 'app/src/main/java/com/rtiqa/mobile/ui/navigation/RtiqaNavGraph.kt'
+      - 'feature-courses/src/main/java/com/rtiqa/feature/courses/CoursesListScreen.kt'
+      - '.github/workflows/curriculum-content.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'curriculum/**'
+      - 'scripts/curriculum_content.py'
+      - 'scripts/test_curriculum*.py'
+      - 'scripts/curriculum_preview.py'
+      - 'app/src/debug/assets/curriculum/**'
+      - 'app/src/main/java/com/rtiqa/mobile/ui/curriculum/**'
+      - 'app/src/test/java/com/rtiqa/mobile/ui/curriculum/**'
+      - 'app/src/main/java/com/rtiqa/mobile/ui/navigation/RtiqaNavGraph.kt'
+      - 'feature-courses/src/main/java/com/rtiqa/feature/courses/CoursesListScreen.kt'
+      - '.github/workflows/curriculum-content.yml'
+permissions:
+  contents: read
+jobs:
+  draft-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify authoring compiler
+        run: python3 -B -m unittest discover -s scripts -p "test_curriculum*.py" -v
+      - name: Confirm debug asset matches source
+        run: python3 -B scripts/curriculum_preview.py --check
+      - name: Validate and compile all curriculum packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' packs < <(find curriculum -type f -name books.csv -print0)
+          if (( ${#packs[@]} == 0 )); then echo 'No curriculum packs'; exit 1; fi
+          for book in "${packs[@]}"; do
+            pack="$(dirname "$book")"
+            plan="$(mktemp -d)/draft.json"
+            python3 -B scripts/curriculum_content.py "$pack" --output "$plan"
+            python3 -B scripts/curriculum_content.py "$pack" --check "$plan"
+            rm -f "$plan"
+          done
+
+  android-pilot:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/structured-curriculum-content'
+    needs: draft-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: bash scripts/bootstrap.sh
+      - name: Run pilot Robolectric tests, lint and debug APK build
+        run: bash gradlew :app:testDebugUnitTest --tests 'com.rtiqa.mobile.ui.curriculum.*' :app:lintDebug :app:assembleDebug --continue --stacktrace
+      - name: Confirm APK includes both generated offline debug lessons
+        run: |
+          python3 - <<'PYAPK'
+          from zipfile import ZipFile
+          from pathlib import Path
+          with ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
+              for name in ("body_pilot.json", "ohms_law.json"):
+                  expected = Path(f"app/src/debug/assets/curriculum/{name}").read_bytes()
+                  assert apk.read(f"assets/curriculum/{name}") == expected
+          print("Both debug pilot assets packaged unchanged")
+          PYAPK
+      - name: Save pilot test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: curriculum-pilot-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          retention-days: 5
+          if-no-files-found: warn
+      - name: Save internal debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: curriculum-pilot-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 5
+          if-no-files-found: error

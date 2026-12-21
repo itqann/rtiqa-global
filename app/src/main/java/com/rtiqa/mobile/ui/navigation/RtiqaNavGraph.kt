@@ -368,8 +368,24 @@ fun RtiqaApp(
                         navController.navigate("course_detail/$courseId")
                     },
                     isArabic = isArabic,
-                    canAuthorCourses = canAuthor
+                    canAuthorCourses = canAuthor,
+                    onOpenCurriculumPreview = if (com.rtiqa.mobile.BuildConfig.DEBUG) {
+                        { navController.navigate("curriculum_body_preview") }
+                    } else null
                 )
+            }
+
+            // The draft educational sample is packaged in src/debug/assets only.
+            // Never expose it in staging/release or in the server catalog.
+            if (com.rtiqa.mobile.BuildConfig.DEBUG) {
+                composable("curriculum_body_preview") {
+                    com.rtiqa.mobile.ui.curriculum.CurriculumPilotScreen(
+                        isArabic = isArabic,
+                        userId = activeSession?.id,
+                        writeScope = scope,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
 
             composable(

@@ -78,7 +78,8 @@ fun CoursesListScreen(
     onNavigateToDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
     isArabic: Boolean = true,
-    canAuthorCourses: Boolean = false
+    canAuthorCourses: Boolean = false,
+    onOpenCurriculumPreview: (() -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -151,6 +152,15 @@ fun CoursesListScreen(
                         contentDescription = if (isArabic) "مزامنة المقررات" else "Sync courses",
                         tint = MaterialTheme.colorScheme.primary
                     )
+                }
+            }
+
+            if (onOpenCurriculumPreview != null) {
+                TextButton(
+                    onClick = onOpenCurriculumPreview,
+                    modifier = Modifier.fillMaxWidth().testTag("curriculum_body_preview_entry")
+                ) {
+                    Text(if (isArabic) "جرّب الدروس التفاعلية (جسمي • قانون أوم)" else "Try interactive lessons (My body · Ohm’s law)")
                 }
             }
 

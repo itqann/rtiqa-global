@@ -558,6 +558,32 @@ class UnifiedGameReleaseProbeTests(unittest.TestCase):
             probe.assert_any_call("/api/v1/courses/curricula", 401)
 
 
+    def test_official_release_rejects_older_schema_and_missing_features(self):
+        health = json.dumps({"status":"UP","service":"RTIQA Microservice Gateway Engine","database":"UP"}).encode()
+        good = {"environment":"production","schema_version":"19","game_sync":"MATH_SPEED,MEMORY_MATRIX",
+                "global_curriculum":"ENABLED","logic_cup":"ENABLED"}
+        with patch.dict(check_api.os.environ, {"GITHUB_WORKFLOW_REF":
+                "itqann/rtiqa-global/.github/workflows/release.yml@refs/heads/main"}):
+            for override in ({"schema_version":"17"}, {"schema_version":"18"},
+                             {"global_curriculum":"DISABLED"}, {"logic_cup":"DISABLED"},
+                             {"game_sync":"MATH_SPEED"}):
+                with self.subTest(override=override), patch.object(check_api, "probe",
+                        side_effect=[b"OK",health,json.dumps(good | override).encode(),b""]) as probe:
+                    with self.assertRaises(SystemExit):
+                        check_api.check(expect_math=True)
+                    self.assertEqual(probe.call_count, 4)
+            with patch.object(check_api, "probe",
+                    side_effect=[b"OK",health,json.dumps(good).encode(),b"",b"",b"",b'{"status":"UNAVAILABLE"}']) as probe:
+                check_api.check()
+                probe.assert_any_call("/api/v1/games/records", 401)
+                probe.assert_any_call("/api/v1/courses/curricula", 401)
+                probe.assert_any_call("/api/v1/logic-cup", 200)
+            with patch.object(check_api, "probe",
+                    side_effect=[b"OK",health,json.dumps(good).encode(),b"",b"",b"",b'{"status":"ACTIVE","questions":[]}']):
+                with self.assertRaises(SystemExit):
+                    check_api.check()
+
+
 class ImageTests(unittest.TestCase):
     def setUp(self):
         self.build_id = "12345678-1111-2222-3333-0123456789ab"

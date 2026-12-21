@@ -1,0 +1,41 @@
+name: Curriculum content validation
+on:
+  push:
+    branches: [main, feat/structured-curriculum-content]
+    paths:
+      - 'curriculum/**'
+      - 'scripts/curriculum_content.py'
+      - 'scripts/test_curriculum_content.py'
+      - '.github/workflows/curriculum-content.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'curriculum/**'
+      - 'scripts/curriculum_content.py'
+      - 'scripts/test_curriculum_content.py'
+      - '.github/workflows/curriculum-content.yml'
+permissions:
+  contents: read
+jobs:
+  draft-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify authoring compiler
+        run: python3 -B -m unittest discover -s scripts -p test_curriculum_content.py -v
+      - name: Validate and compile all curriculum packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' packs < <(find curriculum -type f -name books.csv -print0)
+          if (( ${#packs[@]} == 0 )); then echo 'No curriculum packs'; exit 1; fi
+          for book in "${packs[@]}"; do
+            pack="$(dirname "$book")"
+            plan="$(mktemp -d)/draft.json"
+            python3 -B scripts/curriculum_content.py "$pack" --output "$plan"
+            python3 -B scripts/curriculum_content.py "$pack" --check "$plan"
+            rm -f "$plan"
+          done

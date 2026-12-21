@@ -1,0 +1,5 @@
+unit_id,book_id,unit_order,title_ar,title_en,description_ar,description_en,source_page
+YE-AD-G01-SCI-P01-2017-U01,YE-AD-G01-SCI-P01-2017,1,أجسامنا,Our bodies,نتعرف على أجزاء الجسم واستعمالاتها وكيف نعتني بها.,"Identify body parts, their uses and how to care for them.",6
+YE-AD-G01-SCI-P01-2017-U02,YE-AD-G01-SCI-P01-2017,2,حواسنا,Our senses,نلاحظ العالم بحواسنا ونتعلم استعمالها بأمان.,Observe the world using our senses safely.,30
+YE-AD-G01-SCI-P01-2017-U03,YE-AD-G01-SCI-P01-2017,3,صحتي وسلامتي,My health and safety,نمارس عادات النظافة والحركة الآمنة.,Practise hygiene and safe movement habits.,66
+YE-AD-G01-SCI-P01-2017-U04,YE-AD-G01-SCI-P01-2017,4,كائنات حية وأشياء غير حية,Living and non-living things,نلاحظ خصائص الكائنات الحية ونميزها عن الأشياء غير الحية.,Observe living things and distinguish them from non-living objects.,85

@@ -13,7 +13,7 @@ on:
         required: true
         type: string
       confirmation:
-        description: 'Owner-approved public release: type PUBLISH'
+        description: 'Owner-approved private packages: PREPARE; public APK: PUBLISH'
         required: true
         type: string
 
@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == itqann/rtiqa-global ]]
-          [[ "$GITHUB_REF" == refs/heads/main && "$CONFIRMATION" == PUBLISH ]]
+          [[ "$GITHUB_REF" == refs/heads/main && ( "$CONFIRMATION" == PREPARE || "$CONFIRMATION" == PUBLISH ) ]]
           [[ "$VERSION_NAME" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && ${#VERSION_NAME} -le 40 ]]
           [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]]
           (( VERSION_CODE <= 2100000000 ))
@@ -122,7 +122,7 @@ jobs:
           if not any(origin in d for d in dex) or any(b"unconfigured.invalid" in d for d in dex):
               raise SystemExit("Invalid API origin in release APK")
           PY
-      - name: Recheck approved main, backend, and private source before publication
+      - name: Recheck approved main, backend, and private source before package delivery
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -130,7 +130,17 @@ jobs:
           [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" == "$GITHUB_SHA" ]]
           python3 -IB deploy/ktor-starter/ops/check_api.py
+      - name: Retain verified signed packages privately for the owner and Google Play preparation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rtiqa-official-${{ inputs.version_code }}-signed-packages
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
+          retention-days: 7
+          if-no-files-found: error
       - name: Publish only the verified APK to the isolated R2 distribution bucket
+        if: inputs.confirmation == 'PUBLISH'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -139,7 +149,7 @@ jobs:
           RTIQA_VERSION_NAME: ${{ inputs.version_name }}
           RTIQA_VERSION_CODE: ${{ inputs.version_code }}
         run: python3 -B scripts/direct_release.py app/build/outputs/apk/release/app-release.apk
-      - name: Remove signing material and unpublished bundle
+      - name: Remove signing material and local bundle
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/rtiqa-official.keystore"

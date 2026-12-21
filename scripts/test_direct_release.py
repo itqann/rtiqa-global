@@ -92,6 +92,21 @@ class DirectReleaseTest(unittest.TestCase):
             publish(self.store, self.apk, self.meta("2"))
         self.assertEqual(self.store.head(LATEST), old)
 
+    def test_private_package_preparation_does_not_publish_to_r2(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text()
+        self.assertIn('"$CONFIRMATION" == PREPARE || "$CONFIRMATION" == PUBLISH', workflow)
+        publish_step = workflow.split("- name: Publish only the verified APK", 1)[1]
+        publish_step = publish_step.split("- name:", 1)[0]
+        self.assertIn("if: inputs.confirmation == 'PUBLISH'", publish_step)
+        self.assertIn("scripts/direct_release.py app/build/outputs/apk/release/app-release.apk", publish_step)
+        private_step = workflow.split("- name: Retain verified signed packages privately", 1)[1].split("- name:", 1)[0]
+        self.assertIn("app/build/outputs/apk/release/app-release.apk", private_step)
+        self.assertIn("app/build/outputs/bundle/release/app-release.aab", private_step)
+        self.assertNotIn("keystore", private_step)
+        self.assertNotIn("R2_", private_step)
+        self.assertLess(workflow.index("Recheck approved main, backend, and private source"),
+                        workflow.index("Retain verified signed packages privately"))
+
     def test_invalid_version_inputs_fail_closed(self):
         for code in ("0", "01", "2100000001", "-1"):
             with self.subTest(code=code), self.assertRaises(RuntimeError):

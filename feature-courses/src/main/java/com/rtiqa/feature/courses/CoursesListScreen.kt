@@ -78,7 +78,8 @@ fun CoursesListScreen(
     onNavigateToDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
     isArabic: Boolean = true,
-    canAuthorCourses: Boolean = false
+    canAuthorCourses: Boolean = false,
+    featuredLesson: (@Composable () -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -160,6 +161,11 @@ fun CoursesListScreen(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            if (featuredLesson != null) {
+                featuredLesson()
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             OutlinedTextField(
                 value = uiState.searchQuery,

@@ -14,6 +14,7 @@ import com.rtiqa.core.ui.card.RdsCard
 
 object LessonRoutes {
     const val VIEWER = "lessons/viewer/{lessonId}"
+    const val OHMS_LAW_PILOT = "lessons/pilot/ohms-law"
 }
 
 @Composable

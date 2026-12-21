@@ -36,6 +36,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.rtiqa.mobile.ui.components.OfflineModeBanner
 import com.rtiqa.mobile.ui.components.RtiqaBottomBar
+import com.rtiqa.mobile.ui.lessons.OhmsLawPilotRoute
 import com.rtiqa.mobile.ui.screens.AiTutorScreen
 import com.rtiqa.mobile.ui.screens.DownloadsScreen
 import com.rtiqa.mobile.ui.screens.HomeScreen
@@ -52,6 +53,8 @@ import com.rtiqa.feature.courses.CoursesListViewModel
 import com.rtiqa.feature.courses.CourseDetailViewModel
 import com.rtiqa.feature.courses.CoursesListViewModelFactory
 import com.rtiqa.feature.courses.CourseDetailViewModelFactory
+import com.rtiqa.feature.lessons.LessonRoutes
+import com.rtiqa.feature.lessons.pilot.OhmsLawPilotEntry
 import com.rtiqa.feature.auth.ForgotPasswordScreen
 import com.rtiqa.feature.auth.LoginScreen
 import com.rtiqa.feature.auth.LoginViewModel
@@ -368,8 +371,25 @@ fun RtiqaApp(
                         navController.navigate("course_detail/$courseId")
                     },
                     isArabic = isArabic,
-                    canAuthorCourses = canAuthor
+                    canAuthorCourses = canAuthor,
+                    featuredLesson = {
+                        OhmsLawPilotEntry(isArabic) {
+                            navController.navigate(LessonRoutes.OHMS_LAW_PILOT) { launchSingleTop = true }
+                        }
+                    }
                 )
+            }
+
+            composable(LessonRoutes.OHMS_LAW_PILOT) {
+                val userId = sessions.currentUserId()
+                key(userId) {
+                    OhmsLawPilotRoute(
+                        userId = userId,
+                        isArabic = isArabic,
+                        writeScope = scope,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
 
             composable(

@@ -39,7 +39,7 @@ roborazzi = "1.70.0"
 credentials = "1.5.0"
 # 1.2.1 has Kotlin metadata 2.4, incompatible with our AGP/Kotlin 2.2 toolchain.
 # 1.1.1 supplies GetSignInWithGoogleOption and nonce support without raising Credential Manager.
-googleid = "1.1.1"
+googleid = "1.2.1"
 media3 = "1.5.1"
 
 [libraries]
